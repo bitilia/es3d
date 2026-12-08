@@ -278,7 +278,7 @@ test('structured data on every public page is valid for Google rich results', ()
           'https://es3d.org/media/making-the-web-lighter/',
           'https://news.ycombinator.com/item?id=50147011',
           'https://dev.to/pavkode/optimizing-3d-file-formats-for-web-performance-by-reducing-precision-and-complexity-2i8i',
-          'https://zenodo.org/records/23403919',
+          'https://doi.org/10.20944/preprints202612.0730.v1',
           'https://es3d.org/media/why-es3d-came-to-be/',
           'https://es3d.org/media/making-the-web-3d/',
         ]);
