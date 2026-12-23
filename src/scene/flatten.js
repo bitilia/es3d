@@ -1,27 +1,16 @@
-// Flattening: scene graph -> RenderScene (a structure-of-arrays instance table).
+// Flattening: scene graph -> RenderScene, a structure-of-arrays instance table.
 //
-// The traversal evaluates hierarchical transforms, resolves <use> references,
-// expands <repeat>/<scatter>, records <lod> switches, inherits materials and
-// collects lights and cameras in world space. Each drawable instance becomes
-// one row: world matrix, geometry, material, selectable element and LOD switch.
+// The walk evaluates transforms, resolves <use>, expands <repeat> and <scatter>,
+// records <lod> switches, inherits materials and collects lights and cameras in world
+// space. Each drawable instance is one row. Animated subtrees are "dynamic segments":
+// only they are walked again each frame, and their rows overwritten in place.
 //
-// Animated subtrees are recorded as "dynamic segments": per frame only those
-// subtrees are re-traversed and their rows overwritten in place.
+// Where possible a WebAssembly kernel expands <repeat> and <scatter> from one recorded
+// placement (recordTemplate), giving the same rows bit for bit.
 //
-// <repeat> and <scatter> are expanded by a WebAssembly kernel where they can
-// be: the subtree below one placement is recorded once (recordTemplate) and
-// the kernel runs it for every placement, with the same operations in the
-// same order as the walker, so both give the same rows bit for bit.
-//
-// The RenderScene is renderer-agnostic; the OBJ and glTF importers produce the
-// same structure, which lets the benchmark render all formats identically.
-//
-// A node the walker visits once remembers that placement: the parent matrix
-// and the cursors at its start. applyLocalMatrices() stores every script
-// matrix first, then rewrites each affected subtree once. A later animation
-// walk reads the script matrix, so the document's own animation does not put
-// the old matrix back. A node visited again, or written by the instance
-// kernel, is shared and left alone.
+// A node visited once remembers its placement, so applyLocalMatrices() can store script
+// matrices and rewrite each affected subtree once. A node visited again, or written by
+// the kernel, is shared and left alone.
 
 import * as mat4 from '../math/mat4.js';
 import { mulberry32 } from '../math/random.js';
@@ -648,13 +637,10 @@ function scatterHeader(p, h, f) {
 }
 
 /**
- * The subtree below one placement of a <repeat> or <scatter> as a program
- * for the instance kernel: products into matrix slots (slot 0 is the
- * placement's world matrix), instance rows and lod switches, in the order
- * the walker produces them; a nested <repeat> is unrolled. Null when the
- * subtree holds what only the walker handles: animation, lights, cameras,
- * a nested <scatter>, more rows or products than TEMPLATE_ROWS and
- * TEMPLATE_SLOTS allow.
+ * The subtree below one placement of a <repeat> or <scatter> as a program for the instance kernel:
+ * matrix products (slot 0 is the placement), instance rows and lod switches, in the walker's order,
+ * with nested repeats unrolled. Null when only the walker can handle it: animation, lights,
+ * cameras, a nested <scatter>, or more than TEMPLATE_ROWS or TEMPLATE_SLOTS allow.
  */
 function recordTemplate(children, sel, lodChild, noCollide) {
   const t = { ops: [], matrices: [], index: new Map(), slots: 1, rows: [], lods: [], geometries: false };
@@ -786,9 +772,8 @@ function markPlacedMany(node) {
 }
 
 /**
- * The animated subtree that contains this node, if its parent matrix depends
- * on the clock. The segment's own parent is above that animation, so rewalking
- * the segment at the current time keeps a script matrix in the right place.
+ * The animated subtree that contains this node, if its parent matrix depends on the clock. Walking
+ * the segment again at the current time keeps a script matrix in the right place.
  */
 function segmentFor(scene, node) {
   for (const seg of scene.dynamic) {
@@ -859,11 +844,9 @@ function rewalkAt(w, rowStart, lightStart, cameraStart, switchStart, noCollide, 
 }
 
 /**
- * Replace the local matrix of each node and rewrite the rows once per
- * affected subtree. Each entry of the returned array is false when that
- * node is missing, the matrix is not 16 finite numbers, or the element is
- * shared (a definition used twice, a repeat or scatter copy, or a subtree
- * the instance kernel expanded). Column-major, the same layout as matrix().
+ * Replace the local matrix of each node (column-major) and rewrite the rows once per affected
+ * subtree. The result has false for a node that is missing or shared (a definition used twice, a
+ * repeat or scatter copy, or one the kernel expanded), or a matrix that is not 16 finite numbers.
  * @param {RenderScene} scene
  * @param {object} graph
  * @param {import('./scene-graph.js').SceneNode[]} nodes
@@ -918,11 +901,9 @@ export function applyLocalMatrices(scene, graph, nodes, matrices, time = 0, prog
 }
 
 /**
- * Replace one element's local matrix and rewrite the rows of its single
- * placement. The matrix is column-major, the same layout as matrix().
- * Returns false when the id is missing, the matrix is not 16 finite numbers,
- * or the element is shared (a definition used twice, a repeat or scatter
- * copy, or a subtree the instance kernel expanded).
+ * Replace one element's local matrix (column-major) and rewrite its rows. False when the id is
+ * missing or shared (a definition used twice, a repeat or scatter copy, or one the kernel
+ * expanded), or the matrix is not 16 finite numbers.
  * @param {RenderScene} scene
  * @param {object} graph
  * @param {import('./scene-graph.js').SceneNode} node

@@ -1,7 +1,5 @@
-// The converter page. Files come in. ES3D, glTF, OBJ, STL, STEP, X3D, USDA,
-// OpenSCAD or a three.js module goes out.
-// All of that happens in the browser. The conversion itself lives in
-// src/io/convert.js and is shared with the command-line tool.
+// The converter page. Everything happens in the browser. The conversion itself is
+// src/io/convert.js, shared with the command line.
 
 import { importFiles, exportFormat, detectKind, INPUT_KINDS, OUTPUT_FORMATS } from '../../src/io/convert.js';
 import { compile, generateGeometry } from '../../src/pipeline.js';
@@ -233,7 +231,7 @@ async function ensureViewer() {
   if (state.viewer || state.viewerFailed) return state.viewer;
   const box = $('#preview');
   try {
-    state.viewer = await createViewer(box, { interactive: true });
+    state.viewer = await createViewer(box, { interactive: true, shadows: true });
     box.append(el('span', { class: 'overlay' }, `ES3D renderer · ${state.viewer.kind}`));
   } catch (e) {
     state.viewerFailed = true;

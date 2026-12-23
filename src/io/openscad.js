@@ -1,34 +1,21 @@
-// OpenSCAD script. The language is documented in the OpenSCAD User Manual
-// (the 2021.01 manual, and the same primitives in current builds).
+// OpenSCAD script (User Manual, 2021.01 and current builds).
 //
-// OpenSCAD is Z-up. The file's root `rotate([90, 0, 0])` maps ES3D's Y-up
-// coordinates onto Z-up: (x, y, z) becomes (x, −z, y). Everything inside that
-// rotation is written in ES3D coordinates.
+// OpenSCAD is Z-up: the root `rotate([90, 0, 0])` maps (x, y, z) to (x, −z, y), and
+// everything inside is in ES3D coordinates. cube needs center=true. A cylinder is along
+// Z with r1 at the bottom; `rotate([-90, 0, 0])` puts it along Y with r1 as the ES3D
+// bottom. linear_extrude runs along +Z as ES3D's does, and rotate_extrude gets a
+// further −90° about X. Polyhedron faces are clockwise from outside, so triangles are
+// reversed. multmatrix is row-major with the translation in the last column.
 //
-// Primitives: cube(size, center=true) is centred (the default centre is false,
-// which would put the box in the first octant). sphere(r). cylinder is along
-// Z; r1 is the bottom and r2 the top. `rotate([-90, 0, 0])` maps that Z axis
-// onto ES3D Y, and the bottom (negative Z, r1) onto negative Y, so r1 is the
-// ES3D bottom radius. OpenSCAD solids are closed: a cylinder with caps off is
-// still capped, and the notes say so. There is no capsule primitive; it is a
-// cylinder plus two spheres. There is no zero-thickness solid: a plane is a
-// 2D square, and the notes say so.
+// Solids are always closed and never flat: open cylinders are capped and a plane is a
+// 2D square, both noted. A capsule is a cylinder and two spheres.
 //
-// linear_extrude runs along +Z, which is ES3D's extrude direction inside the
-// root rotation. rotate_extrude revolves around Z; a further −90° about X puts
-// the result around Y. polygon paths are the outline then the holes.
-// polyhedron faces are listed clockwise when viewed from outside, so ES3D's
-// counter-clockwise triangles are reversed.
-//
-// multmatrix takes a row-major 4×4 with the translation in the last column,
-// the same layout as a column-vector matrix written by rows.
-//
-// Reuse is a module. A repeat whose step is a pure translation, a pure
-// rotation about the origin, or a pure positive scale is a for-loop. Anything
-// else is baked. Scatter is baked too, except a plain grid: OpenSCAD has no
-// bitwise operators, so it cannot run the mulberry32 placement.
+// Reuse is a module. A repeat that only moves, turns about the origin or scales is a
+// for loop; others are baked. So is scatter, except a plain grid: mulberry32 needs
+// bitwise operators, which OpenSCAD lacks.
 
-import { n, trsOf, axisAngle, matrixRows } from './text-encode.js';
+import { DIGITS, n, trsOf, axisAngle, matrixRows } from './text-encode.js';
+import { TextWriter, pointList } from './text-writer.js';
 import { repeatCopies, scatterCopies, paint, surfaceMesh } from './export-model.js';
 
 function indent(text, spaces = 2) {
@@ -244,9 +231,17 @@ function polygon(regions) {
 }
 
 function polyhedron(mesh) {
-  const pts = [];
-  for (let i = 0; i < mesh.positions.length; i += 3) pts.push(`[${n(mesh.positions[i])}, ${n(mesh.positions[i + 1])}, ${n(mesh.positions[i + 2])}]`);
-  const faces = [];
-  for (let i = 0; i < mesh.indices.length; i += 3) faces.push(`[${mesh.indices[i]}, ${mesh.indices[i + 2]}, ${mesh.indices[i + 1]}]`);
-  return `polyhedron(points=[${pts.join(', ')}], faces=[${faces.join(', ')}], convexity=8);`;
+  const idx = mesh.indices;
+  const faces = new TextWriter(idx.length * 8 + 64);
+  // OpenSCAD wants the corners clockwise seen from outside
+  for (let i = 0; i < idx.length; i += 3) {
+    faces.ascii(i ? ', [' : '[');
+    faces.int(idx[i]);
+    faces.ascii(', ');
+    faces.int(idx[i + 2]);
+    faces.ascii(', ');
+    faces.int(idx[i + 1]);
+    faces.code(93);
+  }
+  return `polyhedron(points=[${pointList(mesh.positions, DIGITS, '[', ']')}], faces=[${faces}], convexity=8);`;
 }

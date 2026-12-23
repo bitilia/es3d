@@ -931,7 +931,7 @@ table.gallery img {
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.92) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Cpath d='M0 0L10 6L0 12Z' fill='%230e3d3a'/%3E%3C/svg%3E") no-repeat 56% 50% / 13px;
+  background: rgba(255, 255, 255, 0.92) url("./icons/play.svg") no-repeat 56% 50% / 13px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
 }
 
@@ -1685,4 +1685,25 @@ textarea.code {
 
 .nf-sign.drawn .nf-text {
   opacity: 0;
+}
+
+/* ------------------------------------------------------- text to copy (Ask AI) */
+
+.copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.copy-note {
+  color: var(--muted);
+}
+
+pre.prompt {
+  max-height: 70vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  line-height: 1.6;
 }

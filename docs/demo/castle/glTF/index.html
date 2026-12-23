@@ -22,19 +22,6 @@
     <script>document.documentElement.classList.add('js');</script>
   </head>
   <body>
-    <!-- icon sprite -->
-    <svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
-      <symbol id="i-rune" viewBox="0 0 24 24"><path d="M12 2.5 19.5 12 12 21.5 4.5 12Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 7.5v9M9 10.5l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-      <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m15.5 8.5-2 5-5 2 2-5Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
-      <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 4.5l-3 15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></symbol>
-      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></symbol>
-      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 20V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-      <symbol id="i-sigil" viewBox="-50 -50 100 100"><circle r="45" fill="none" stroke="currentColor" stroke-width="3.5"/><circle r="38.5" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".55"/><polygon points="0,-38.5 -27.2,27.2 38.5,0 -27.2,-27.2 0,38.5 27.2,-27.2 -38.5,0 27.2,27.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path fill="currentColor" d="M0 -16 L-2.6 -6.2 L-11.3 -11.3 L-6.2 -2.6 L-16 0 L-6.2 2.6 L-11.3 11.3 L-2.6 6.2 L0 16 L2.6 6.2 L11.3 11.3 L6.2 2.6 L16 0 L6.2 -2.6 L11.3 -11.3 L2.6 -6.2 Z"/></symbol>
-    </svg>
-
     <a class="skip-link" href="#content">Skip to content</a>
 
     <!-- the 3D world, behind everything -->
@@ -58,7 +45,7 @@
 
     <header class="site-header" id="site-header">
       <a class="brand" href="../" aria-label="Moon Spire, choose how the castle is drawn">
-        <svg class="brand-sigil" aria-hidden="true"><use href="#i-sigil" /></svg>
+        <svg class="brand-sigil" aria-hidden="true"><use href="../../../icons/castle/sigil.svg#icon" /></svg>
         <span class="brand-word">Moon<span>Spire</span></span>
       </a>
       <nav class="site-nav" aria-label="Primary">
@@ -71,11 +58,11 @@
       </nav>
       <div class="header-actions">
         <button class="btn btn-ghost btn-sm" type="button" data-explore>
-          <svg class="ico ico-turn" aria-hidden="true"><use href="#i-compass" /></svg>
+          <svg class="ico ico-turn" aria-hidden="true"><use href="../../../icons/castle/compass.svg#icon" /></svg>
           Explore the castle
         </button>
         <button class="btn btn-ghost btn-icon menu-button" type="button" popovertarget="mobile-menu" aria-label="Open menu">
-          <svg class="ico" aria-hidden="true"><use href="#i-menu" /></svg>
+          <svg class="ico" aria-hidden="true"><use href="../../../icons/castle/menu.svg#icon" /></svg>
         </button>
       </div>
     </header>
@@ -84,7 +71,7 @@
       <div class="mobile-menu-head">
         <span class="brand-word">Moon<span>Spire</span></span>
         <button class="btn btn-ghost btn-icon btn-sm" type="button" popovertarget="mobile-menu" popovertargetaction="hide" aria-label="Close menu">
-          <svg class="ico" aria-hidden="true"><use href="#i-close" /></svg>
+          <svg class="ico" aria-hidden="true"><use href="../../../icons/castle/close.svg#icon" /></svg>
         </button>
       </div>
       <ol class="mobile-menu-list">
@@ -97,7 +84,7 @@
         <li><a href="#observatorium"><span>VI</span>Orb</a></li>
         <li><a href="#finis"><span>·</span>Seal</a></li>
       </ol>
-      <button class="btn btn-primary btn-lg mobile-menu-cta" type="button" data-explore><svg class="ico ico-turn" aria-hidden="true"><use href="#i-compass" /></svg>Explore the castle</button>
+      <button class="btn btn-primary btn-lg mobile-menu-cta" type="button" data-explore><svg class="ico ico-turn" aria-hidden="true"><use href="../../../icons/castle/compass.svg#icon" /></svg>Explore the castle</button>
     </div>
 
     <nav class="rail" aria-label="Chapters">
@@ -123,12 +110,12 @@
         <section class="hero" id="top" aria-labelledby="hero-title">
           <span class="stop" data-es3d-stop="0" aria-hidden="true"></span>
           <div class="hero-content">
-            <p class="eyebrow"><svg class="ico" aria-hidden="true"><use href="#i-sigil" /></svg>Moon Spire <span aria-hidden="true">·</span> MMXXVI</p>
+            <p class="eyebrow"><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/sigil.svg#icon" /></svg>Moon Spire <span aria-hidden="true">·</span> MMXXVI</p>
             <h1 id="hero-title"><span class="line">A keep written</span> <span class="line">in one <em>file</em></span></h1>
             <p class="lede">This castle is a text file. ES3D names the trees, the stairs and the flight, and the browser builds them for your screen. The glTF of the same world is those meshes already carved, 4,162 KB beside 64 KB of text.</p>
             <div class="cta-row">
-              <a class="btn btn-primary btn-lg" href="#lacus"><span>Begin<span class="more"> the ascent</span></span><svg class="ico ico-nudge" aria-hidden="true"><use href="#i-arrow" /></svg></a>
-              <button class="btn btn-ghost btn-lg" type="button" data-explore><svg class="ico ico-turn" aria-hidden="true"><use href="#i-compass" /></svg><span>Explore<span class="more"> freely</span></span></button>
+              <a class="btn btn-primary btn-lg" href="#lacus"><span>Begin<span class="more"> the ascent</span></span><svg class="ico ico-nudge" aria-hidden="true"><use href="../../../icons/castle/arrow.svg#icon" /></svg></a>
+              <button class="btn btn-ghost btn-lg" type="button" data-explore><svg class="ico ico-turn" aria-hidden="true"><use href="../../../icons/castle/compass.svg#icon" /></svg><span>Explore<span class="more"> freely</span></span></button>
             </div>
             <ul class="hero-meta" aria-label="The file">
               <li><strong>XII</strong><span>Stones, one shape</span></li>
@@ -146,9 +133,9 @@
             <h2 id="lacus-title">The lake is written, then drawn</h2>
             <p>The waterfall is one sweep along a path, and the spray is a loop. ES3D keeps those words in the file. glTF keeps the triangles they become, frozen at the detail chosen when the file was exported.</p>
             <ul class="features">
-              <li><svg class="ico" aria-hidden="true"><use href="#i-rune" /></svg><span><strong>One description</strong> places every tree. glTF stores the mesh that description becomes.</span></li>
-              <li><svg class="ico" aria-hidden="true"><use href="#i-rune" /></svg><span><strong>Detail follows the screen.</strong> Come closer and ES3D cuts a finer shape. A glTF mesh stays at the triangles it shipped with.</span></li>
-              <li><svg class="ico" aria-hidden="true"><use href="#i-rune" /></svg><span><strong>The same flight.</strong> Both pages draw 54,787 objects, the same lights and the same path.</span></li>
+              <li><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/rune.svg#icon" /></svg><span><strong>One description</strong> places every tree. glTF stores the mesh that description becomes.</span></li>
+              <li><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/rune.svg#icon" /></svg><span><strong>Detail follows the screen.</strong> Come closer and ES3D cuts a finer shape. A glTF mesh stays at the triangles it shipped with.</span></li>
+              <li><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/rune.svg#icon" /></svg><span><strong>The same flight.</strong> Both pages draw 54,787 objects, the same lights and the same path.</span></li>
             </ul>
           </article>
         </section>
@@ -187,9 +174,9 @@
             <h2 id="atrium-title">A forest from a single seed</h2>
             <p>The violet tree is swept boughs and a canopy scattered by a seed. The wood around the court is that idea, repeated. Export it to glTF and the seed is gone: only one forest of finished leaves remains.</p>
             <ul class="features">
-              <li><svg class="ico" aria-hidden="true"><use href="#i-rune" /></svg><span><strong>Change the seed</strong> and the wood moves. The arrangement is a number in the ES3D file.</span></li>
-              <li><svg class="ico" aria-hidden="true"><use href="#i-rune" /></svg><span><strong>Shapes, until you draw them.</strong> Roofs and boughs stay descriptions. Triangles appear when the browser needs them.</span></li>
-              <li><svg class="ico" aria-hidden="true"><use href="#i-rune" /></svg><span><strong>A smaller file.</strong> This world is 64 KB of text. The glTF binary of the same castle is 4,162 KB.</span></li>
+              <li><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/rune.svg#icon" /></svg><span><strong>Change the seed</strong> and the wood moves. The arrangement is a number in the ES3D file.</span></li>
+              <li><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/rune.svg#icon" /></svg><span><strong>Shapes, until you draw them.</strong> Roofs and boughs stay descriptions. Triangles appear when the browser needs them.</span></li>
+              <li><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/rune.svg#icon" /></svg><span><strong>A smaller file.</strong> This world is 64 KB of text. The glTF binary of the same castle is 4,162 KB.</span></li>
             </ul>
           </article>
         </section>
@@ -201,9 +188,9 @@
             <h2 id="ascensio-title">Sixty-six steps, one instruction</h2>
             <p>The stair is a repeat and the rail is one helix. ES3D writes the rule, and the tower climbs as far as the count says. glTF writes out every tread that rule produced.</p>
             <ul class="features">
-              <li><svg class="ico" aria-hidden="true"><use href="#i-rune" /></svg><span><strong>Repeat, rather than copy.</strong> Sixty-six steps are one step and a number in the file.</span></li>
-              <li><svg class="ico" aria-hidden="true"><use href="#i-rune" /></svg><span><strong>A curve, kept as a curve.</strong> The rail is swept along a helix. glTF stores the segments that sweep produced.</span></li>
-              <li><svg class="ico" aria-hidden="true"><use href="#i-rune" /></svg><span><strong>The flight is in the file.</strong> The camera path sits beside the castle, and both pages follow it.</span></li>
+              <li><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/rune.svg#icon" /></svg><span><strong>Repeat, rather than copy.</strong> Sixty-six steps are one step and a number in the file.</span></li>
+              <li><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/rune.svg#icon" /></svg><span><strong>A curve, kept as a curve.</strong> The rail is swept along a helix. glTF stores the segments that sweep produced.</span></li>
+              <li><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/rune.svg#icon" /></svg><span><strong>The flight is in the file.</strong> The camera path sits beside the castle, and both pages follow it.</span></li>
             </ul>
           </article>
         </section>
@@ -225,15 +212,15 @@
         <section class="finale" id="finis" aria-labelledby="finis-title">
           <span class="stop" data-es3d-stop="1" aria-hidden="true"></span>
           <article class="card card-finale">
-            <p class="kicker"><span class="numeral">◆</span>Seal</p>
+            <p class="kicker"><span class="numeral"><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/rune.svg#icon" /></svg></span>Seal</p>
             <h2 id="finis-title">You have flown through a document</h2>
             <p>The lake, the bridge and the stair were a text file. ES3D is that document. glTF is the same castle after the document has been compiled into meshes and packed away.</p>
             <div class="finale-actions">
-              <button class="btn btn-primary btn-lg" type="button" data-explore><svg class="ico ico-turn" aria-hidden="true"><use href="#i-compass" /></svg>Explore the castle</button>
-              <a class="btn btn-ghost btn-lg" href="#top"><svg class="ico ico-lift" aria-hidden="true"><use href="#i-arrow-up" /></svg>Fly back to the start</a>
+              <button class="btn btn-primary btn-lg" type="button" data-explore><svg class="ico ico-turn" aria-hidden="true"><use href="../../../icons/castle/compass.svg#icon" /></svg>Explore the castle</button>
+              <a class="btn btn-ghost btn-lg" href="#top"><svg class="ico ico-lift" aria-hidden="true"><use href="../../../icons/castle/arrow-up.svg#icon" /></svg>Fly back to the start</a>
             </div>
             <div class="finale-foot">
-              <a class="text-link" href="#" id="download-scene" download="castle.glb"><svg class="ico" aria-hidden="true"><use href="#i-download" /></svg>Download the scene</a>
+              <a class="text-link" href="#" id="download-scene" download="castle.glb"><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/download.svg#icon" /></svg>Download the scene</a>
               <span>One file, exported from the ES3D one</span>
             </div>
           </article>
@@ -261,7 +248,7 @@
       <div class="footer-inner">
         <div class="footer-brand">
           <a class="brand" href="#top" aria-label="Moon Spire, back to the top">
-            <svg class="brand-sigil" aria-hidden="true"><use href="#i-sigil" /></svg>
+            <svg class="brand-sigil" aria-hidden="true"><use href="../../../icons/castle/sigil.svg#icon" /></svg>
             <span class="brand-word">Moon<span>Spire</span></span>
           </a>
           <p>The castle is kept as words. ES3D is that text. The glTF is the same castle after the words have been packed into meshes.</p>
@@ -291,14 +278,14 @@
     <div class="explore-hud" id="explore-hud" hidden>
       <p class="explore-hint"><strong>Drag</strong> to orbit · <strong>Scroll</strong> or pinch to zoom · <strong>Click</strong> anything to name it</p>
       <button class="btn btn-primary btn-sm" type="button" id="explore-exit">
-        <svg class="ico ico-turn" aria-hidden="true"><use href="#i-close" /></svg>Return to the tour
+        <svg class="ico ico-turn" aria-hidden="true"><use href="../../../icons/castle/close.svg#icon" /></svg>Return to the tour
       </button>
     </div>
     <p class="pick-label" id="pick-label" role="status" aria-live="polite"></p>
 
     <div class="no-3d-note" id="no-3d-note" hidden role="note">
       <p>This browser cannot draw the 3D castle (it needs WebGL2), so this is a still of it.</p>
-      <button class="btn btn-ghost btn-icon btn-sm" type="button" aria-label="Dismiss"><svg class="ico" aria-hidden="true"><use href="#i-close" /></svg></button>
+      <button class="btn btn-ghost btn-icon btn-sm" type="button" aria-label="Dismiss"><svg class="ico" aria-hidden="true"><use href="../../../icons/castle/close.svg#icon" /></svg></button>
     </div>
 
     <script type="module" src="./main.js"></script>

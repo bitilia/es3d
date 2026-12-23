@@ -6,23 +6,14 @@
 //   tile.replace(newSource);     // only this fragment is rebuilt
 //   tile.remove();
 //
-// Every fragment is a conforming version-1 document, so any reader can open
-// it on its own; the stage only draws several of them together. Each keeps
-// its own compile result: its own ids (fragment.setTransforms, <use>), its
-// own scene graph and animation. Drawing goes through a SceneSet
-// (scene-set.js): materials with identical parameters are one material for
-// the whole stage, and one GeometryCache serves the host and every fragment,
-// each building under its own owner (geometry-cache.js), so a shape repeated
-// across tiles is generated and uploaded once.
+// Each keeps its own compile result: ids, scene graph and animation. A SceneSet
+// (scene-set.js) draws them together, with equal materials merged and one GeometryCache
+// for all, so a shape repeated across tiles is generated once.
 //
-// Changes are queued: applyQueued(budget) compiles and places them in the
-// stage's frame loop until the budget (ms) is spent, and the rest waits for
-// the next frame. A change already started finishes over budget. Removing and
-// hiding are applied at once: they cost what the fragment's own geometry and
-// material lists do, and a page expects a removed tile gone in the next frame.
+// Changes are queued: applyQueued(budget) places them until the budget (ms) is spent.
+// One already started may finish over it. Removing and hiding are immediate and cheap.
 //
-// This module has no DOM: the stage (render/stage.js) connects it to the
-// renderer and the frame loop, and the tests drive it directly.
+// No DOM here: the stage (render/stage.js) connects this to the renderer.
 
 import { compile, now as clockNow } from '../pipeline.js';
 import { parse, formatDiagnostics } from '../format/parse.js';
@@ -86,10 +77,8 @@ export class Fragment {
   }
 
   /**
-   * Replace the local matrix of elements of this fragment, by their ids in
-   * this fragment's document. Same entries, rules and return values as
-   * stage.setTransforms: false for an id that is missing or drawn in more
-   * than one place.
+   * Replace the local matrix of elements of this fragment, by their ids in its own document.
+   * Entries and return values are those of stage.setTransforms.
    * @param {Array<[string, ArrayLike<number>]|{id: string, matrix: ArrayLike<number>}>} entries
    */
   setTransforms(entries) {

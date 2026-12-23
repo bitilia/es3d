@@ -1,13 +1,11 @@
 #!/usr/bin/env node
-// Renders the pictures of the example gallery (docs/public/thumbs/*.jpg)
-// with the reference renderer: each example is opened in ES3D Studio's
-// minimal mode in headless Chromium and the viewport is saved as a JPEG.
+// Renders the example gallery's pictures (docs/public/thumbs/*.jpg) from ES3D Studio's
+// minimal mode in headless Chromium.
 //
 //   node scripts/make-thumbnails.mjs            all examples
 //   node scripts/make-thumbnails.mjs forest     only some (ids from the manifest)
 //
-// Needs Playwright (npm i -D playwright && npx playwright install chromium,
-// or a global installation), like the browser benchmark.
+// Needs Playwright (npm i -D playwright && npx playwright install chromium).
 
 import fs from 'node:fs';
 import os from 'node:os';

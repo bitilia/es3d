@@ -1,23 +1,17 @@
-// A scene set: the instance tables a stage draws together, the host
-// document's and one per fragment (stage.add).
+// A scene set: the instance tables a stage draws together, the host document's and one
+// per fragment.
 //
-// Each part keeps the RenderScene that compile() made for it, unchanged, so
-// setTransforms, animation and ids work inside a part exactly as in a single
-// document. Rows refer to their own document's geometry and material lists;
-// the set keeps one list of each for all parts and a small map per part from
-// its indices to the set's. The frame builder and picking read every placed,
-// visible part through those maps (frame-builder.js, picking.js), so adding,
-// hiding or removing a part never copies, moves or renumbers anyone's rows.
+// Each part keeps the RenderScene compile() made, so ids, setTransforms and animation
+// work as in a single document. The set holds one material list and one geometry list
+// for all, and a map per part from its indices to the set's. The frame builder and
+// picking read through those maps, so adding or removing a part never moves anyone's
+// rows.
 //
-// Materials with identical parameters are one material across all parts (the
-// specification asks readers to deduplicate them), and a geometry entry the
-// host and several tiles use is one entry. Both lists count their users: a
-// slot no part uses is freed, and its geometry is reported to the renderer
-// (takeReleased) so the pool can repack once enough of it is unused.
+// Equal materials are one across all parts. Both lists count their users: a slot nobody
+// uses is freed, and its geometry reported to the renderer (takeReleased).
 //
-// While nothing but the host is placed, the order of both lists is the order
-// the host's own lists have, and parts placed in turn extend them in the order
-// one merged document would: the picture is the same as showing that document.
+// The lists keep the order one merged document would have, so the picture is the same
+// as showing that document.
 
 import { Material } from '../material/materials.js';
 

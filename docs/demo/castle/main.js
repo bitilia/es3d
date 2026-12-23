@@ -1,28 +1,19 @@
-// Lorem Ipsum: the page around the flight.
-//
-// The castle is one ES3D document (scene/castle.es3d). Its first camera is
-// driven by page scroll: controls mode=scroll plus animations with
-// timeline=scroll, whose keyTimes match the [data-es3d-stop] markers in
-// castle/es3d/index.html. This file starts the stage, keeps the page chrome in step with
-// the flight, and adds what a page needs around it: a loader, chapter
-// navigation, a free-orbit mode with picking, the source drawers and a still
-// for browsers that cannot draw 3D.
+// Lorem Ipsum: the page around the flight. The castle is one document
+// (scene/castle.es3d) whose camera follows page scroll; its keyTimes match the
+// [data-es3d-stop] markers in castle/es3d/index.html. This file starts the stage and
+// adds the loader, chapters, a free orbit with picking, the source drawers and a still
+// for browsers without 3D.
 
 import { createStage, compile, parse, walk } from '../../../src/index.js';
 import sceneSource from './scene/castle.es3d?raw';
 import sceneUrl from './scene/castle.es3d?url';
+import { $, $$, menu, pageProgress, showProgress, tour } from './page.js';
 import './plaques.js';
 
-const $ = (sel, root = document) => root.querySelector(sel);
-const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const params = new URLSearchParams(location.search);
 const docEl = document.documentElement;
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const phone = matchMedia('(max-width: 720px)');
 const portrait = matchMedia('(orientation: portrait)');
-
-/** Progress values of the chapter stops, in page order (see keyTimes in the scene). */
-const stops = $$('[data-es3d-stop]').map((el) => Number(el.dataset.es3dStop));
 
 // ---------------------------------------------------------------------------
 // The document, adapted to the device
@@ -84,86 +75,7 @@ let source = framedFor(adapted, portrait.matches);
 let exploreSource = exploreVersion(source);
 
 // ---------------------------------------------------------------------------
-// Page chrome that works with or without 3D
-
-const header = $('#site-header');
-let scrollQueued = false;
-const onScroll = () => {
-  if (scrollQueued) return;
-  scrollQueued = true;
-  requestAnimationFrame(() => {
-    scrollQueued = false;
-    header.classList.toggle('is-scrolled', scrollY > 24);
-  });
-};
-addEventListener('scroll', onScroll, { passive: true });
-onScroll();
-
-/** Scroll so that a section's stop marker sits in the middle of the viewport: its key view. */
-function scrollToSection(section) {
-  const marker = $('.stop', section);
-  const target = scrollY + marker.getBoundingClientRect().top - innerHeight / 2;
-  scrollTo({ top: Math.max(0, target), behavior: reducedMotion.matches ? 'auto' : 'smooth' });
-}
-
-// links to a chapter fly to its key view; other in-page links (the skip
-// link) keep their usual behaviour
-const menu = $('#mobile-menu');
-document.addEventListener('click', (event) => {
-  const link = event.target.closest('a[href^="#"]');
-  if (!link) return;
-  const id = link.getAttribute('href').slice(1);
-  const section = id && document.getElementById(id);
-  if (!section || !$('.stop', section)) return;
-  event.preventDefault();
-  try {
-    if (menu.matches(':popover-open')) menu.hidePopover();
-  } catch {
-    // no popover support: the menu button does nothing there anyway
-  }
-  scrollToSection(section);
-  history.replaceState(null, '', `#${id}`);
-});
-
-// chapter rail: the stop nearest to the camera's progress is the current
-// step; the header and phone menus mark the same chapter where they list it
-const railLinks = $$('.rail a');
-const chapterIds = railLinks.map((a) => a.getAttribute('href').slice(1));
-const menuLinks = $$('.site-nav a, .mobile-menu-list a');
-let currentStep = -1;
-function updateRail(progress) {
-  let best = 0;
-  for (let i = 1; i < stops.length; i++) if (Math.abs(stops[i] - progress) < Math.abs(stops[best] - progress)) best = i;
-  if (best === currentStep) return;
-  currentStep = best;
-  railLinks.forEach((a, i) => (i === best ? a.setAttribute('aria-current', 'step') : a.removeAttribute('aria-current')));
-  const href = `#${chapterIds[best]}`;
-  menuLinks.forEach((a) => (a.getAttribute('href') === href ? a.setAttribute('aria-current', 'location') : a.removeAttribute('aria-current')));
-}
-
-// without a stage, progress follows the page scroll through the tour
-const tour = $('#tour');
-function pageProgress() {
-  const r = tour.getBoundingClientRect();
-  const range = r.height - innerHeight;
-  return range > 0 ? Math.min(1, Math.max(0, -r.top / range)) : 0;
-}
-
-// Progress is set on the two bars that draw it. Set on the root, an
-// inherited custom property would restyle the whole page on every frame
-// of scrolling.
-const progressBars = $$('.progress-line span, .rail-track span');
-let shownProgress = -1;
-function showProgress(p) {
-  if (Math.abs(p - shownProgress) < 0.0005) return;
-  shownProgress = p;
-  const value = p.toFixed(4);
-  for (const bar of progressBars) bar.style.setProperty('--progress', value);
-  updateRail(p);
-}
-
-// the chapter rail bows out once the flight is over
-new IntersectionObserver(([entry]) => document.body.classList.toggle('past-tour', entry.isIntersecting), { rootMargin: '0px 0px -40% 0px' }).observe($('.made-of'));
+// The scene download
 
 // download the scene exactly as written; inside a frame, where downloads are
 // often blocked, offer to copy it instead
@@ -174,7 +86,7 @@ if (window.self !== window.top) {
   copy.type = 'button';
   copy.className = download.className;
   copy.innerHTML = download.innerHTML.replace('Download the scene', 'Copy the scene');
-  copy.querySelector('use').setAttribute('href', '#i-code');
+  copy.querySelector('use').setAttribute('href', '../../../icons/castle/code.svg#icon');
   download.replaceWith(copy);
   copy.addEventListener('click', async () => {
     const label = copy.lastChild;
@@ -271,30 +183,6 @@ let stage = null;
 let exploring = false;
 let exploreOpener = null;
 
-// The tour never drags the camera, so the stage's orbit controls hold no
-// listeners until someone explores. Their wheel listener is non-passive
-// (it zooms), and on a full-screen canvas it would make every scroll of the
-// page wait for the main thread while it draws the world: the text and
-// buttons would stutter as they scroll. The handler names are those of the
-// pinned @es3d/es3d 1.0.1 OrbitControls.
-const CONTROL_EVENTS = [
-  ['pointerdown', '_down'],
-  ['pointermove', '_move'],
-  ['pointerup', '_up'],
-  ['pointercancel', '_up'],
-  ['wheel', '_wheel', { passive: false }],
-  ['contextmenu', '_ctx'],
-  ['dblclick', '_dbl'],
-];
-function listenForControls(on) {
-  const controls = stage.controls;
-  for (const [type, key, options] of CONTROL_EVENTS) {
-    if (typeof controls[key] !== 'function') continue;
-    if (on) controls.el.addEventListener(type, controls[key], options);
-    else controls.el.removeEventListener(type, controls[key]);
-  }
-}
-
 async function start() {
   const canvas = $('#world');
   try {
@@ -309,7 +197,8 @@ async function start() {
   } catch (err) {
     return noStage(err);
   }
-  listenForControls(false);
+  // nothing listens for dragging until someone explores, so scrolling never waits
+  stage.controls.disconnect();
   // Same cap as the glTF page. The renderer default is 2; phones draw at 1.5.
   stage.renderer.options.maxPixelRatio = phone.matches ? 1.5 : 2;
   const result = stage.show(source);
@@ -410,7 +299,7 @@ function enterExplore(opener) {
   docEl.style.overflow = 'hidden';
   hud.hidden = false;
   stage.show(exploreSource);
-  listenForControls(true);
+  stage.controls.connect();
   $('#explore-exit').focus({ preventScroll: true });
 }
 
@@ -419,7 +308,7 @@ function exitExplore() {
   exploring = false;
   pickLabel.classList.remove('is-visible');
   hud.hidden = true;
-  listenForControls(false);
+  stage.controls.disconnect();
   stage.show(source);
   document.body.classList.remove('exploring');
   docEl.style.overflow = '';

@@ -1,11 +1,10 @@
-// glTF 2.0 binary (GLB) export and import.
+// glTF 2.0 binary (GLB) export and import. Export modes:
 //
-// Export modes:
-//   nodes      one node per instance referencing a shared mesh (glTF's native
-//              reuse; hierarchy is flattened because glTF nodes cannot be shared)
+//   nodes      one node per instance, sharing meshes (glTF's native reuse)
 //   instanced  EXT_mesh_gpu_instancing: one node per (mesh, material) with
-//              TRANSLATION / ROTATION / SCALE instance accessors
-// The importer understands both, plus node hierarchies, TRS and matrices.
+//              TRANSLATION / ROTATION / SCALE accessors
+//
+// The importer reads both, and node hierarchies, TRS and matrices.
 
 import * as mat4 from '../math/mat4.js';
 import { Mesh } from '../geometry/mesh.js';
@@ -320,8 +319,59 @@ export function isGLB(bytes) {
 }
 
 /**
- * Typed views of accessor data over a list of buffers.
- * Vertex attributes (asFloat) come back as Float32Array, normalized integers mapped to [-1,1] / [0,1].
+ * `count` elements of `comps` components from a buffer view: a view of the
+ * buffer where the data is packed and aligned, a copy where it is not.
+ */
+function readElements(json, buffers, { bufferView, byteOffset = 0, componentType }, comps, count, what) {
+  const Ctor = TYPED[componentType];
+  if (!Ctor) throw new Error(`Unsupported accessor component type ${componentType}.`);
+  const view = json.bufferViews[bufferView];
+  const buf = buffers[view.buffer];
+  if (!buf) throw new Error(`glTF buffer ${view.buffer} is missing.`);
+  const start = buf.byteOffset + (view.byteOffset || 0) + byteOffset;
+  const elemBytes = comps * Ctor.BYTES_PER_ELEMENT;
+  const stride = view.byteStride || elemBytes;
+  const end = start + (count ? stride * (count - 1) + elemBytes : 0);
+  if (end > buf.byteOffset + buf.byteLength) throw new Error(`${what} reads past the end of buffer ${view.buffer}.`);
+  const n = comps * count;
+  if (stride === elemBytes) {
+    if (start % Ctor.BYTES_PER_ELEMENT === 0) return new Ctor(buf.buffer, start, n);
+    return new Ctor(buf.buffer.slice(start, start + n * Ctor.BYTES_PER_ELEMENT));
+  }
+  const out = new Ctor(n);
+  const src = new DataView(buf.buffer);
+  const get = GETTERS[componentType];
+  for (let k = 0; k < count; k++) {
+    for (let c = 0; c < comps; c++) out[k * comps + c] = get(src, start + k * stride + c * Ctor.BYTES_PER_ELEMENT);
+  }
+  return out;
+}
+
+/** A copy of `base` with the elements a sparse accessor replaces (glTF 2.0, 3.6.2.3). */
+function applySparse(json, buffers, { sparse, componentType, count }, base, comps, what) {
+  const at = readElements(json, buffers, sparse.indices, 1, sparse.count, `${what} (sparse indices)`);
+  const values = readElements(json, buffers, { ...sparse.values, componentType }, comps, sparse.count, `${what} (sparse values)`);
+  const out = base.slice();
+  for (let k = 0; k < sparse.count; k++) {
+    if (at[k] >= count) throw new Error(`${what} replaces element ${at[k]} of ${count}.`);
+    for (let c = 0; c < comps; c++) out[at[k] * comps + c] = values[k * comps + c];
+  }
+  return out;
+}
+
+/** Numbers as floats; normalized integers become [-1,1] or [0,1]. */
+function toFloats(arr, { normalized, componentType }) {
+  const out = new Float32Array(arr);
+  if (normalized) {
+    const d = NORMALIZE[componentType];
+    for (let k = 0; k < arr.length; k++) out[k] = Math.max(arr[k] / d, -1);
+  }
+  return out;
+}
+
+/**
+ * Typed views of accessor data over a list of buffers. Vertex attributes
+ * (asFloat) come back as Float32Array.
  */
 function makeAccessor(json, buffers) {
   const cache = new Map();
@@ -329,45 +379,15 @@ function makeAccessor(json, buffers) {
     const key = asFloat ? -1 - i : i;
     if (cache.has(key)) return cache.get(key);
     const a = json.accessors[i];
-    if (!a) throw new Error(`glTF accessor ${i} does not exist.`);
-    if (a.sparse) throw new Error(`glTF accessor ${i} is sparse; sparse accessors are not supported.`);
+    const what = `glTF accessor ${i}`;
+    if (!a) throw new Error(`${what} does not exist.`);
     const Ctor = TYPED[a.componentType];
     if (!Ctor) throw new Error(`Unsupported accessor component type ${a.componentType}.`);
     const comps = COMPONENTS[a.type];
-    const n = comps * a.count;
-    let arr;
-    if (a.bufferView === undefined) {
-      arr = new Ctor(n); // no data: all zeros (glTF 2.0, 3.6.2.1)
-    } else {
-      const view = json.bufferViews[a.bufferView];
-      const buf = buffers[view.buffer];
-      if (!buf) throw new Error(`glTF buffer ${view.buffer} is missing.`);
-      const byteOffset = buf.byteOffset + (view.byteOffset || 0) + (a.byteOffset || 0);
-      const stride = view.byteStride || 0;
-      const elemBytes = comps * Ctor.BYTES_PER_ELEMENT;
-      const end = byteOffset + (a.count ? (stride || elemBytes) * (a.count - 1) + elemBytes : 0);
-      if (end > buf.byteOffset + buf.byteLength) throw new Error(`glTF accessor ${i} reads past the end of buffer ${view.buffer}.`);
-      if (stride && stride !== elemBytes) {
-        arr = new Ctor(n);
-        const src = new DataView(buf.buffer);
-        const get = GETTERS[a.componentType];
-        for (let k = 0; k < a.count; k++) {
-          for (let c = 0; c < comps; c++) arr[k * comps + c] = get(src, byteOffset + k * stride + c * Ctor.BYTES_PER_ELEMENT);
-        }
-      } else if (byteOffset % Ctor.BYTES_PER_ELEMENT === 0) {
-        arr = new Ctor(buf.buffer, byteOffset, n);
-      } else {
-        arr = new Ctor(buf.buffer.slice(byteOffset, byteOffset + n * Ctor.BYTES_PER_ELEMENT));
-      }
-    }
-    if (asFloat && !(arr instanceof Float32Array)) {
-      const f = new Float32Array(arr.length);
-      if (a.normalized) {
-        const d = NORMALIZE[a.componentType];
-        for (let k = 0; k < arr.length; k++) f[k] = Math.max(arr[k] / d, -1);
-      } else f.set(arr);
-      arr = f;
-    }
+    // without a buffer view every element is zero (glTF 2.0, 3.6.2.1)
+    let arr = a.bufferView === undefined ? new Ctor(comps * a.count) : readElements(json, buffers, a, comps, a.count, what);
+    if (a.sparse) arr = applySparse(json, buffers, a, arr, comps, what);
+    if (asFloat && !(arr instanceof Float32Array)) arr = toFloats(arr, a);
     cache.set(key, arr);
     return arr;
   };
@@ -406,6 +426,15 @@ function decodeBase64(s) {
   return out;
 }
 
+/** The file name a URI gives; one with a stray % is taken as it is. */
+export function decodedUri(uri) {
+  try {
+    return decodeURIComponent(uri);
+  } catch {
+    return uri;
+  }
+}
+
 /**
  * Bytes of a glTF buffer: an embedded data: URI, or a file from `resources`
  * (looked up by its URI, then by its file name, ignoring case).
@@ -418,7 +447,7 @@ function loadBuffer(buffer, index, resources) {
     if (comma < 0 || !/;base64$/i.test(uri.slice(0, comma))) throw new Error(`glTF buffer ${index}: only base64 data: URIs are supported.`);
     return decodeBase64(uri.slice(comma + 1));
   }
-  const name = decodeURIComponent(uri);
+  const name = decodedUri(uri);
   const files = resources || {};
   const base = name.split('/').pop();
   const key = [name, base].find((k) => files[k]) || Object.keys(files).find((k) => k.toLowerCase() === base.toLowerCase());

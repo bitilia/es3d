@@ -64,12 +64,15 @@ export const PAGES = [
     },
   },
   { file: 'download/index.html', name: 'Download' },
+  { file: 'ask-ai/index.html', name: 'Ask AI' },
   { file: 'history/index.html', name: 'Release history' },
   { file: 'faq/index.html', name: 'FAQ' },
   { file: 'benchmark-devices/index.html', name: 'Benchmarks', image: 'studio-forest.jpg' },
   { file: 'convert/index.html', name: 'File converter' },
   { file: 'studio/index.html', name: 'ES3D Studio' },
-  { file: 'modeller/index.html', name: 'ES3D Modeller' },
+  // forwards to Studio, which the Modeller became part of
+  { file: 'modeller/index.html', name: 'ES3D Modeller', sitemap: false },
+  { file: 'ns/1/index.html', name: 'ES3D namespace, version 1' },
   { file: '404.html', name: 'Page not found', sitemap: false },
 ];
 

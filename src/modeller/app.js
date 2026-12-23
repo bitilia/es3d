@@ -1,24 +1,19 @@
-// The ES3D Modeller page (docs/modeller/): type points, join them into flat
-// planes, add any other ES3D element placed from the points, paint and edit
-// everything, and save the model as ES3D.
+// The Build half of ES3D Studio: points, flat planes through them, and any other
+// element placed from the points.
 //
-// The model (model.js) is the one source of truth. Every edit goes through
-// change(), which keeps the undo history and the browser's copy, and redraws.
-// The 3D view is the model's own ES3D plus editing aids, drawn by the ES3D
-// renderer. Point handles and labels are HTML on top of it, so they can be
-// clicked and dragged without the camera moving.
+// The model (model.js) is the source of truth. Every edit goes through change(), which
+// keeps the undo history and the browser's copy, and redraws. Studio's source is read
+// into a model on the way in and written back on the way out. Point handles are HTML
+// over the view, so dragging one does not move the camera.
 
-import { createStage } from '../render/stage.js';
 import { h, $, clear, formatBytes } from '../ui/dom.js';
 import { highlightXml } from '../ui/highlight.js';
-import { download } from '../io/download.js';
 import { formatNumber } from '../format/value-format.js';
-import { writeHandoff, HANDOFF_LIMIT } from '../../docs/site/handoff.js';
 import { indexTree } from '../format/ast.js';
 import { serialize } from '../format/serializer.js';
 import { raycast } from '../scene/picking.js';
 import { FLAG_NO_COLLIDE } from '../scene/flatten.js';
-import { ICONS } from '../ui/scene-tree.js';
+import { elementIcon, icon, iconButton } from '../ui/icons.js';
 import * as M from './model.js';
 import * as O from './objects.js';
 import * as mat4 from '../math/mat4.js';
@@ -26,7 +21,15 @@ import { renderInspector } from './inspector.js';
 
 const STORE = 'es3d:modeller';
 const HISTORY = 200;
-const MEDIA_TYPE = 'model/vnd.es3d';
+/** Characters of undo history: a model with a large mesh keeps fewer steps. */
+const HISTORY_SIZE = 50e6;
+
+/** The mark behind an element with problems. */
+function problemMark(errors, warnings) {
+  if (!errors && !warnings) return null;
+  const kind = errors ? 'error' : 'warning';
+  return h('span', { class: errors ? 'err' : 'warn', role: 'img', 'aria-label': kind }, icon(kind));
+}
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -60,10 +63,10 @@ function hslToHex(hue, s, l) {
   return `#${f(0)}${f(8)}${f(4)}`;
 }
 
-const isTyping = (el) => el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !['checkbox', 'button', 'color'].includes(el.type)));
-
 export class Modeller {
-  constructor() {
+  /** @param {object} studio the App: its view, toasts and file name */
+  constructor(studio) {
+    this.studio = studio;
     this.model = M.createModel();
     /** point ids in the order they were picked: the outline of the next plane */
     this.picked = [];
@@ -75,7 +78,12 @@ export class Modeller {
     this.undoStack = [];
     this.redoStack = [];
     this.liveBefore = null;
-    this.stage = null;
+    /** the source this model was read from or last written to, and the model's ES3D at that moment */
+    this.synced = null;
+    this.baseline = null;
+    this.compact = false;
+    /** whether this model was edited here, so it is the one to keep */
+    this.touched = false;
     this.handles = new Map();
     this.faces = [];
     this.labelKey = '';
@@ -91,29 +99,76 @@ export class Modeller {
     this.uids = new Map();
     this.objectHandle = null;
     this.contentBounds = null;
-    this.frameNext = false;
+    this.restoreView();
+    this.bind();
   }
 
-  async init() {
-    this.restore();
-    this.bind();
-    this.renderPanels();
-    try {
-      this.stage = await createStage($('#viewport'), {
-        autoOrbit: false,
-        geometryStore: false,
-        onFrame: () => this.placeHandles(),
-        // the inspector and the stale-view note already show what is wrong
-        onError: () => {},
-      });
-    } catch (err) {
-      $('#backend-label').textContent = 'No 3D';
-      this.toast(`This browser cannot draw the 3D view (${err.message}). The lists, paints and saving still work.`, 'error');
-      return;
+  /** The shared renderer and camera, or null when the browser cannot draw. */
+  get stage() {
+    return this.studio.view;
+  }
+
+  // --- in and out of Build ------------------------------------------------------------
+
+  /** Start with the model this browser kept, or the example house. Returns its source and file name. */
+  startWith({ house }) {
+    const kept = house ? null : M.restoreModel(this.stored().model);
+    this.replace(house ? M.exampleHouse() : kept || M.createModel());
+    this.touched = Boolean(kept);
+    if (kept && this.model.paints.some((p) => p.id === this.stored().paint)) this.paint = this.stored().paint;
+    this.compact = false;
+    this.baseline = this.synced = M.toES3D(this.model);
+    return { text: this.synced, name: this.model.title || 'model' };
+  }
+
+  /** Read a source, unless it is the one this model stands for. Throws when it has errors. */
+  enter(text, { fresh, compact }) {
+    this.compact = compact;
+    if (text === this.synced && !fresh) return;
+    const { model } = M.fromES3D(text);
+    // edits made to the source are one step to undo; a document just opened starts anew
+    if (this.synced === null || fresh || !this.touched) this.replace(model);
+    else {
+      this.pushUndo(JSON.stringify(this.model));
+      this.model = model;
+      this.settle();
     }
-    $('#backend-label').textContent = this.stage.kind === 'webgpu' ? 'WebGPU' : 'WebGL2';
-    this.stage.controls.onClick = (x, y, e) => this.clickScene(x, y, e);
-    this.showPreview(true);
+    this.synced = text;
+    this.baseline = M.toES3D(this.model);
+  }
+
+  /** A model with no history, nothing picked and nothing selected. */
+  replace(model) {
+    this.model = model;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.touched = false;
+    this.picked = [];
+    this.selected.clear();
+    this.object = null;
+    this.inspecting = 'object';
+    this.contentBounds = null;
+    this.settle();
+  }
+
+  show(frame) {
+    this.renderPanels();
+    if (this.stage) this.showPreview(frame);
+  }
+
+  /** The model as source text; the text it came from while nothing has changed. */
+  currentText() {
+    if (M.toES3D(this.model) === this.baseline) return this.synced;
+    return M.toES3D(this.model, { syntax: this.compact ? 'compact' : 'xml' });
+  }
+
+  leave() {
+    const text = this.currentText();
+    const edited = text !== this.synced;
+    if (edited) this.warnUnused();
+    this.synced = text;
+    this.baseline = M.toES3D(this.model);
+    return { text, edited };
   }
 
   // --- history and storage -----------------------------------------------------------
@@ -131,7 +186,8 @@ export class Modeller {
 
   pushUndo(before) {
     this.undoStack.push(before);
-    if (this.undoStack.length > HISTORY) this.undoStack.shift();
+    let size = this.undoStack.reduce((n, step) => n + step.length, 0);
+    while (this.undoStack.length > 1 && (this.undoStack.length > HISTORY || size > HISTORY_SIZE)) size -= this.undoStack.shift().length;
     this.redoStack = [];
   }
 
@@ -162,40 +218,46 @@ export class Modeller {
   }
 
   afterChange() {
+    this.touched = true;
+    this.studio.setAddress(null);
+    this.settle();
+    this.save();
+    this.renderPanels();
+    this.updatePreview();
+  }
+
+  /** Drop picks, selections and the paint that the model no longer has. */
+  settle() {
     const points = new Set(this.model.points.map((p) => p.id));
     this.picked = this.picked.filter((id) => points.has(id));
     const planes = new Set(this.model.planes.map((p) => p.id));
     for (const id of this.selected) if (!planes.has(id)) this.selected.delete(id);
     if (!this.model.paints.some((p) => p.id === this.paint)) this.paint = this.model.paints[0].id;
     if (this.object !== null && !O.findObject(this.model.objects, this.object)) this.object = null;
-    this.save();
-    this.renderPanels();
-    this.updatePreview();
   }
 
-  save() {
+  stored() {
     try {
-      localStorage.setItem(STORE, JSON.stringify({ model: this.model, paint: this.paint, view: this.view }));
+      return JSON.parse(localStorage.getItem(STORE)) || {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** Keep the view settings, and the model once it was edited: looking at a file replaces nothing. */
+  save() {
+    const mine = this.touched ? { model: this.model, paint: this.paint } : {};
+    try {
+      localStorage.setItem(STORE, JSON.stringify({ ...this.stored(), ...mine, view: this.view }));
     } catch {
       // storage can be missing or full; the model stays on the page
     }
   }
 
-  restore() {
-    let data = null;
-    try {
-      data = JSON.parse(localStorage.getItem(STORE) || 'null');
-    } catch {
-      data = null;
-    }
-    const model = data && M.restoreModel(data.model);
-    if (model) this.model = model;
-    if (data && typeof data.paint === 'string') this.paint = data.paint;
-    if (!this.model.paints.some((p) => p.id === this.paint)) this.paint = this.model.paints[0].id;
-    if (data && data.view) {
-      for (const k of ['edges', 'labels', 'grid']) if (typeof data.view[k] === 'boolean') this.view[k] = data.view[k];
-      if ([0, 0.1, 0.25, 0.5, 1].includes(data.view.snap)) this.view.snap = data.view.snap;
-    }
+  restoreView() {
+    const { view = {} } = this.stored();
+    for (const k of ['edges', 'labels', 'grid']) if (typeof view[k] === 'boolean') this.view[k] = view[k];
+    if ([0, 0.1, 0.25, 0.5, 1].includes(view.snap)) this.view.snap = view.snap;
   }
 
   // --- user interface ----------------------------------------------------------------
@@ -213,42 +275,6 @@ export class Modeller {
     $('#tab-source').addEventListener('click', () => this.setTab('source'));
     this.buildAddMenu();
     $('#btn-clear').addEventListener('click', () => this.clearPicks());
-    $('#btn-undo').addEventListener('click', () => this.undo());
-    $('#btn-redo').addEventListener('click', () => this.redo());
-    $('#btn-example').addEventListener('click', () => this.load(M.exampleHouse()));
-    $('#btn-frame').addEventListener('click', () => this.frameModel());
-    $('#btn-studio').addEventListener('click', () => this.openInStudio());
-    $('#btn-open').addEventListener('click', () => $('#file-input').click());
-    $('#file-input').addEventListener('change', async (e) => {
-      const file = e.target.files[0];
-      e.target.value = '';
-      if (file) this.openText(await file.text(), file.name);
-    });
-
-    const title = $('#title');
-    title.value = this.model.title;
-    title.addEventListener('change', () => this.change(() => (this.model.title = title.value.trim())));
-    title.addEventListener('keydown', (e) => e.key === 'Enter' && title.blur());
-
-    for (const [button, menu] of [['#btn-new', '#new-menu'], ['#btn-save', '#save-menu'], ['#btn-add', '#add-menu']]) {
-      $(button).addEventListener('click', (e) => {
-        e.stopPropagation();
-        const open = !$(menu).classList.contains('open');
-        document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open'));
-        $(menu).classList.toggle('open', open);
-      });
-    }
-    document.addEventListener('click', () => document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open')));
-    $('#new-menu').addEventListener('click', (e) => {
-      const kind = e.target.dataset.new;
-      if (kind) this.load(kind === 'house' ? M.exampleHouse() : M.createModel());
-    });
-    $('#save-menu').addEventListener('click', (e) => {
-      const kind = e.target.dataset.save;
-      if (kind === 'copy') this.copySource();
-      else if (kind) this.saveFile(kind);
-    });
-
     $('#tool-select').addEventListener('click', () => this.setTool('select'));
     $('#tool-paint').addEventListener('click', () => this.setTool('paint'));
     const snap = $('#snap');
@@ -297,88 +323,79 @@ export class Modeller {
     color.addEventListener('change', () => this.endLive());
 
     const canvas = $('#viewport');
-    canvas.addEventListener('pointermove', (e) => this.showGroundPoint(e));
-    canvas.addEventListener('pointerleave', () => ($('#hud').textContent = ''));
-
-    document.addEventListener('keydown', (e) => this.key(e));
-
-    const overlay = $('#drop-overlay');
-    let depth = 0;
-    document.addEventListener('dragenter', (e) => {
-      if (![...e.dataTransfer.types].includes('Files')) return;
-      depth++;
-      overlay.classList.add('show');
-    });
-    document.addEventListener('dragleave', () => {
-      depth = Math.max(0, depth - 1);
-      if (!depth) overlay.classList.remove('show');
-    });
-    document.addEventListener('dragover', (e) => e.preventDefault());
-    document.addEventListener('drop', async (e) => {
-      e.preventDefault();
-      depth = 0;
-      overlay.classList.remove('show');
-      const file = e.dataTransfer.files[0];
-      if (file) this.openText(await file.text(), file.name);
-    });
+    canvas.addEventListener('pointermove', (e) => this.studio.mode === 'build' && this.showGroundPoint(e));
+    canvas.addEventListener('pointerleave', () => this.studio.mode === 'build' && ($('#hud').textContent = ''));
   }
 
   key(e) {
-    const mod = e.ctrlKey || e.metaKey;
-    const typing = isTyping(e.target);
-    if (mod && !typing && (e.key === 'z' || e.key === 'Z')) {
-      e.preventDefault();
-      if (e.shiftKey) this.redo();
-      else this.undo();
-      return;
-    }
-    if (mod && !typing && (e.key === 'd' || e.key === 'D') && this.object !== null) {
-      e.preventDefault();
-      this.duplicateObject(this.object);
-      return;
-    }
-    if (mod && !typing && (e.key === 'y' || e.key === 'Y')) {
-      e.preventDefault();
-      this.redo();
-      return;
-    }
-    if (typing || mod || e.altKey) return;
-    if (e.key === 'Enter' && e.target.tagName === 'BUTTON') return;
-    if (e.key === 'Enter' || e.key === 'p' || e.key === 'P') {
-      if (this.picked.length >= 3) {
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (e.ctrlKey || e.metaKey) this.shortcut(e, key);
+    else if (!e.altKey) this.plainKey(e, key);
+  }
+
+  /** Ctrl or Cmd with a letter: undo, redo and duplicate. */
+  shortcut(e, key) {
+    const actions = {
+      z: () => (e.shiftKey ? this.redo() : this.undo()),
+      y: () => this.redo(),
+      d: this.object !== null ? () => this.duplicateObject(this.object) : null,
+    };
+    const action = Object.hasOwn(actions, key) ? actions[key] : null;
+    if (!action) return;
+    e.preventDefault();
+    action();
+  }
+
+  plainKey(e, key) {
+    switch (key) {
+      case 'Enter':
+      case 'p':
+        // Enter on a button presses the button
+        if (this.picked.length < 3 || (key === 'Enter' && e.target.tagName === 'BUTTON')) return;
         e.preventDefault();
         this.makePlane();
-      }
-    } else if (e.key === 'Escape') {
-      this.clearPicks();
-      this.selected.clear();
-      this.object = null;
-      this.refreshSelection();
-    } else if (e.key === 'Delete' || e.key === 'Backspace') {
-      // Delete removes the selected planes; Backspace takes back the last pick first
-      e.preventDefault();
-      if (e.key === 'Backspace' && this.picked.length) {
-        this.picked.pop();
+        break;
+      case 'Escape':
+        this.clearPicks();
+        this.selected.clear();
+        this.object = null;
         this.refreshSelection();
-      } else if (this.selected.size) this.deletePlanes([...this.selected]);
-      else if (this.object !== null) this.deleteObject(this.object);
-    } else if (e.key === 'v' || e.key === 'V') this.setTool('select');
-    else if (e.key === 'b' || e.key === 'B') this.setTool('paint');
-    else if (e.key === 'f' || e.key === 'F') this.frameModel();
+        break;
+      case 'Delete':
+      case 'Backspace':
+        e.preventDefault();
+        this.deleteKey(key);
+        break;
+      case 'v':
+        this.setTool('select');
+        break;
+      case 'b':
+        this.setTool('paint');
+        break;
+      case 'f':
+        this.frameModel();
+        break;
+      default:
+    }
+  }
+
+  /** Delete removes the selected planes or object; Backspace takes back the last pick first. */
+  deleteKey(key) {
+    if (key === 'Backspace' && this.picked.length) {
+      this.picked.pop();
+      this.refreshSelection();
+    } else if (this.selected.size) this.deletePlanes([...this.selected]);
+    else if (this.object !== null) this.deleteObject(this.object);
   }
 
   setTool(tool) {
     this.tool = tool;
-    $('#tool-select').classList.toggle('on', tool === 'select');
-    $('#tool-paint').classList.toggle('on', tool === 'paint');
+    for (const t of ['select', 'paint']) $(`#tool-${t}`).setAttribute('aria-pressed', String(t === tool));
     $('#viewport-wrap').classList.toggle('painting', tool === 'paint');
   }
 
-  toast(message, kind = 'info') {
-    const el = h('div', { class: `toast${kind === 'error' ? ' toast-error' : kind === 'warning' ? ' toast-warning' : ''}`, role: 'status' }, message);
-    el.addEventListener('click', () => el.remove());
-    $('#toasts').append(el);
-    setTimeout(() => el.remove(), kind === 'error' ? 9000 : 5000);
+  toast(message, kind) {
+    this.studio.toast(message, kind);
   }
 
   // --- editing -------------------------------------------------------------------------
@@ -498,60 +515,10 @@ export class Modeller {
     delete node.attrs.color;
   }
 
-  load(model, note = null) {
-    this.change(() => (this.model = model));
-    this.picked = [];
-    this.selected.clear();
-    this.object = null;
-    this.inspecting = 'object';
-    $('#title').value = this.model.title;
-    this.refreshSelection();
-    // framed once the new model is drawn, so its elements count
-    this.frameNext = true;
-    if (note) this.toast(note, 'warning');
-  }
-
-  openText(text, name) {
-    let r;
-    try {
-      r = M.fromES3D(text);
-    } catch (err) {
-      return this.toast(`${name}: ${err.message}`, 'error');
-    }
-    if (!r.model.title) r.model.title = name.replace(/\.(es3d|json|txt)$/i, '');
-    this.load(r.model);
-    this.toast(`${name}: ${r.planes} plane${r.planes === 1 ? '' : 's'} from its polygons, ${r.objects} other element${r.objects === 1 ? '' : 's'}.`);
-  }
-
-  fileName() {
-    return (this.model.title || 'model').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'model';
-  }
-
   warnUnused() {
     const used = new Set(this.model.planes.flatMap((p) => p.points));
     const n = this.model.points.filter((p) => !used.has(p.id)).length;
-    if (n) this.toast(`${n} point${n > 1 ? 's are' : ' is'} not part of a plane, so not in the file. This browser keeps ${n > 1 ? 'them' : 'it'} for the modeller.`, 'warning');
-  }
-
-  saveFile(syntax) {
-    download(`${this.fileName()}.es3d`, M.toES3D(this.model, { syntax }), MEDIA_TYPE);
-    this.warnUnused();
-  }
-
-  async copySource() {
-    try {
-      await navigator.clipboard.writeText(this.source);
-      this.toast('The ES3D source is on the clipboard.');
-    } catch {
-      this.toast('The browser did not allow copying. Select the source on the right and copy it.', 'error');
-    }
-  }
-
-  openInStudio() {
-    if (this.source.length > HANDOFF_LIMIT || !writeHandoff(`${this.fileName()}.es3d`, this.source)) {
-      return this.toast('The browser does not allow handing the model to ES3D Studio here. Save it and open the file in Studio.', 'error');
-    }
-    location.href = '../studio/?handoff=1';
+    if (n) this.toast(`${n} point${n > 1 ? 's are' : ' is'} not part of a plane, so not in the file. This browser keeps ${n > 1 ? 'them' : 'it'} for Build.`, 'warning');
   }
 
   // --- panels --------------------------------------------------------------------------
@@ -567,7 +534,6 @@ export class Modeller {
     this.renderInspector();
     this.renderSource();
     this.renderStatus();
-    if ($('#title') !== document.activeElement) $('#title').value = this.model.title;
   }
 
   refreshSelection() {
@@ -588,7 +554,7 @@ export class Modeller {
     $('#btn-undo').disabled = !this.undoStack.length;
     $('#btn-redo').disabled = !this.redoStack.length;
     $('#pick-note').textContent = n
-      ? `${this.picked.map(M.pointLabel).join(' → ')}${n < 3 ? `: pick ${3 - n} more.` : '. Pick more, or make the plane.'}`
+      ? `${this.picked.map(M.pointLabel).join(', ')}${n < 3 ? `: pick ${3 - n} more.` : '. Pick more, or make the plane.'}`
       : 'Pick 3 or more points in order around the outline.';
     $('#empty-hint').hidden = this.model.points.length > 0 || this.model.objects.length > 0;
     $('#point-count').textContent = this.model.points.length ? String(this.model.points.length) : '';
@@ -623,11 +589,11 @@ export class Modeller {
             'tr',
             { 'data-id': id },
             h('td', {}, h('button', { class: 'pick', title: `Pick ${M.pointLabel(id)}`, onclick: () => this.togglePick(id) })),
-            h('td', { class: 'point-name', onclick: () => this.togglePick(id) }, M.pointLabel(id), h('span', { class: 'unused', title: 'Not part of a plane yet, so not in the file' }, '○')),
+            h('td', { class: 'point-name', onclick: () => this.togglePick(id) }, M.pointLabel(id), h('span', { class: 'unused', title: 'Not part of a plane yet, so not in the file' }, 'unused')),
             coord('x'),
             coord('y'),
             coord('z'),
-            h('td', {}, h('button', { class: 'icon', title: `Delete ${M.pointLabel(id)}`, onclick: () => this.deletePoints([id]) }, '×')),
+            h('td', {}, iconButton('close', `Delete ${M.pointLabel(id)}`, () => this.deletePoints([id]))),
           ),
         );
       }
@@ -665,8 +631,8 @@ export class Modeller {
         h('span', { class: 'swatch', style: { background: colors.get(plane.paint) || '#bfbfbf' } }),
         h('span', { class: 'name' }, M.planeLabel(plane.id)),
         h('span', { class: 'ids' }, plane.points.map(M.pointLabel).join(' ')),
-        r.kind === 'invalid' ? h('span', { class: 'warn', title: r.reason }, '⚠') : null,
-        h('button', { class: 'icon', title: `Delete ${M.planeLabel(plane.id)}`, onclick: () => this.deletePlanes([plane.id]) }, '×'),
+        r.kind === 'invalid' ? h('span', { class: 'warn', title: r.reason, role: 'img', 'aria-label': r.reason }, icon('warning')) : null,
+        iconButton('close', `Delete ${M.planeLabel(plane.id)}`, () => this.deletePlanes([plane.id])),
       );
       list.append(li);
     }
@@ -689,7 +655,7 @@ export class Modeller {
       palette.append(
         h(
           'button',
-          { class: `paint${p.id === this.paint ? ' on' : ''}`, role: 'option', 'aria-selected': String(p.id === this.paint), title: `${p.id} ${p.color}`, onclick: () => this.choosePaint(p.id) },
+          { class: 'paint', role: 'option', 'aria-selected': String(p.id === this.paint), title: `${p.id} ${p.color}`, onclick: () => this.choosePaint(p.id) },
           h('span', { class: 'chip', style: { background: p.color } }),
           h('span', { class: 'label' }, p.id),
         ),
@@ -712,10 +678,9 @@ export class Modeller {
 
   setTab(tab) {
     for (const [id, name] of [['#tab-inspector', 'inspector'], ['#tab-source', 'source']]) {
-      $(id).classList.toggle('on', tab === name);
       $(id).setAttribute('aria-selected', String(tab === name));
     }
-    $('#inspector').hidden = tab !== 'inspector';
+    $('#model-inspector').hidden = tab !== 'inspector';
     $('#source').hidden = tab !== 'source';
   }
 
@@ -741,7 +706,6 @@ export class Modeller {
   }
 
   addElement(name) {
-    document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open'));
     if (name === 'polygon') {
       if (this.picked.length < 3) return this.toast('A polygon is a plane: pick 3 or more points first.', 'warning');
       return this.makePlane();
@@ -807,11 +771,11 @@ export class Modeller {
         h(
           'div',
           { class: `el-row${node.oid === this.object ? ' sel' : ''}`, 'data-oid': node.oid, title: diags.map((d) => d.message).join('\n'), onclick: () => this.selectObject(node.oid) },
-          h('span', { class: 'icon-glyph' }, ICONS[node.name] || '•'),
+          h('span', { class: 'icon-glyph' }, elementIcon(node.name)),
           h('span', { class: 'tag-name' }, node.name),
           h('span', { class: 'who' }, label.who),
           h('span', { class: 'what' }, label.what),
-          errors.length ? h('span', { class: 'err' }, '●') : diags.length ? h('span', { class: 'warn' }, '●') : null,
+          problemMark(errors.length, diags.length),
         ),
       );
       if (node.children.length) li.append(h('ul', {}, node.children.map(rowFor)));
@@ -845,14 +809,14 @@ export class Modeller {
   }
 
   renderInspector() {
-    const box = $('#inspector');
+    const box = $('#model-inspector');
     if (this.inspecting === 'paint') {
       const paint = this.model.paints.find((p) => p.id === this.paint);
       if (!paint) return clear(box);
       return renderInspector(box, {
         name: 'material',
         heading: `Paint “${paint.id}”`,
-        attrs: { id: paint.id, color: paint.color, ...(paint.attrs || {}) },
+        attrs: { id: paint.id, color: paint.color, ...paint.attrs },
         refs: this.refIds(),
         onSet: (attr, raw) =>
           this.change(() => {
@@ -860,7 +824,7 @@ export class Modeller {
             else if (attr === 'color') {
               if (raw) paint.color = raw;
             } else {
-              paint.attrs = { ...(paint.attrs || {}) };
+              paint.attrs = { ...paint.attrs };
               if (raw === null) delete paint.attrs[attr];
               else paint.attrs[attr] = raw;
             }
@@ -869,8 +833,7 @@ export class Modeller {
     }
     const f = this.object !== null && O.findObject(this.model.objects, this.object);
     if (!f) {
-      clear(box).append(h('p', { class: 'empty' }, 'Select an element in the list or the view to edit every attribute it has. Paint… shows the current paint as a material.'));
-      return;
+      return this.inspectDocument(box);
     }
     const node = f.node;
     renderInspector(box, {
@@ -886,12 +849,32 @@ export class Modeller {
         }),
       onText: (text) => this.change(() => (node.text = text)),
       actions: [
-        { label: '↑', title: 'Move up', onClick: () => this.change(() => O.moveObject(this.model, node.oid, -1)) },
-        { label: '↓', title: 'Move down', onClick: () => this.change(() => O.moveObject(this.model, node.oid, 1)) },
+        { icon: 'up', title: 'Move up', onClick: () => this.change(() => O.moveObject(this.model, node.oid, -1)) },
+        { icon: 'down', title: 'Move down', onClick: () => this.change(() => O.moveObject(this.model, node.oid, 1)) },
         { label: 'Duplicate', title: 'Ctrl+D', onClick: () => this.duplicateObject(node.oid) },
         { label: 'Delete', title: 'Delete', danger: true, onClick: () => this.deleteObject(node.oid) },
       ],
     });
+  }
+
+  /** Nothing selected: the document's own title and attributes. */
+  inspectDocument(box) {
+    const { model } = this;
+    const setTitle = (e) => this.change(() => (model.title = e.target.value.trim()));
+    renderInspector(box, {
+      name: 'es3d',
+      heading: 'Document',
+      attrs: model.root,
+      onSet: (attr, raw) =>
+        this.change(() => {
+          model.root = { ...model.root };
+          if (raw === null) delete model.root[attr];
+          else model.root[attr] = raw;
+        }),
+    });
+    const title = h('input', { type: 'text', value: model.title, placeholder: 'Untitled', onchange: setTitle, onkeydown: (e) => e.key === 'Enter' && e.target.blur() });
+    box.querySelector('.insp-rows').prepend(h('label', { class: `insp-row${model.title ? ' set' : ''}` }, h('span', { class: 'insp-name' }, 'title'), title, h('span')));
+    box.append(h('p', { class: 'empty' }, 'Select an element in the list or the view to edit it here.'));
   }
 
   // --- the 3D view -----------------------------------------------------------------------
@@ -901,7 +884,7 @@ export class Modeller {
     this.previewQueued = true;
     requestAnimationFrame(() => {
       this.previewQueued = false;
-      this.showPreview(false);
+      if (this.studio.mode === 'build') this.showPreview(false);
     });
   }
 
@@ -921,7 +904,7 @@ export class Modeller {
       };
       if (el) add(el[0]);
     }
-    this.stage.show(serialize(doc, { syntax: 'xml', pretty: false }), { keepCamera: !first });
+    this.stage.show(serialize(doc, { syntax: 'xml', pretty: false }));
     this.stage.renderer.selection = selection;
     this.stage.invalidate();
     // the grid reaches past what is drawn; when that grew, draw once more with the larger grid
@@ -929,10 +912,7 @@ export class Modeller {
     this.contentBounds = this.measureContent();
     const reach = (b) => (b ? Math.max(Math.abs(b.min[0]), Math.abs(b.max[0]), Math.abs(b.min[2]), Math.abs(b.max[2])) : 0);
     if (Math.abs(reach(this.contentBounds) - reach(before)) > 1e-6) this.updatePreview();
-    if (first || this.frameNext) {
-      this.frameNext = false;
-      this.frameModel();
-    }
+    if (first) this.frameModel();
     const map = M.pointMap(this.model);
     this.faces = [];
     for (const r of M.resolvePlanes(this.model)) {

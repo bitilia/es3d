@@ -1,9 +1,5 @@
-// Involute spur gear outline (module 1); the descriptor scales it by the module.
-//
-// A gear is described by a handful of parameters instead of thousands of
-// vertices: the outline is generated from the involute of the base circle,
-// then handed to the regular extrusion, bevel included if you asked for one.
-// A 2D outline goes in. The generic extrude operator does the rest.
+// Involute spur gear outline (module 1; the descriptor scales it). It is generated from
+// the involute of the base circle and handed to the regular extrusion, bevel included.
 
 import { gearOutlineWasm } from '../wasm/kernels.js';
 

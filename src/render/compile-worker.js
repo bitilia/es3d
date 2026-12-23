@@ -1,18 +1,12 @@
-// The stage's compiler thread.
-//
-// The stage is one file. A page that calls stage.prepare() starts a worker
-// from that same file; there it finds itself in a worker and serves compile
-// requests instead of drawing (render/stage.js calls serveCompiler). The
-// worker runs preparePayload (scene/prepared.js): parsing, validation,
-// building, flattening and mesh generation, and sends the result back as
+// The stage's compiler thread. stage.prepare() starts a worker from the stage's own
+// file; there it finds itself in a worker and serves compile requests (serveCompiler).
+// The worker runs preparePayload (scene/prepared.js) and sends the result back as
 // transferred buffers.
 //
-// A worker script must come from the page's origin. A stage loaded from a CDN
-// is started through a small module made in the page (a blob URL) that
-// imports the stage by its URL, which the CDN's CORS headers allow. Where
-// neither works (a content security policy without worker-src blob:, an old
-// browser, Node), every request is compiled on the main thread instead, and
-// the page does not need to know.
+// A worker script must come from the page's origin, so a stage from a CDN is started
+// through a small blob module that imports it. Where that fails (a content security
+// policy, an old browser, Node), requests are compiled on the main thread and the page
+// need not know.
 
 import { preparePayload } from '../scene/prepared.js';
 import { early, inWorker } from './worker-boot.js';

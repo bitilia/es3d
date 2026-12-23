@@ -1,6 +1,5 @@
-// The ES3D website is static HTML. Vite expands a few directives when it
-// serves or builds a page, so the header, navigation and footer exist once,
-// and the documentation pages show the Markdown from this repository.
+// The ES3D website is static HTML. Vite expands these directives when it serves or
+// builds a page:
 //
 //   <!--#set var="page" value="home" -->
 //   <!--#include virtual="top.html" -->                          docs/site/partials
@@ -12,18 +11,10 @@
 //   <!--#filesize of="docs/public/es3d-logo.es3d" -->            size line: ES3D file, gzipped
 //   <!--#filesize of="demo/ashby" part="gzip" -->                one figure: es3d or gzip
 //
-// File sizes come from docs/site/sizes.json, written by `npm run sizes`;
-// nothing is measured while a page is served or viewed.
-//
-// Every page listed in docs/site/pages.js gets a canonical link, Open Graph
-// and Twitter tags, and JSON-LD (the page, a breadcrumb trail, and the FAQ
-// when that page is the FAQ). A page that already writes structured data
-// keeps it and gains a breadcrumb, plus the organization and the website
-// when that page does not declare them. The build writes sitemap.xml,
-// with lastmod set to the same date the footer calls "Last updated".
-//
-// Links between the Markdown documents become links between these pages.
-// A link to any other file in the repository points at GitHub.
+// Sizes come from docs/site/sizes.json (`npm run sizes`). Every page in
+// docs/site/pages.js gets a canonical link, preview tags and JSON-LD, added to what it
+// already has. The build writes sitemap.xml. Links between the Markdown documents
+// become links between these pages; other repository files link to GitHub.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -94,9 +85,8 @@ function attrsOf(s) {
 }
 
 /**
- * Rewrite a link found in the Markdown file `doc` (path relative to the repository).
- * `fromDir` is the directory of the page that is showing the text. When it is
- * omitted, links are written from that document's own page.
+ * Rewrite a link found in the Markdown file `doc` (path in the repository) for a page in `fromDir`;
+ * without it, for that document's own page.
  */
 export function siteLink(href, doc, fromDir) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href.startsWith('//')) return href;
@@ -110,10 +100,8 @@ export function siteLink(href, doc, fromDir) {
 }
 
 /**
- * Wrap each section that starts with a heading of `level` (up to the next
- * heading of that level or higher) in a fold: <details class="fold"> with the
- * heading as its summary. The heading keeps its id, so links to it still
- * work; site.js opens the fold a link points into.
+ * Wrap each section that starts with a heading of `level` in a fold: <details class="fold"> with
+ * the heading as its summary. The heading keeps its id; site.js opens the fold a link points into.
  */
 export function foldSections(html, level) {
   const starts = [];
@@ -171,7 +159,7 @@ function examplesGallery(root = '') {
     const thumb = fs.existsSync(path.join(PUBLIC, 'thumbs', `${ex.id}.jpg`))
       ? `<img src="${root}thumbs/${ex.id}.jpg" width="240" height="150" alt="${escapeHtml(ex.title)}" loading="lazy">`
       : `<span class="no-thumb">no picture</span>`;
-    const studio = `${root}studio/?example=${encodeURIComponent(ex.id)}`;
+    const studio = `${root}studio/?file=examples/${encodeURIComponent(ex.file)}`;
     return `<tr>
   <td class="thumb"><a href="${studio}">${thumb}</a></td>
   <td><b><a href="${studio}">${escapeHtml(ex.title)}</a></b><br>
@@ -349,9 +337,8 @@ function breadcrumbNode(url, items) {
 }
 
 /**
- * JSON-LD for a page that does not write its own: the organization, the site,
- * this page, and a breadcrumb trail. The FAQ page is also an FAQPage. A page
- * that already has structured data only gains a breadcrumb trail.
+ * JSON-LD for a page: the organization, the site, the page and a breadcrumb trail; the FAQ is also
+ * an FAQPage. A page with structured data of its own only gains the breadcrumbs.
  */
 export function structuredData(html, file) {
   const page = pageFor(file);
@@ -397,12 +384,20 @@ export function structuredData(html, file) {
 }
 
 /**
- * The 404 page is served for a missing address at any depth, so its relative
- * links start from the site's base path: "" at a domain root, "/<repository>"
- * on a GitHub Pages project site. The website workflow passes it in.
+ * The 404 page is served at any depth, so its links start from the site's base path: "" at a domain
+ * root, "/<repository>" on a GitHub Pages project site. The website workflow passes it in.
  */
 function basePath() {
   return (process.env.SITE_BASE_PATH || '').replace(/\/+$/, '');
+}
+
+/** A page as it is served; `file` is relative to docs/. Shared partials use ROOT, so a page in a folder still reaches the site root. */
+export function pageHtml(html, file) {
+  const dir = path.posix.dirname(file || '.');
+  const pageDir = dir === '.' ? '' : dir;
+  const root = pageDir ? `${pageDir.split('/').map(() => '..').join('/')}/` : '';
+  const out = structuredData(linkPreview(expandPage(html, { ROOT: root, HOME: root || './', PAGE_DIR: pageDir }), file), file);
+  return file === '404.html' ? out.replace(/<head>/, `<head>\n<base href="${basePath()}/">`) : out;
 }
 
 export default function sitePlugin() {
@@ -410,16 +405,7 @@ export default function sitePlugin() {
     name: 'es3d-site',
     transformIndexHtml: {
       order: 'pre',
-      handler: (html, ctx) => {
-        // Shared partials use ROOT so a page in a folder still reaches the site root.
-        const rel = ctx?.filename ? path.relative(DOCS, ctx.filename).split(path.sep).join('/') : '';
-        const dir = rel ? path.posix.dirname(rel) : '.';
-        const pageDir = dir === '.' ? '' : dir;
-        const root = pageDir ? `${pageDir.split('/').map(() => '..').join('/')}/` : '';
-        let out = structuredData(linkPreview(expandPage(html, { ROOT: root, HOME: root || './', PAGE_DIR: pageDir }), rel), rel);
-        if (rel === '404.html') out = out.replace(/<head>/, `<head>\n<base href="${basePath()}/">`);
-        return out;
-      },
+      handler: (html, ctx) => pageHtml(html, ctx?.filename ? path.relative(DOCS, ctx.filename).split(path.sep).join('/') : ''),
     },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemapXml() });

@@ -1,18 +1,14 @@
-// Animation of a transform (and of a camera's target and fov).
+// Animation of a transform, and of a camera's target and fov.
 //
-// An animation has a timeline and a value source.
+// Timeline "time": nothing before `begin`, then `repeat` cycles of `dur`, then the end
+// value. "scroll": the page's scroll progress. Either gives a fraction 0..1, shaped by
+// `easing`.
 //
-// Timeline. "time" (the default): nothing happens before `begin`; then the
-// animation plays `repeat` cycles of length `dur` (optionally reversing
-// direction) and holds the end value. "scroll": progress is the page scroll
-// position mapped to 0..1 by the viewer, and dur/begin/repeat are not used.
-// Either way the result is a fraction f in 0..1, shaped by `easing`.
+// Values: from/to is a straight interpolation. values (+ keyTimes) are key values,
+// linear or on a centripetal Catmull-Rom curve (smooth). along walks a 3D path at
+// constant speed.
 //
-// Value source. from/to: a straight interpolation. values (+ keyTimes): key
-// values reached at the given fractions, linear or on a centripetal
-// Catmull-Rom curve (smooth). along: a 3D path walked at constant speed, so
-// equal scroll moves the camera an equal distance. This is not SMIL. It is the
-// whole animation model.
+// This is not SMIL. It is the whole animation model.
 
 import { valueOf } from '../format/schema.js';
 import { spinePolylines } from '../geometry/sweep.js';

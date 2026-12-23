@@ -1,15 +1,10 @@
-// Browser benchmark core: loads one scene in every format and renders it,
-// measuring load time, first frame (which includes geometry generation and
-// the GPU upload) and steady-state frame times.
+// Browser benchmark core: loads one scene in every format and measures load time, first
+// frame (geometry and GPU upload included) and steady frame times.
 //
-// Most formats go through this project's renderer, so they compare formats,
-// not renderers. The three.js formats (three-engine.js) are the reference
-// for glTF as pages actually show it: three.js's GLTFLoader and renderer,
-// and ES3D handed to three.js, which separates format from engine.
-// "ES3D (stored meshes)" is a repeat visit: its meshes come from the
-// persistent geometry cache in IndexedDB (src/cache/).
-//
-// The LAN benchmark (benchmark/client/main.js) drives this module.
+// Most formats use this project's renderer, so they compare formats. The three.js ones
+// (three-engine.js) show glTF as pages actually use it, and ES3D without our engine.
+// "ES3D (stored meshes)" is a repeat visit (src/cache/). benchmark/client/main.js
+// drives this module.
 
 import { compile } from '../pipeline.js';
 import { GeometryCache } from '../geometry/geometry-cache.js';

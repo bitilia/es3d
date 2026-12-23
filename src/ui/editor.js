@@ -1,7 +1,6 @@
-// Source editor: a <textarea> layered over a syntax highlighted <pre>, with a
-// line-number gutter and a diagnostics layer that underlines problem ranges.
-// Dependency free; programmatic edits go through execCommand('insertText')
-// where available so they stay on the browser's undo stack.
+// Source editor: a <textarea> over a highlighted <pre>, with line numbers and a layer
+// that underlines problems. Programmatic edits use execCommand('insertText') where
+// available, so the browser can undo them.
 
 import { h, escapeHtml } from './dom.js';
 import { highlight } from './highlight.js';
@@ -59,6 +58,12 @@ export class Editor {
     this.input.scrollLeft = 0;
     this.render();
     this.syncScroll();
+  }
+
+  /** The browser's own undo or redo, from a button. */
+  history(command) {
+    this.input.focus({ preventScroll: true });
+    document.execCommand(command);
   }
 
   setSyntax(syntax) {

@@ -55,10 +55,9 @@ export class Camera {
   }
 
   /**
-   * Factor that turns the reference vertical extent into the one for a viewport
-   * aspect ratio. The reference view is refAspect wide and 1 high:
-   * contain shows all of it (like SVG's "meet"), cover fills the viewport with
-   * it ("slice"), width keeps its width and height keeps its height.
+   * Factor from the reference vertical extent to the one for a viewport's aspect ratio. The
+   * reference view is refAspect wide and 1 high: contain shows all of it, cover fills the viewport
+   * with it, width and height keep that side.
    */
   extentScale(aspect) {
     const A = this.refAspect > 0 ? this.refAspect : 1;
@@ -122,10 +121,9 @@ export class Camera {
     }
     this.currentNear = near;
     this.currentFar = far;
-    // Like SVG's preserveAspectRatio, the framed view (fov or the orthographic
-    // height at refAspect) is fitted to the viewport, so what the author framed
-    // stays framed on every screen shape. The default (contain, aspect 1)
-    // applies fov to the shorter side.
+    // Like SVG's preserveAspectRatio, the framed view is fitted to the viewport, so
+    // what the author framed stays framed on every screen. The default (contain, aspect
+    // 1) applies fov to the shorter side.
     if (this.type === 'orthographic') {
       const h = (this.orthoHeight * this.extentScale(aspect)) / 2;
       const w = h * aspect;

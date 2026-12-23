@@ -1,9 +1,7 @@
 #!/usr/bin/env node
-// Compiles every generated mesh shader variant (src/render/shaders/) in
-// headless Chromium: WebGL2, and WebGPU on SwiftShader where Chromium offers
-// it. The renderer compiles variants on first use, so an error in a rare
-// combination of material features would otherwise only show on a page that
-// uses it.
+// Compiles every mesh shader variant in headless Chromium: WebGL2, and WebGPU where
+// Chromium offers it. The renderer compiles variants on first use, so an error in a
+// rare one would otherwise only show on the page that needs it.
 //
 //   npm run test:shaders
 //

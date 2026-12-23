@@ -1,30 +1,21 @@
-// ISO 10303-21 (STEP) import and export.
+// ISO 10303-21 (STEP) import and export. Exact solids are converted by step-exact.js
+// and step-brep.js; this module has the parser and what they share.
 //
-// A boundary representation (what CAD tools export) is converted to ES3D
-// shapes by step-exact.js, from the exact geometry step-brep.js reads; this
-// module provides the parser and the helpers they share.
+// stepToScene() is the triangle path, for files without a B-rep: tessellated AP242
+// geometry, and solids of POLY_LOOPs or of lines and circles on planes and cylinders.
+// Some writers, Shapr3D for one, never mark an outer loop; then the largest is the
+// outer one. Coordinates stay in the file's unit, which is reported. Z-up files are
+// turned Y-up.
 //
-// stepToScene() is the triangle path: tessellated AP242 geometry
-// (TRIANGULATED_SURFACE_SET, COMPLEX_TRIANGULATED_SURFACE_SET,
-// TRIANGULATED_FACE and the complex face), and boundary solids made of
-// POLY_LOOP, or of EDGE_LOOP lines and circles on planes and cylinders.
-// The converter uses it for files without a B-rep.
-//
-// Writers such as Shapr3D emit FACE_BOUND for every loop and never
-// FACE_OUTER_BOUND. When no loop is marked outer, the largest is the outer
-// boundary and the rest are holes.
-//
-// Coordinates stay in the file's length unit. The unit is reported and not
-// applied. Z-up files are turned Y-up on import, matching STL.
-//
-// Export writes one AP242 triangulated surface of every instance in world
-// space. The file declares millimetres and does not rescale the numbers.
-// Z is up by default, again matching STL.
+// Export writes one AP242 triangulated surface of every instance in world space. It
+// declares millimetres without rescaling, Z up by default, like STL.
 
 import { computeNormals } from '../geometry/mesh.js';
 import { triangulate } from '../path/triangulate.js';
 import { buildExternalScene, exportableInstances, InstanceTable } from './external-scene.js';
 import { Z_UP_TO_Y_UP } from './stl.js';
+import { decimal, isDigit, numberEnd } from './text-scan.js';
+import { PointIndex, TextWriter } from './text-writer.js';
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const TESS_TYPES = new Set([
@@ -73,11 +64,11 @@ export function parseSTEP(input) {
 /**
  * Convert a STEP file into a RenderScene. One mesh per shell, or one mesh
  * for faces that belong to no shell. Tessellation is used when the file has it.
- * @param {string|Uint8Array} input
+ * @param {string|Uint8Array|object} input the file, or what parseSTEP made of it
  * @param {{up?: 'z'|'y', smooth?: number}} [opts]
  */
 export function stepToScene(input, { up = 'z', smooth = 30 } = {}) {
-  const doc = parseSTEP(input);
+  const doc = input.entities ? input : parseSTEP(input);
   const { meshes, curved } = extractMeshes(doc.entities, smooth);
   if (!meshes.length) {
     if (curved) throw new Error(CURVED_MSG);
@@ -119,20 +110,9 @@ export function exportSTEP(scene, meshOf, { lod = 0, up = 'z', name = 'es3d', ma
   if (!total) throw new Error('The scene has no triangles to write as STEP.');
   if (total > maxTriangles) throw new Error(`The scene has ${total.toLocaleString('en-US')} triangles; STEP output is limited to ${maxTriangles.toLocaleString('en-US')}. Export a coarser level of detail, or glTF, which stores repeated shapes once.`);
   const zUp = up === 'z';
-  const keyTo = new Map();
-  const points = [];
+  const points = new PointIndex(1 << 14);
   const tris = [];
   const M = new Float64Array(16);
-  const add = (x, y, z) => {
-    const k = `${Math.fround(x)},${Math.fround(y)},${Math.fround(z)}`;
-    let v = keyTo.get(k);
-    if (v == null) {
-      v = points.length;
-      points.push([Math.fround(x), Math.fround(y), Math.fround(z)]);
-      keyTo.set(k, v);
-    }
-    return v;
-  };
   for (const i of list) {
     const mesh = meshOf(scene.geometries[scene.geom[i]], lod);
     if (mesh.kind !== 'triangles') continue;
@@ -142,16 +122,14 @@ export function exportSTEP(scene, meshOf, { lod = 0, up = 'z', name = 'es3d', ma
     const p = mesh.positions;
     const idx = mesh.indices;
     for (let t = 0; t < idx.length; t += 3) {
-      const tri = [];
       for (let c = 0; c < 3; c++) {
         const v = idx[t + (flip && c ? 3 - c : c)] * 3;
         const x = p[v], y = p[v + 1], z = p[v + 2];
         const wx = M[0] * x + M[4] * y + M[8] * z + M[12];
         const wy = M[1] * x + M[5] * y + M[9] * z + M[13];
         const wz = M[2] * x + M[6] * y + M[10] * z + M[14];
-        tri.push(add(wx, zUp ? -wz : wy, zUp ? wy : wz));
+        tris.push(points.add(Math.fround(wx), Math.fround(zUp ? -wz : wy), Math.fround(zUp ? wy : wz)));
       }
-      tris.push(tri[0], tri[1], tri[2]);
     }
   }
   return { data: writeStep(name, points, tris), triangles: tris.length / 3 };
@@ -206,10 +184,6 @@ class Scanner {
     }
     return s.slice(this.i, i).toUpperCase();
   }
-}
-
-function isDigit(c) {
-  return c >= 48 && c <= 57;
 }
 
 function isIdentStart(c) {
@@ -415,23 +389,14 @@ function parseString(sc) {
 
 function parseNumber(sc) {
   const start = sc.i;
-  if (sc.c === 43 || sc.c === 45) sc.i++;
-  let saw = false;
-  while (isDigit(sc.c)) { saw = true; sc.i++; }
-  if (sc.c === 46) {
-    sc.i++;
-    while (isDigit(sc.c)) { saw = true; sc.i++; }
-  }
-  if (sc.c === 69 || sc.c === 101) {
-    const e = sc.i;
-    sc.i++;
+  const end = numberEnd(sc.s, start);
+  if (end === start) {
     if (sc.c === 43 || sc.c === 45) sc.i++;
-    let exp = false;
-    while (isDigit(sc.c)) { exp = true; sc.i++; }
-    if (!exp) sc.i = e;
+    if (sc.c === 46) sc.i++;
+    sc.error('expected a number');
   }
-  if (!saw) sc.error('expected a number');
-  return Number(sc.s.slice(start, sc.i));
+  sc.i = end;
+  return decimal(sc.s, start, end);
 }
 
 function lengthUnitName(entities) {
@@ -615,6 +580,7 @@ function indexOrigin(groups) {
 function addIndexed(soup, points, triangles, strips, fans, pn, keyPrefix) {
   const groups = [triangles, strips, fans].filter((g) => g && g.length);
   const base = indexOrigin(groups);
+  const added = new Int32Array(points.length).fill(-1);
   const map = (i) => {
     let v = i;
     if (pn && base === 1) {
@@ -624,7 +590,8 @@ function addIndexed(soup, points, triangles, strips, fans, pn, keyPrefix) {
     }
     const idx = base === 0 ? v : v - 1;
     if (idx < 0 || idx >= points.length) return -1;
-    return soup.add(points[idx], `${keyPrefix}:${idx}`);
+    if (added[idx] < 0) added[idx] = soup.add(points[idx], `${keyPrefix}:${idx}`);
+    return added[idx];
   };
   const put = (a, b, c) => {
     const ia = map(a), ib = map(b), ic = map(c);
@@ -1202,10 +1169,9 @@ export function hasTessellation(entities) {
 }
 
 /**
- * Analytic shells for solid recognition. Empty when the file is tessellated
- * (that geometry is already triangles) or has no boundary faces.
- * Each face is { kind:'plane'|'cylinder'|'other', normal, outer, holes, radius?, frame? }.
- * Normals and loops follow the face orientation used by the tessellator.
+ * Analytic shells for solid recognition: { kind:'plane'|'cylinder'|'other', normal, outer, holes,
+ * radius?, frame? } per face, oriented as the tessellator does. Empty when the file is tessellated
+ * or has no boundary faces.
  * @param {Map<number, object>} entities
  */
 function paint(ids, colours) {
@@ -1354,36 +1320,63 @@ function stepString(s) {
   return `'${String(s).replace(/\\/g, '/').replace(/'/g, "''").replace(/[\r\n]+/g, ' ')}'`;
 }
 
-function stepReal(v) {
-  if (!Number.isFinite(v) || Object.is(v, -0) || Math.abs(v) < 1e-15) return '0.';
+/** A Part 21 REAL: nine decimals, always with a point. */
+function writeReal(out, v) {
   const a = Math.abs(v);
-  let s = a >= 1e7 || a < 1e-4 ? v.toExponential(9).replace('e', 'E') : String(Math.round(v * 1e9) / 1e9);
-  s = s.replace(/(\.\d*?)0+E/, '$1E').replace(/\.E/, 'E');
-  if (!s.includes('.') && !s.includes('E')) s += '.';
-  return s;
+  if (!Number.isFinite(v) || a < 1e-15) {
+    out.ascii('0.');
+    return;
+  }
+  if (a < 1e-4 || a >= 1e7) {
+    let s = v.toExponential(9).replace('e', 'E');
+    s = s.replace(/(\.\d*?)0+E/, '$1E').replace(/\.E/, 'E');
+    out.ascii(s);
+    return;
+  }
+  const r = Math.round(v * 1e9);
+  if (!out.decimal(r, 9)) {
+    const s = String(r / 1e9);
+    out.ascii(s.includes('.') ? s : `${s}.`);
+  } else if (r % 1e9 === 0) out.code(46);
 }
 
-function wrapList(parts) {
-  const lines = [];
-  let line = '';
-  for (let i = 0; i < parts.length; i++) {
-    const piece = (line ? ',' : '') + parts[i];
-    if (line && line.length + piece.length > 100) {
-      lines.push(`${line},`);
-      line = parts[i];
-    } else line += piece;
+/** `count` items, each written by write(i), separated by commas on lines of about 100 characters. */
+function writeWrapped(out, count, write) {
+  let line = out.length;
+  for (let i = 0; i < count; i++) {
+    if (i) out.code(44);
+    const start = out.length;
+    write(i);
+    if (i && out.length - line > 100) {
+      // the item goes on a line of its own, after the comma
+      out.reserve(1);
+      out.bytes.copyWithin(start + 1, start, out.length);
+      out.bytes[start] = 10;
+      out.length++;
+      line = start + 1;
+    }
   }
-  if (line) lines.push(line);
-  return lines.join('\n');
 }
 
 function writeStep(name, points, tris) {
   const safe = String(name || 'es3d').replace(/[^\w.-]+/g, '_').slice(0, 64) || 'es3d';
   const when = new Date().toISOString().replace(/\.\d{3}Z$/, '');
-  const pts = wrapList(points.map((p) => `(${stepReal(p[0])},${stepReal(p[1])},${stepReal(p[2])})`));
-  const faces = [];
-  for (let i = 0; i < tris.length; i += 3) faces.push(`(${tris[i] + 1},${tris[i + 1] + 1},${tris[i + 2] + 1})`);
-  const triText = wrapList(faces);
+  const pts = new TextWriter(points.size * 36 + 64);
+  writeWrapped(pts, points.size, (i) => {
+    for (let k = 0; k < 3; k++) {
+      pts.code(k ? 44 : 40);
+      writeReal(pts, points.points[i * 3 + k]);
+    }
+    pts.code(41);
+  });
+  const triText = new TextWriter(tris.length * 7 + 64);
+  writeWrapped(triText, tris.length / 3, (i) => {
+    for (let k = 0; k < 3; k++) {
+      triText.code(k ? 44 : 40);
+      triText.int(tris[i * 3 + k] + 1);
+    }
+    triText.code(41);
+  });
   return `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('ES3D tessellated shape'),'2;1');

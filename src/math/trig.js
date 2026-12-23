@@ -1,13 +1,8 @@
-// Normative sine and cosine for placement.
-//
-// IEEE 754 does not require Math.sin and Math.cos to be correctly rounded, so
-// two readers can disagree in the last bit. Scatter positions and rotation
-// matrices use the functions below instead. Every operation is a binary64
-// round-to-nearest add, subtract or multiply, in the order written, so every
-// IEEE 754 implementation produces the same bits.
-//
-// Tessellation of spheres, gears and paths may keep the platform sin and cos.
-// Those meshes are bounded by a chordal error, not hashed.
+// Normative sine and cosine for placement. Math.sin and Math.cos may differ in the last
+// bit between engines, so scatter positions and rotation matrices use these. Every step
+// is a binary64 add, subtract or multiply in the order written, which gives the same
+// bits everywhere. Tessellation may use the platform's: it is bounded by a chordal
+// error.
 
 const PI = Math.PI;
 const TWO_PI = PI * 2;

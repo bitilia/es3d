@@ -1,10 +1,7 @@
-// Chordal error of each generator, in the same units as its canonical mesh.
-//
-// The frame builder keeps a level only while this distance, scaled by the
-// instance and projected, stays within one pixel. Bounds are the maximum
-// distance from the mesh to the true surface. Analytic primitives are measured
-// from the same vertex grid the tessellator builds. Curves use the flatten
-// tolerance, which the flattener treats as a hard chordal limit.
+// Chordal error of each generator, in the units of its canonical mesh: the largest
+// distance from the mesh to the true surface. The frame builder keeps a level while
+// that projects to within one pixel. Primitives are measured on the tessellator's own
+// grid; curves use the flatten tolerance, a hard limit.
 
 import { sphereDeviationWasm } from '../wasm/kernels.js';
 

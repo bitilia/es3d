@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!--#include virtual="head.html" -->
+<title>Ask AI to add ES3D to your site - ES3D</title>
+<meta name="description" content="A prompt to copy into an AI assistant. It reads your site, suggests where a 3D scene would help say what you mean, and builds the one you choose with ES3D.">
+</head>
+<body>
+<!--#set var="page" value="ask-ai" -->
+<!--#set var="title" value="Ask AI" -->
+<!--#include virtual="top.html" -->
+<h1>Ask AI to add ES3D to your site</h1>
+<p>An ES3D scene is text, so an AI assistant can write one. Copy this prompt into the assistant you use, best one that can open your project's files. Fill in the three lines at the end first.</p>
+<p>It suggests places and waits for your answer before it changes anything.</p>
+
+<p class="copy-row"><button type="button" class="button" data-copy="prompt">Copy the prompt</button> <span class="copy-note" role="status"></span></p>
+<pre id="prompt" class="prompt">Where can I use ES3D (@es3d/es3d) on my site to help convey the site's message? Suggest places first, then build the one I choose.
+
+ES3D is an open, text-based format for 3D scenes. It works the way SVG does: you write shapes, materials, lights and a camera as markup, and the viewer builds the triangles. It draws with WebGPU or WebGL2 and needs no plugin.
+
+READ FIRST
+- Specification: https://es3d.org/spec/
+- Every element and attribute, with types and defaults: https://es3d.org/reference/
+- Putting a scene on a page: https://es3d.org/stage/
+- Example files: https://es3d.org/examples/
+The first three are also plain Markdown: https://cdn.jsdelivr.net/npm/@es3d/es3d/docs/ with SPEC.md, REFERENCE.md or STAGE.md at the end.
+Use only elements and attributes you found there. If you cannot open these pages, tell me and stop. Do not guess names, and do not fall back on three.js or glTF habits.
+
+STEP 1: UNDERSTAND THE SITE
+Read its pages and code. Tell me in two or three sentences what the site says, to whom, and what a visitor should do or remember. Note the colours, type, spacing, framework and content security policy. Ask me only what you cannot find out.
+
+STEP 2: SUGGEST, THEN WAIT
+Suggest up to three places, best first. For each one:
+- the page and the exact position on it
+- the one idea the scene gets across, in a sentence
+- what the visitor sees, and what moves, if anything
+- why 3D says it better there than a picture or a sentence would
+- what it replaces, and how it looks on a phone
+Prefer scenes that show the subject itself: the product, how its parts fit, a quantity, a place, a process. Leave out decoration that could sit on any site, such as floating shapes, glowing spheres and spinning logos. Name the places where 3D would get in the way. If none of it would help, say so.
+Recommend one and wait for my answer before writing code.
+
+STEP 3: BUILD THE ONE I CHOOSE
+The scene (one .es3d file):
+- The y axis points up and angles are in degrees. Boxes, spheres, cylinders and cones are centred on their position, so a box 2 high that stands on the ground has y = 1. An extrusion grows from its position along z.
+- Nothing may collide. Work out from size, position, rotation and scale how much room each shape takes, and leave a clear gap or a deliberate contact between neighbours. Check every step of an animation the same way.
+- Two faces on the same plane flicker. Move one of them, or make the parts overlap where nobody sees it.
+- Things that rest on something touch it. They neither float nor sink in.
+- Give the document a title, named materials in the site's own colours, a camera that frames the subject with some room around it, and lights.
+- Define a repeated part once in defs. Place it with use, repeat or scatter.
+- Write shapes, not mesh data. Aim for a few kilobytes and a short comment on each part.
+
+The page:
+- npm install @es3d/es3d, then import { createStage } from '@es3d/es3d/stage'. Without a build step, import https://cdn.jsdelivr.net/npm/@es3d/es3d@<!--#echo var="VERSION" -->/browser/es3d-stage.min.js as a module.
+- The canvas takes the size of its parent. Give the parent a size in CSS, so the page does not jump when the scene appears.
+- The scene must not collide with the page either: it covers no text, link, menu or cookie notice at any width, and no text sits on it without enough contrast.
+- Scrolling belongs to the page. Pass interactive: false unless turning the scene helps the visitor.
+- Load it when it comes near the screen. Put a still picture or plain text in its place until then, and keep that if createStage throws or onError is called.
+- Everything the scene says must also be in text. Give the canvas role="img" and an aria-label, or aria-hidden="true" if it only repeats the text beside it.
+- The stage holds its clock still under prefers-reduced-motion. Make sure the still view makes sense by itself.
+- Call stage.dispose() when a single-page app removes the scene.
+- Add nothing else: no other library, no tracking, no unrelated changes.
+
+STEP 4: CHECK, THEN REPORT
+- Run npx @es3d/es3d validate scene.es3d and fix every error and warning.
+- Look at the page at 360, 768 and 1440 pixels wide, with a keyboard, with reduced motion and with WebGL switched off. If you cannot see it, say so and list what I should look at.
+- Then tell me which files you changed, how large the scene is, which lines set its colours, and how to take it out again.
+
+MY SITE
+- Address or project folder:
+- What it should say, and to whom:
+- Anything to keep away from (pages, colours, frameworks):
+</pre>
+
+<h2>After that</h2>
+<p>Ask for changes in plain words: "lower the camera", "use our green", "slow the turn down". To change it yourself, open the file in <a href="../studio/">ES3D Studio</a>. It marks mistakes as you type.</p>
+<p>An assistant can still get a scene wrong. Look at the result from a few sides before you publish it.</p>
+<!--#include virtual="bottom.html" -->
+<script type="module" src="../site/copy.js"></script>
+</body>
+</html>

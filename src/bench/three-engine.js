@@ -1,22 +1,13 @@
-// Reference engine for the benchmark: three.js, the renderer most web pages
-// that show glTF use, loaded only when a three.js format is measured (it is
-// a dev dependency of this repository, never part of the ES3D package).
+// Reference engine for the benchmark: three.js, a dev dependency that is loaded only
+// when a three.js format is measured. It takes the same steps as the ES3D renderer:
+// load, first frame, and frames while the camera orbits.
 //
-// It measures the same steps as the ES3D renderer does: load (parse into
-// the engine's scene), first frame (GPU upload, shader compilation, drawing,
-// waiting for the GPU) and the frames while the camera orbits. Two inputs:
+// - GLB through three.js's GLTFLoader: glTF as a page would really consume it;
+// - ES3D compiled by this project and drawn by three.js at the finest level:
+//   the format without our renderer.
 //
-// - GLB, parsed by three.js's GLTFLoader (EXT_mesh_gpu_instancing becomes
-//   InstancedMesh): glTF as a page would really consume it;
-// - ES3D, compiled by this project's reader and handed to three.js as
-//   BufferGeometry and InstancedMesh (finest level only: three.js has no
-//   automatic level of detail): the format without our renderer.
-//
-// Together with the ES3D and GLB rows of our own renderer, that separates
-// what the format costs from what the engine costs. Both engines draw the
-// same materials, textures, lights and sky (GLB files carry no lights and no
-// procedural textures, so three.js gets the ES3D scene's, as our renderer
-// does): MeshStandardMaterial, 8x anisotropic filtering, ACES tone mapping.
+// Together with our own renderer's rows, that separates the format's cost from the
+// engine's. Both draw the same materials, textures, lights and sky.
 
 import { DEFAULT_LIGHTS } from '../render/lighting.js';
 import { texturePixels } from '../render/textures.js';
@@ -34,10 +25,9 @@ async function three() {
 }
 
 /**
- * A three.js renderer on its own canvas, the same size as `beside`, inserted
- * after it. `backend` 'webgl2' uses WebGLRenderer, 'webgpu' three's
- * WebGPURenderer on the given GPUDevice (the ES3D renderer's: one device per
- * page, as an application would have; `kind` says what three.js ended up on).
+ * A three.js renderer on its own canvas, inserted after `beside` at the same size. `backend`
+ * 'webgl2' uses WebGLRenderer; 'webgpu' uses WebGPURenderer on the ES3D renderer's GPUDevice.
+ * `kind` says what three.js ended up on.
  */
 export async function createThreeEngine(beside, backend, width, height, device) {
   const T = await three();

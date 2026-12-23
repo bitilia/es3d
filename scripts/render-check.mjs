@@ -1,31 +1,19 @@
 #!/usr/bin/env node
-// Reference-image test: do renders look the same everywhere?
-//
-// Renders a fixed set of examples in headless Chromium with each backend
-// (WebGL2, and WebGPU on SwiftShader) at a fixed size, pixel ratio and
-// animation time, then compares every picture
-//   - with the saved reference in test/render/reference/<scene>.png, and
-//   - WebGPU with WebGL2 (both backends must draw the same picture).
-// Differences are written to test/render/out/ as <scene>-<backend>-diff.png.
-//
-// It also checks stage fragments (test/render/fragments.html) with the
-// one-file stage build: a host document plus tiles prepared in the stage's
-// worker must draw exactly the picture of one merged document, pixel for
-// pixel, on each backend.
+// Reference-image test: do renders look the same everywhere? Draws a set of examples in
+// headless Chromium with WebGL2 and WebGPU, and compares each picture with
+// test/render/reference/<scene>.png and the two backends with each other. Differences
+// go to test/render/out/. Fragments prepared in a worker must match one merged document
+// pixel for pixel (test/render/fragments.html).
 //
 //   npm run test:render                    compare (exit code 1 on a mismatch)
 //   npm run test:render -- --update        write new references (from WebGL2)
 //   npm run test:render -- --only gearbox  some scenes only
 //   npm run test:render -- --url http://127.0.0.1:5173/   use a running dev server
-//   npm run test:render -- --gpu           draw with this machine's GPU instead of
-//                                          SwiftShader, and compare with the references
+//   npm run test:render -- --gpu           use this machine's GPU
 //
-// References are drawn by WebGL2 on SwiftShader (Chromium's software GPU), so
-// they are the same on every machine. WebGPU uses SwiftShader where Chromium
-// offers it (Linux) and the hardware GPU otherwise; that is a cross-device
-// comparison too.
-//
-// Needs Playwright (npm i -D playwright && npx playwright install chromium).
+// References are drawn by SwiftShader, Chromium's software GPU, so they are the same on
+// every machine. Needs Playwright (npm i -D playwright && npx playwright install
+// chromium).
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -37,8 +25,20 @@ const REF = path.join(ROOT, 'test/render/reference');
 const OUT = path.join(ROOT, 'test/render/out');
 const WIDTH = 480;
 const HEIGHT = 300;
-// scenes and the animation time to draw them at
-const SCENES = { primitives: 0, materials: 0, gearbox: 2, staircases: 0, logo: 0, compact: 0 };
+// pictures: the example they show, the animation time, and whether the key light casts shadows
+const SCENES = {
+  primitives: { time: 0 },
+  materials: { time: 0 },
+  gearbox: { time: 2 },
+  staircases: { time: 0 },
+  logo: { time: 0 },
+  compact: { time: 0 },
+  'primitives-shadows': { example: 'primitives', time: 0, shadows: true },
+  'staircases-shadows': { example: 'staircases', time: 0, shadows: true },
+  'forest-shadows': { example: 'forest', time: 0, shadows: true },
+};
+// this scene is also drawn again after its GPU was lost and given back
+const RECOVERY_SCENE = 'primitives-shadows';
 // A pixel "differs" when a channel is off by more than PIXEL_TOLERANCE; a
 // picture matches while few pixels differ (antialiased edges and sub-pixel
 // rasterisation legitimately vary between GPUs) and the mean error is small.
@@ -47,8 +47,13 @@ const MAX_DIFFERING = 0.006; // fraction of pixels
 const MAX_MEAN = 1.2; // mean absolute channel error, 0..255
 // The materials scene has a fine checkerboard seen at grazing angles, where
 // anisotropic filtering decides the colour. GPUs implement it differently (the
-// standards only bound it), so that scene gets more room.
-const MAX_DIFFERING_FOR = { materials: 0.016 };
+// standards only bound it), so that scene gets more room. So does the forest: the
+// edges of 2,400 trees are most of the picture, with or without shadows. Losing
+// its shadows changes 6.7% of the pixels.
+const LIMITS_FOR = {
+  materials: { differing: 0.016 },
+  'forest-shadows': { differing: 0.035, mean: 1.6 },
+};
 
 function args() {
   const a = process.argv.slice(2);
@@ -60,6 +65,22 @@ function args() {
     else if (a[i] === '--url') o.url = a[++i];
   }
   return o;
+}
+
+/** In the page: resolves when Studio has had nothing left to draw for a while. */
+function settled() {
+  const app = window.es3d;
+  let quiet = 0;
+  return new Promise((resolve) => {
+    const check = () => {
+      const { stats, textures } = app.renderer || {};
+      const loading = textures && [...textures.entries.values()].some((e) => e.status === 'pending');
+      quiet = !app.renderer || (!app.dirty && !app.holdUntil && !loading && !stats.refining) ? quiet + 1 : 0;
+      if (quiet > 15) resolve();
+      else requestAnimationFrame(check);
+    };
+    check();
+  });
 }
 
 /**
@@ -131,196 +152,255 @@ async function checkFragments(launchFor, backends, compare) {
   return failed;
 }
 
-async function main() {
-  const opts = args();
-  let pw;
+/** In a page, which decodes PNGs: how many pixels of two pictures differ, and where. */
+async function pictureDifference([a, b, tol]) {
+  const load = (src) => new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = rej;
+    im.src = src;
+  });
+  const [ia, ib] = await Promise.all([load(a), load(b)]);
+  if (ia.width !== ib.width || ia.height !== ib.height) return { sizeMismatch: true };
+  const w = ia.width, h = ia.height;
+  const px = (im) => {
+    const c = new OffscreenCanvas(w, h).getContext('2d');
+    c.drawImage(im, 0, 0);
+    return c.getImageData(0, 0, w, h).data;
+  };
+  const da = px(ia), db = px(ib);
+  const diff = new OffscreenCanvas(w, h);
+  const dc = diff.getContext('2d');
+  const out = dc.createImageData(w, h);
+  let sum = 0, differing = 0;
+  for (let i = 0; i < da.length; i += 4) {
+    let m = 0;
+    for (let k = 0; k < 3; k++) {
+      const d = Math.abs(da[i + k] - db[i + k]);
+      sum += d;
+      if (d > m) m = d;
+    }
+    if (m > tol) differing++;
+    // grey copy of the picture, differing pixels in red
+    const g = (da[i] + da[i + 1] + da[i + 2]) / 9;
+    out.data[i] = m > tol ? 255 : g;
+    out.data[i + 1] = m > tol ? 40 : g;
+    out.data[i + 2] = m > tol ? 40 : g;
+    out.data[i + 3] = 255;
+  }
+  dc.putImageData(out, 0, 0);
+  const blob = await diff.convertToBlob({ type: 'image/png' });
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return { mean: sum / ((da.length / 4) * 3), differing: differing / (da.length / 4), diff: btoa(bin) };
+}
+
+/** Compare two PNGs in `page`. */
+async function compareIn(page, a, b) {
+  const url = (png) => `data:image/png;base64,${png.toString('base64')}`;
+  return page.evaluate(pictureDifference, [url(a), url(b), PIXEL_TOLERANCE]);
+}
+
+/** Playwright, or an explanation of how to get it. */
+async function loadPlaywright() {
   try {
-    pw = await import('playwright');
+    return await import('playwright');
   } catch {
     console.error('Playwright is not installed. Run:\n  npm i -D playwright && npx playwright install chromium');
-    process.exit(1);
+    return process.exit(1);
   }
-  let base = opts.url;
-  let server = null;
-  let outDir = null;
-  if (!base) {
-    const vite = await import('vite');
-    outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-render-'));
-    console.log('building the pages…');
-    await vite.build({ logLevel: 'warn', build: { outDir, emptyOutDir: true, sourcemap: false } });
-    server = await vite.preview({ logLevel: 'error', build: { outDir }, preview: { port: 4192, strictPort: false } });
-    base = server.resolvedUrls.local[0];
-  }
-  if (!base.endsWith('/')) base += '/';
-  fs.mkdirSync(REF, { recursive: true });
-  fs.mkdirSync(OUT, { recursive: true });
+}
 
-  const scenes = Object.keys(SCENES).filter((s) => !opts.only || opts.only.includes(s));
-  const shots = {}; // scene -> backend -> PNG buffer
+/** The site at `url`, or built and served from a temporary folder. */
+async function openSite(url) {
+  if (url) return { base: url.endsWith('/') ? url : `${url}/`, close: async () => {} };
+  const vite = await import('vite');
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-render-'));
+  console.log('building the pages…');
+  await vite.build({ logLevel: 'warn', build: { outDir, emptyOutDir: true, sourcemap: false } });
+  const server = await vite.preview({ logLevel: 'error', build: { outDir }, preview: { port: 4192, strictPort: false } });
+  return {
+    base: server.resolvedUrls.local[0],
+    async close() {
+      await new Promise((r) => server.httpServer.close(r));
+      fs.rmSync(outDir, { recursive: true, force: true });
+    },
+  };
+}
+
+/** The backends, each with the browsers that may draw with it. */
+function backendChoices(gpu) {
   const HARDWARE = ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist'];
   const SWIFTSHADER_WEBGPU = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader'];
-  if (opts.gpu && opts.update) {
-    console.error('References are drawn on SwiftShader; --update ignores --gpu.');
-    opts.gpu = false;
-  }
   // Playwright's own Chromium has no D3D12 shader compiler on Windows, so it
   // finds a WebGPU adapter there but cannot create a device; an installed
   // Chrome or Edge can.
   const hardware = [{ args: HARDWARE }, { args: HARDWARE, channel: 'chrome' }, { args: HARDWARE, channel: 'msedge' }];
-  const backends = [
-    { id: 'webgl2', choices: opts.gpu ? hardware : [{ args: [] }] },
-    { id: 'webgpu', choices: opts.gpu ? hardware : [{ args: SWIFTSHADER_WEBGPU }, ...hardware] },
+  return [
+    { id: 'webgl2', choices: gpu ? hardware : [{ args: [] }] },
+    { id: 'webgpu', choices: gpu ? hardware : [{ args: SWIFTSHADER_WEBGPU }, ...hardware] },
   ];
-  // the first browser that can draw with the backend
-  const launchFor = async (b) => {
-    for (const choice of b.choices) {
-      let browser;
-      try {
-        browser = await pw.chromium.launch(choice);
-      } catch {
-        continue; // that browser is not installed
-      }
-      if (b.id !== 'webgpu') return browser;
-      const page = await browser.newPage();
-      await page.goto(base); // navigator.gpu needs a secure context such as localhost, not about:blank
-      const ok = await page.evaluate(async () => {
-        try {
-          const adapter = navigator.gpu && (await navigator.gpu.requestAdapter());
-          const device = adapter && (await adapter.requestDevice());
-          if (device) device.destroy();
-          return !!device;
-        } catch {
-          return false;
-        }
-      });
-      await page.close();
-      if (ok) {
-        if (choice.channel) console.log(`${b.id}: drawing with the installed ${choice.channel}`);
-        return browser;
-      }
-      await browser.close();
+}
+
+/** In the page: whether WebGPU gives a device here. */
+async function hasWebGPU() {
+  try {
+    const adapter = navigator.gpu && (await navigator.gpu.requestAdapter());
+    const device = adapter && (await adapter.requestDevice());
+    if (device) device.destroy();
+    return Boolean(device);
+  } catch {
+    return false;
+  }
+}
+
+/** The first browser that can draw with a backend, or null. */
+async function launchFor(pw, base, { id, choices }) {
+  for (const choice of choices) {
+    let browser;
+    try {
+      browser = await pw.chromium.launch(choice);
+    } catch {
+      continue; // that browser is not installed
     }
-    return null;
-  };
+    if (id !== 'webgpu') return browser;
+    const page = await browser.newPage();
+    await page.goto(base); // navigator.gpu needs a secure context such as localhost, not about:blank
+    const ok = await page.evaluate(hasWebGPU);
+    await page.close();
+    if (ok) {
+      if (choice.channel) console.log(`${id}: drawing with the installed ${choice.channel}`);
+      return browser;
+    }
+    await browser.close();
+  }
+  return null;
+}
+
+/** In the page: take the GPU away from the renderer, and give it back. */
+async function loseGpu() {
+  const { backend } = window.es3d.renderer;
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  if (backend.gl) {
+    const lose = backend.gl.getExtension('WEBGL_lose_context');
+    lose.loseContext();
+    await pause(100);
+    lose.restoreContext();
+  } else {
+    backend.device.destroy();
+  }
+  await pause(500);
+}
+
+/** Pictures of one scene: {picture, recovered?}, or null when the backend did not start. */
+async function drawScene(browser, base, id, scene) {
+  const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1 });
+  try {
+    const { example = scene, time, shadows } = SCENES[scene];
+    const q = new URLSearchParams({ example, renderer: id, ui: 'minimal', t: String(time), shadows: shadows ? 'on' : 'off', paused: '' });
+    if (id === 'webgpu') q.set('present', 'readback'); // headless WebGPU canvases are not composited
+    await page.goto(`${base}studio/?${q}`);
+    // drawn, with every level of detail and texture in place
+    await page.waitForFunction(() => window.__es3dReady || window.__es3dError, null, { timeout: 60000 });
+    await page.evaluate(settled);
+    const label = await page.$eval('#backend-label', (el) => el.textContent);
+    if (!/WebGL2|WebGPU/.test(label)) {
+      console.log(`${scene.padEnd(12)} ${id.padEnd(7)} skipped: ${label}`);
+      return null;
+    }
+    const capture = () => page.locator('#viewport').screenshot({ type: 'png' });
+    const picture = await capture();
+    if (scene !== RECOVERY_SCENE) return { picture };
+    await page.evaluate(loseGpu);
+    await page.evaluate(settled);
+    return { picture, recovered: await capture() };
+  } finally {
+    await page.close();
+  }
+}
+
+/** Every scene with one backend: scene to pictures. */
+async function drawScenes(pw, base, backend, scenes) {
+  const browser = await launchFor(pw, base, backend);
+  const drawn = {};
+  if (!browser) {
+    console.log(`${backend.id}: not available in this Chromium, skipped`);
+    return drawn;
+  }
+  try {
+    for (const scene of scenes) {
+      const pictures = await drawScene(browser, base, backend.id, scene);
+      if (pictures) drawn[scene] = pictures;
+    }
+  } finally {
+    await browser.close();
+  }
+  return drawn;
+}
+
+/** Compare two pictures of a scene and report it; whether they match. */
+async function check(compare, scene, what, a, b) {
+  const r = await compare(a, b);
+  const { differing = MAX_DIFFERING, mean = MAX_MEAN } = LIMITS_FOR[scene] || {};
+  const ok = !r.sizeMismatch && r.differing <= differing && r.mean <= mean;
+  if (!ok && r.diff) fs.writeFileSync(path.join(OUT, `${scene}-${what.replaceAll(' ', '-')}-diff.png`), Buffer.from(r.diff, 'base64'));
+  const found = r.sizeMismatch ? 'size differs' : `${(r.differing * 100).toFixed(2)}% pixels differ, mean error ${r.mean.toFixed(2)}`;
+  console.log(`${`${scene} ${what}`.padEnd(42)} ${ok ? 'ok  ' : 'FAIL'} ${found}`);
+  return ok;
+}
+
+/** Hold a scene's pictures against the reference and each other. Returns the number of failures. */
+async function checkScene(compare, scene, shots) {
+  const refFile = path.join(REF, `${scene}.png`);
+  if (!fs.existsSync(refFile)) {
+    console.log(`${scene.padEnd(12)} no reference (run with --update)`);
+    return 1;
+  }
+  const ref = fs.readFileSync(refFile);
+  const results = [];
+  for (const [id, { picture, recovered }] of Object.entries(shots)) {
+    results.push(await check(compare, scene, `${id} vs reference`, ref, picture));
+    if (recovered) results.push(await check(compare, scene, `${id} after a lost GPU`, picture, recovered));
+  }
+  if (shots.webgl2 && shots.webgpu) results.push(await check(compare, scene, 'webgpu vs webgl2', shots.webgl2.picture, shots.webgpu.picture));
+  return results.filter((ok) => !ok).length;
+}
+
+async function main() {
+  const opts = args();
+  if (opts.gpu && opts.update) {
+    console.error('References are drawn on SwiftShader; --update ignores --gpu.');
+    opts.gpu = false;
+  }
+  const pw = await loadPlaywright();
+  const site = await openSite(opts.url);
+  fs.mkdirSync(REF, { recursive: true });
+  fs.mkdirSync(OUT, { recursive: true });
+  const scenes = Object.keys(SCENES).filter((s) => !opts.only || opts.only.includes(s));
+  const backends = backendChoices(opts.gpu);
   let failed = 0;
   try {
-    for (const b of backends) {
-      const browser = await launchFor(b);
-      if (!browser) {
-        console.log(`${b.id}: not available in this Chromium, skipped`);
-        continue;
-      }
-      try {
-        for (const scene of scenes) {
-          const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1 });
-          const q = new URLSearchParams({ example: scene, renderer: b.id, ui: 'minimal', t: String(SCENES[scene]) });
-          q.set('paused', '');
-          if (b.id === 'webgpu') q.set('present', 'readback'); // headless WebGPU canvases are not composited
-          await page.goto(`${base}studio/?${q}`);
-          await page.waitForTimeout(2500);
-          const label = await page.$eval('#backend-label', (el) => el.textContent);
-          if (!/WebGL2|WebGPU/.test(label)) {
-            console.log(`${scene.padEnd(12)} ${b.id.padEnd(7)} skipped: ${label}`);
-            await page.close();
-            continue;
-          }
-          const png = await page.locator('#viewport').screenshot({ type: 'png' });
-          (shots[scene] ||= {})[b.id] = png;
-          await page.close();
-        }
-      } finally {
-        await browser.close();
-      }
-    }
-
-    // compare in a page: the browser decodes PNGs, so no image library is needed
+    const drawn = await Promise.all(backends.map((b) => drawScenes(pw, site.base, b, scenes)));
     const browser = await pw.chromium.launch();
     const page = await browser.newPage();
-    const compare = (a, b) =>
-      page.evaluate(
-        async ([a, b, tol]) => {
-          const load = (src) => new Promise((res, rej) => {
-            const im = new Image();
-            im.onload = () => res(im);
-            im.onerror = rej;
-            im.src = src;
-          });
-          const [ia, ib] = await Promise.all([load(a), load(b)]);
-          if (ia.width !== ib.width || ia.height !== ib.height) return { sizeMismatch: true };
-          const w = ia.width, h = ia.height;
-          const px = (im) => {
-            const c = new OffscreenCanvas(w, h).getContext('2d');
-            c.drawImage(im, 0, 0);
-            return c.getImageData(0, 0, w, h).data;
-          };
-          const da = px(ia), db = px(ib);
-          const diff = new OffscreenCanvas(w, h);
-          const dc = diff.getContext('2d');
-          const out = dc.createImageData(w, h);
-          let sum = 0, differing = 0;
-          for (let i = 0; i < da.length; i += 4) {
-            let m = 0;
-            for (let k = 0; k < 3; k++) {
-              const d = Math.abs(da[i + k] - db[i + k]);
-              sum += d;
-              if (d > m) m = d;
-            }
-            if (m > tol) differing++;
-            // grey copy of the picture, differing pixels in red
-            const g = (da[i] + da[i + 1] + da[i + 2]) / 9;
-            out.data[i] = m > tol ? 255 : g;
-            out.data[i + 1] = m > tol ? 40 : g;
-            out.data[i + 2] = m > tol ? 40 : g;
-            out.data[i + 3] = 255;
-          }
-          dc.putImageData(out, 0, 0);
-          const blob = await diff.convertToBlob({ type: 'image/png' });
-          const buf = new Uint8Array(await blob.arrayBuffer());
-          let bin = '';
-          for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-          return { mean: sum / ((da.length / 4) * 3), differing: differing / (da.length / 4), diff: btoa(bin) };
-        },
-        [`data:image/png;base64,${a.toString('base64')}`, `data:image/png;base64,${b.toString('base64')}`, PIXEL_TOLERANCE],
-      );
-    const verdict = (r, scene) => !r.sizeMismatch && r.differing <= (MAX_DIFFERING_FOR[scene] ?? MAX_DIFFERING) && r.mean <= MAX_MEAN;
-    const fmt = (r) => (r.sizeMismatch ? 'size differs' : `${(r.differing * 100).toFixed(2)}% pixels differ, mean error ${r.mean.toFixed(2)}`);
-    const check = async (label, a, b, diffName) => {
-      const r = await compare(a, b);
-      const ok = verdict(r, label.split(' ')[0]);
-      if (!ok) {
-        failed++;
-        if (r.diff) fs.writeFileSync(path.join(OUT, diffName), Buffer.from(r.diff, 'base64'));
-      }
-      console.log(`${label.padEnd(30)} ${ok ? 'ok  ' : 'FAIL'} ${fmt(r)}`);
-    };
+    const compare = (a, b) => compareIn(page, a, b);
 
     // fragments: host + prepared tiles against the merged document, exactly
-    if (!opts.only || opts.only.includes('fragments')) failed += await checkFragments(launchFor, backends, compare);
+    if (!opts.only || opts.only.includes('fragments')) failed += await checkFragments((b) => launchFor(pw, site.base, b), backends, compare);
 
     for (const scene of scenes) {
-      const s = shots[scene] || {};
-      for (const [id, png] of Object.entries(s)) fs.writeFileSync(path.join(OUT, `${scene}-${id}.png`), png);
-      const refFile = path.join(REF, `${scene}.png`);
-      if (opts.update) {
-        if (s.webgl2) {
-          fs.writeFileSync(refFile, s.webgl2);
-          console.log(`${scene.padEnd(12)} reference written`);
-        }
-        continue;
+      const shots = Object.fromEntries(backends.map((b, i) => [b.id, drawn[i][scene]]).filter(([, shot]) => shot));
+      for (const [id, { picture }] of Object.entries(shots)) fs.writeFileSync(path.join(OUT, `${scene}-${id}.png`), picture);
+      if (!opts.update) failed += await checkScene(compare, scene, shots);
+      else if (shots.webgl2) {
+        fs.writeFileSync(path.join(REF, `${scene}.png`), shots.webgl2.picture);
+        console.log(`${scene.padEnd(12)} reference written`);
       }
-      if (!fs.existsSync(refFile)) {
-        console.log(`${scene.padEnd(12)} no reference (run with --update)`);
-        failed++;
-        continue;
-      }
-      const ref = fs.readFileSync(refFile);
-      for (const [id, png] of Object.entries(s)) await check(`${scene} ${id} vs reference`, ref, png, `${scene}-${id}-diff.png`);
-      if (s.webgl2 && s.webgpu) await check(`${scene} webgpu vs webgl2`, s.webgl2, s.webgpu, `${scene}-webgpu-vs-webgl2-diff.png`);
     }
     await browser.close();
   } finally {
-    if (server) await new Promise((r) => server.httpServer.close(r));
-    if (outDir) fs.rmSync(outDir, { recursive: true, force: true });
+    await site.close();
   }
   if (failed) console.log(`\n${failed} comparison(s) failed; pictures and diffs are in ${path.relative(ROOT, OUT)}/`);
   process.exit(failed ? 1 : 0);

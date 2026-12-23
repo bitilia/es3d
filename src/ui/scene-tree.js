@@ -2,59 +2,50 @@
 // counts and selection. Expansion state survives re-parses (keyed by path).
 
 import { h, clear } from './dom.js';
+import { elementIcon, icon } from './icons.js';
 import { valueOf, elementSpec } from '../format/schema.js';
 import { colorToHex } from '../format/colors.js';
 
-export const ICONS = {
-  es3d: '◆', scene: '◇', defs: '⌘', group: '▣', use: '⧉', repeat: '⟳', scatter: '⁘', lod: '◫',
-  light: '☀', camera: '⌖', material: '◐', environment: '☁', title: 'T', desc: '¶', animate: '↻',
-  box: '■', sphere: '●', cylinder: '▮', cone: '▲', capsule: '⬮', plane: '▱', torus: '◎', line: '╱',
-  polyline: '〰', polygon: '⬠', path: '✎', extrude: '⬛', revolve: '◍', sweep: '➰', gear: '⚙', mesh: '▦',
-};
-
 const fmt = (v) => (Math.abs(v - Math.round(v)) < 1e-9 ? String(Math.round(v)) : String(Number(v.toFixed(3))));
 
+const radiusOf = (el) => `r=${fmt(valueOf(el, 'radius'))}`;
+const radiusAndHeight = (el) => `${radiusOf(el)} h=${fmt(valueOf(el, 'height'))}`;
+const pathName = (el, v) => (v.path ? `path=${v.path}` : '');
+const textStart = (el) => (el.text ? el.text.trim().slice(0, 40) : '');
+
+/** Per element: what its row says after the name, from the element and its values. */
+const SUMMARIES = {
+  box(el) {
+    const s = valueOf(el, 'size');
+    return s.every((x) => x === s[0]) ? fmt(s[0]) : s.map(fmt).join('×');
+  },
+  sphere: radiusOf,
+  capsule: radiusAndHeight,
+  cylinder: radiusAndHeight,
+  cone: radiusAndHeight,
+  torus: (el) => `${radiusOf(el)} t=${fmt(valueOf(el, 'tube'))}`,
+  use: (el, v) => (v.ref ? `of ${v.ref}` : ''),
+  repeat: (el, v) => (v.count !== undefined ? `×${v.count}` : ''),
+  scatter(el, v) {
+    if (v.grid) return `×${v.grid[0] * v.grid[1]} grid`;
+    return v.count !== undefined ? `×${v.count}` : '';
+  },
+  lod: (el, v) => (v.distances ? `${v.distances.length + 1} levels` : ''),
+  light: (el, v) => v.type || '',
+  camera: (el) => valueOf(el, 'type'),
+  gear: (el) => `${valueOf(el, 'teeth')} teeth`,
+  extrude: pathName,
+  revolve: pathName,
+  path: pathName,
+  sweep: pathName,
+  mesh: (el, v) => (v.positions ? `${Math.floor(v.positions.length / 3)} verts` : ''),
+  title: textStart,
+  desc: textStart,
+};
+
+/** A few words about an element: its size, count or target. */
 export function summarize(el) {
-  const v = el.values || {};
-  switch (el.name) {
-    case 'box': {
-      const s = valueOf(el, 'size');
-      return s[0] === s[1] && s[1] === s[2] ? `${fmt(s[0])}` : s.map(fmt).join('×');
-    }
-    case 'sphere':
-    case 'capsule':
-    case 'cylinder':
-    case 'cone':
-      return `r=${fmt(valueOf(el, 'radius'))}` + (el.name !== 'sphere' ? ` h=${fmt(valueOf(el, 'height'))}` : '');
-    case 'torus':
-      return `r=${fmt(valueOf(el, 'radius'))} t=${fmt(valueOf(el, 'tube'))}`;
-    case 'use':
-      return v.ref ? `→ ${v.ref}` : '';
-    case 'repeat':
-      return v.count !== undefined ? `×${v.count}` : '';
-    case 'scatter':
-      return v.grid ? `×${v.grid[0] * v.grid[1]} grid` : v.count !== undefined ? `×${v.count}` : '';
-    case 'lod':
-      return v.distances ? `${v.distances.length + 1} levels` : '';
-    case 'light':
-      return v.type || '';
-    case 'camera':
-      return valueOf(el, 'type');
-    case 'gear':
-      return `${valueOf(el, 'teeth')} teeth`;
-    case 'extrude':
-    case 'revolve':
-    case 'path':
-    case 'sweep':
-      return v.path ? `path=${v.path}` : '';
-    case 'mesh':
-      return v.positions ? `${(v.positions.length / 3) | 0} verts` : '';
-    case 'title':
-    case 'desc':
-      return el.text ? el.text.trim().slice(0, 40) : '';
-    default:
-      return '';
-  }
+  return Object.hasOwn(SUMMARIES, el.name) ? SUMMARIES[el.name](el, el.values || {}) : '';
 }
 
 export class SceneTree {
@@ -90,7 +81,7 @@ export class SceneTree {
       const kids = el.children.filter((c) => c.type === 'element');
       const open = this.isExpanded(el, depth);
       const spec = elementSpec(el.name);
-      const color = el.name === 'material' && el.values && el.values.color ? colorToHex(el.values.color) : el.values && el.values.color ? colorToHex(el.values.color) : null;
+      const color = el.values && el.values.color ? colorToHex(el.values.color) : null;
       const row = h(
         'div',
         {
@@ -114,9 +105,9 @@ export class SceneTree {
               this.setDocument(this.doc);
             },
           },
-          kids.length ? (open ? '▾' : '▸') : '',
+          kids.length ? icon(open ? 'expanded' : 'collapsed') : null,
         ),
-        h('span', { class: 'tree-icon' }, ICONS[el.name] || '•'),
+        h('span', { class: 'tree-icon' }, elementIcon(el.name)),
         h('span', { class: 'tree-name' }, el.name),
         el.values && el.values.id !== undefined ? h('span', { class: 'tree-id' }, '#' + el.values.id) : null,
         color ? h('span', { class: 'swatch', style: { background: color } }) : null,

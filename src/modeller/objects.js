@@ -1,12 +1,8 @@
-// Every ES3D element the modeller holds besides its planes. An object is the
-// element's name, its attributes as written (canonical names, raw text), its
-// children and its text: the same tree a reader parses, so a file read in is
-// written out with nothing lost.
+// Every ES3D element Build holds besides planes: its name, its attributes as written,
+// its children and its text, so nothing is lost between reading and writing.
 //
-// A new element is placed once from the points picked for it: a sphere on a
-// point, a cylinder between two, an extrusion from a flat outline. After that
-// it is an ordinary element, edited in the inspector; moving a point later
-// does not move it.
+// A new element is placed once from the picked points: a sphere on one, a cylinder
+// between two, an extrusion from an outline. Moving a point later does not move it.
 
 import { ELEMENTS, SHAPES, elementSpec } from '../format/schema.js';
 import { parseTyped } from '../format/values.js';
@@ -299,7 +295,7 @@ export function placeElement(name, ctx) {
   const c = { fmt: ctx.fmt, v3: (p) => p.map(ctx.fmt).join(','), paint: ctx.paint || null, defsIds: ctx.defsIds || [] };
   try {
     const r = place(ctx.points || [], c);
-    const attrs = { ...(r.attrs || {}) };
+    const attrs = { ...r.attrs };
     if (isShape(name) && c.paint) attrs.material = c.paint;
     return { node: { name, attrs, children: r.children || [], text: r.text ?? null }, note: r.note || null };
   } catch (err) {
@@ -477,7 +473,7 @@ export function objectLabel(node) {
   if (a.radius && /sphere|cylinder|cone|capsule|torus|sweep/.test(node.name)) what = `r ${a.radius}`;
   else if (node.name === 'box' && a.size) what = a.size;
   else if (node.name === 'light' && a.type) what = a.type;
-  else if (node.name === 'use' && a.ref) what = `→ ${a.ref}`;
+  else if (node.name === 'use' && a.ref) what = `of ${a.ref}`;
   else if (node.name === 'repeat' && a.count) what = `×${a.count}`;
   else if (node.name === 'scatter' && a.count) what = `×${a.count}`;
   else if (node.name === 'animate' && a.attr) what = a.attr;

@@ -1,39 +1,27 @@
-// three.js r186 module. The script is `import * as THREE from 'three'` and
-// `export function createScene()`, which returns a Group. three.js is Y-up,
-// the same as ES3D, and Matrix4.fromArray is column-major.
+// three.js r186 module: `export function createScene()` returns a Group. three.js is
+// Y-up like ES3D, and Matrix4.fromArray is column-major.
 //
-// Geometry (r186):
-//   BoxGeometry(width, height, depth) is centred.
-//   SphereGeometry(radius, widthSegments, heightSegments).
-//   CylinderGeometry(radiusTop, radiusBottom, height, radialSegments, 1, openEnded).
-//   radiusTop is the +Y end, which is the ES3D top.
-//   CapsuleGeometry(radius, length, capSegments, radialSegments). length is the
-//   cylindrical middle, not the total height, so length = h − 2r. A capsule
-//   with no middle is a SphereGeometry.
-//   PlaneGeometry(width, height) lies in XY facing +Z. A rotation of −90°
-//   about X, matrix [1, 0, 0, 0, 0, 0, −1, 0, 0, 1, 0, 0, 0, 0, 0, 1] in
-//   column-major order, lays it in XZ facing +Y. (x, y, 0) becomes (x, 0, −y);
-//   a centred plane is unchanged by the sign.
-//   TorusGeometry lies in XY around Z. The same −90° rotation about X puts it around Y.
-//   ExtrudeGeometry extrudes a Shape along +Z, which matches an ES3D extrude with no bevel.
-//   LatheGeometry revolves Vector2(radius, height) around Y. Its zero angle lies on +Z,
-//   so a partial revolve starts at π/2, which is +X, and turns toward −Z.
-// MeshStandardMaterial.color is sRGB. The property is metalness, and roughness
-// defaults to 1, so 0.5 is always written. metalness defaults to 0.
+// Geometry: CylinderGeometry takes the top radius first. CapsuleGeometry's length is
+// the middle part, h − 2r; without a middle it is a sphere. PlaneGeometry and
+// TorusGeometry lie in XY, so both are turned −90° about X. ExtrudeGeometry matches an
+// extrude without a bevel. LatheGeometry's zero angle is on +Z, so a partial revolve
+// starts at π/2.
 //
-// A repeated single mesh is an InstancedMesh. A repeated group is a loop that
-// clones meshes whose geometry was created once. Scatter with a random offset
-// inlines mulberry32 and es3dSin, the same functions the flattener uses, so
-// the positions match. The script does not import ES3D and it is not minified.
+// Colours are sRGB. roughness is always written, because its default is 1.
+//
+// A repeated mesh is an InstancedMesh, a repeated group a loop of clones. Scatter
+// inlines mulberry32 and es3dSin, so the positions match. The script does not import
+// ES3D and is not minified.
 
 import * as mat4 from '../math/mat4.js';
-import { n, trsOf } from './text-encode.js';
+import { DIGITS, n, trsOf } from './text-encode.js';
+import { fixedList } from './text-writer.js';
 import { paint } from './export-model.js';
 
 const RX90 = new Float64Array([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]);
 
 function nums(values) {
-  return Array.from(values, (v) => n(v)).join(', ');
+  return fixedList(values, DIGITS, ', ');
 }
 
 /**

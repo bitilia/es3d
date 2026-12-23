@@ -1,18 +1,14 @@
-// Packed glTF binary written by `es3d glb --pack` (the castle demo's castle.glb).
-//
-// The binary is the same world as the document: every instance, material,
-// light, camera and animation. Meshes are instanced, quantized
-// (KHR_mesh_quantization), meshopt-compressed, and textures are WebP.
-// Tessellation levels are MSFT_lod. Explicit <lod> switches and the scroll
-// flight are the extras the castle glTF stage reads.
-//
-// Node only. The in-browser download stays on exportGLB, so the site bundle
-// does not load meshoptimizer or sharp.
+// Packed glTF written by `es3d glb --pack` (the castle demo's castle.glb): the whole
+// document with instanced, quantized and meshopt-compressed meshes, WebP textures and
+// MSFT_lod levels. <lod> switches and the scroll flight are extras the castle's glTF
+// stage reads. Node only; the browser download uses exportGLB, so the site loads
+// neither meshoptimizer nor sharp.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { compile } from '../pipeline.js';
 import { sampleAnimation } from '../scene/animation.js';
+import { updateDynamic } from '../scene/flatten.js';
 import { localMatrix } from '../transform/transform.js';
 import { colorToLinear } from '../format/colors.js';
 import { proceduralColor, proceduralNormal } from '../render/textures.js';
@@ -429,10 +425,9 @@ class Bin {
     this.parts.push(encoded);
     this.length += encoded.byteLength;
     const ext = { buffer: 0, byteOffset: offset, byteLength: encoded.byteLength, byteStride: stride, count, mode };
-    // Three.js reads the decoded buffer with bufferView.byteStride. The
-    // extension stride alone is not enough, so a padded attribute (an int16
-    // vec3 is 8 bytes, not 6) was being read across the padding and every
-    // mesh came out scrambled. Index views stay tightly packed.
+    // three.js reads the decoded buffer with bufferView.byteStride, not the extension's
+    // stride. Without it a padded attribute (an int16 vec3 is 8 bytes) is read across
+    // the padding. Index views stay tightly packed.
     const view = {
       buffer: 1,
       byteOffset: 0,
@@ -591,14 +586,14 @@ export async function exportPackedGLB(text, { baseDir = '', sourceName = 'scene.
     }
     if (m.unlit) {
       used.add('KHR_materials_unlit');
-      mat.extensions = { ...(mat.extensions || {}), KHR_materials_unlit: {} };
+      mat.extensions = { ...mat.extensions, KHR_materials_unlit: {} };
     }
     const e = colorToLinear(p.emissive);
     if (e[0] + e[1] + e[2] > 1e-5 && p.emissiveIntensity > 0) {
       mat.emissiveFactor = [r7(Math.min(1, e[0])), r7(Math.min(1, e[1])), r7(Math.min(1, e[2]))];
       if (p.emissiveIntensity !== 1) {
         used.add('KHR_materials_emissive_strength');
-        mat.extensions = { ...(mat.extensions || {}), KHR_materials_emissive_strength: { emissiveStrength: r7(p.emissiveIntensity) } };
+        mat.extensions = { ...mat.extensions, KHR_materials_emissive_strength: { emissiveStrength: r7(p.emissiveIntensity) } };
       }
     }
     if (m.alphaMode === 'mask') {
@@ -615,7 +610,7 @@ export async function exportPackedGLB(text, { baseDir = '', sourceName = 'scene.
     const m = scene.materials[scene.mat[i]];
     if (m.map || m.normalMap) needsUv.add(scene.geom[i]);
   }
-  const geomMesh = new Map(); // `${gi}|${lod}|${mi}|morph` -> { mesh, dequant }
+  const geomMesh = new Map(); // `${gi}|${lod}|${mi}|weight` -> { mesh, dequant }
   const prepared = new Map(); // `${gi}|${lod}|q` -> prepared mesh
   function prepare(gi, lod, quantize) {
     const key = `${gi}|${lod}|${quantize ? 1 : 0}`;
@@ -682,7 +677,7 @@ export async function exportPackedGLB(text, { baseDir = '', sourceName = 'scene.
   }
 
   function gltfMesh(gi, lod, mi, morph) {
-    const key = `${gi}|${lod}|${mi}|${morph ? 1 : 0}`;
+    const key = `${gi}|${lod}|${mi}|${morph ? morph.weight : ''}`;
     if (geomMesh.has(key)) return geomMesh.get(key);
     const g = prepare(gi, lod, !morph);
     if (g.empty) {
@@ -852,22 +847,141 @@ export async function exportPackedGLB(text, { baseDir = '', sourceName = 'scene.
     return c > 1e-8 ? c : 1;
   }
 
-  function emitRange(row0, rowN, parentIndex, parentWorld, label) {
-    if (rowN <= 0) return;
-    const invP = parentWorld ? inv(parentWorld) : null;
+  function appendChildTo(parent, child) {
+    const p = json.nodes[parent];
+    p.children = p.children || [];
+    p.children.push(child);
+  }
+
+  /** The rows of a range, grouped so that one mesh node can draw each group. */
+  function groupRows(row0, rowN) {
     const groups = new Map();
     for (let i = row0; i < row0 + rowN; i++) {
-      const gi = scene.geom[i];
-      const mi = scene.mat[i];
       const lodChild = scene.lodNode[i] >= 0 ? scene.lodChild[i] : -1;
       const collide = (scene.flags[i] & 2) === 0;
-      const key = `${gi}|${mi}|${lodChild}|${collide ? 1 : 0}`;
       // lod switch identity: distances live on the switch; group by child + geom
+      const key = `${scene.geom[i]}|${scene.mat[i]}|${lodChild}|${collide ? 1 : 0}`;
       let g = groups.get(key);
       if (!g) groups.set(key, (g = []));
       g.push(i);
     }
-    for (const [key, rows] of groups) {
+    return groups.values();
+  }
+
+  /**
+   * The coarser tessellation levels of a curved shape as MSFT_lod nodes, and
+   * the data the stage picks a level with. Null when there are none.
+   */
+  function coarserLevels(gi, mi, entry, gmesh, matName) {
+    const ids = [];
+    const map = [0];
+    for (let l = 0; l < entry.lods; l++) {
+      const lm = gltfMesh(gi, l, mi, null);
+      if (!lm || l === 0) continue;
+      const { half, center } = lm.dequant || { half: [1, 1, 1], center: [0, 0, 0] };
+      ids.push(addNode({ name: `${matName} level ${l}`, mesh: lm.index, ...trsOf(dequantMatrix(center, half)) }, false));
+      map[l] = ids.length; // 1..
+    }
+    for (let l = 1; l < entry.lods; l++) if (map[l] == null) map[l] = map[l - 1] || 0;
+    if (!ids.length) return null;
+    const scale = r7(gmesh.dequant ? gmesh.dequant.scale : 1);
+    const tess = {
+      map,
+      deviation: (entry.lodDeviation || [0]).map((d) => r7(d)),
+      unit: scale,
+      dequant: { translation: gmesh.dequant ? gmesh.dequant.center.map(r7) : [0, 0, 0], scale },
+    };
+    return { ids, tess };
+  }
+
+  /** What the stage needs to switch a <lod> child: distances in units of the instance's scale. */
+  function lodExtras(i0, entry, qScale) {
+    const unit = geomUnit(entry);
+    const scale = Math.cbrt(Math.abs(mat4.determinant3(worldAt(i0))) || 1) / unit || 1;
+    return {
+      distances: scene.lodSwitches[scene.lodNode[i0]].distances.map((d) => r7(d / scale)),
+      child: scene.lodChild[i0],
+      unit: r7(unit * qScale),
+    };
+  }
+
+  function useLevels(node, levels) {
+    if (!levels) return;
+    node.extensions.MSFT_lod = { ids: levels.ids };
+    used.add('MSFT_lod');
+  }
+
+  /** One instanced mesh node for the copies whose matrix is a TRS. */
+  function emitPlaced(placed, group, parentIndex) {
+    const { i0, entry, gmesh, qScale, matName, label, flags, levels, sharedId } = group;
+    const count = placed.length;
+    const T = new Float32Array(count * 3);
+    const R = new Float32Array(count * 4);
+    const S = new Float32Array(count * 3);
+    placed.forEach(({ d }, k) => {
+      T.set(d.translation, k * 3);
+      R.set(d.rotation, k * 4);
+      S.set(d.scale, k * 3);
+    });
+    const attributes = {
+      TRANSLATION: vecAccessor(T, count, 'VEC3', 5126, 3),
+      ROTATION: vecAccessor(R, count, 'VEC4', 5126, 4),
+      SCALE: vecAccessor(S, count, 'VEC3', 5126, 3),
+    };
+    const extras = {};
+    if (sharedId !== null) extras.id = sharedId;
+    else attributes._ID = vecAccessor(Float32Array.from(placed, (p) => p.id), count, 'SCALAR', 5126, 1);
+    Object.assign(extras, flags);
+    if (scene.lodNode[i0] >= 0) {
+      extras.lod = lodExtras(i0, entry, qScale);
+      attributes._DETAIL = vecAccessor(Float32Array.from(placed, (p, k) => hash01(k + p.i)), count, 'SCALAR', 5126, 1);
+    }
+    if (levels) extras.tess = levels.tess;
+    const node = {
+      name: label || (count > 1 ? `${matName} ×${count}` : matName),
+      mesh: gmesh.index,
+      extras,
+      extensions: { EXT_mesh_gpu_instancing: { attributes } },
+    };
+    useLevels(node, levels);
+    const idx = addNode(node, parentIndex == null);
+    if (parentIndex != null) appendChildTo(parentIndex, idx);
+  }
+
+  /** Two nodes for a copy whose matrix has shear: a rotation and scale around a second rotation. */
+  function emitSheared({ local, id }, group, parentIndex) {
+    const { gmesh, qScale, matName, label, flags, levels } = group;
+    const fact = factorAffine(local);
+    const extras = { id, ...flags };
+    if (levels) {
+      // The mesh node carries only the second rotation, so the stage's
+      // instance axis is 1. Fold this copy's longest axis into the unit
+      // the tessellation test divides by, which is how ES3D measures it.
+      const longest = Math.max(...[0, 4, 8].map((o) => Math.hypot(local[o], local[o + 1], local[o + 2])));
+      const det = Math.abs(mat4.determinant3(local)) || 1;
+      extras.tess = { ...levels.tess, unit: r7(Math.cbrt(det) * qScale / (longest || 1)) };
+    }
+    const holder = addNode(trsParts(fact.translation, fact.rotation, fact.scale), parentIndex == null);
+    if (parentIndex != null) appendChildTo(parentIndex, holder);
+    const node = {
+      name: label || matName,
+      mesh: gmesh.index,
+      ...trsParts([0, 0, 0], fact.rotation2, [1, 1, 1]),
+      extras,
+    };
+    // Lines cannot be GPU-instanced. A single instance keeps the curved
+    // shapes on the same level-of-detail path as the instanced ones.
+    if (!gmesh.lines) {
+      node.extensions = { EXT_mesh_gpu_instancing: { attributes: identityInstancing() } };
+      useLevels(node, levels);
+    }
+    appendChildTo(holder, addNode(node, false));
+  }
+
+  function emitRange(row0, rowN, parentIndex, parentWorld, label) {
+    if (rowN <= 0) return;
+    const invP = parentWorld ? inv(parentWorld) : null;
+    for (const rows of groupRows(row0, rowN)) {
       const i0 = rows[0];
       const gi = scene.geom[i0];
       const mi = scene.mat[i0];
@@ -875,155 +989,37 @@ export async function exportPackedGLB(text, { baseDir = '', sourceName = 'scene.
       const gmesh = gltfMesh(gi, 0, mi, null);
       if (!gmesh) continue;
       const ids = rows.map((i) => nameId(scene.uid[i]));
-      const sameName = ids.every((id) => id === ids[0]);
-      const collide = (scene.flags[i0] & 2) === 0;
-      const dq = gmesh.dequant ? dequantMatrix(gmesh.dequant.center, gmesh.dequant.half) : null;
+      const dq = gmesh.dequant && !gmesh.lines ? dequantMatrix(gmesh.dequant.center, gmesh.dequant.half) : null;
       // Instancing stores one TRS. A non-uniform scale with a rotation on
       // either side is two rotations and a scale, so those copies become
       // two nodes that share this mesh instead of a flattened instance.
       const placed = [];
       const shear = [];
-      for (let k = 0; k < rows.length; k++) {
-        const i = rows[k];
+      rows.forEach((i, k) => {
         const world = worldAt(i);
         let local = invP ? mul(invP, world) : world;
-        if (dq && !gmesh.lines) local = mul(local, dq);
+        if (dq) local = mul(local, dq);
         const d = mat4.decompose(local);
         if (d) placed.push({ i, d, id: ids[k] });
         else shear.push({ local, id: ids[k] });
-      }
-      const T = new Float32Array(placed.length * 3);
-      const R = new Float32Array(placed.length * 4);
-      const S = new Float32Array(placed.length * 3);
-      const detail = new Float32Array(placed.length);
-      const idAttr = new Float32Array(placed.length);
-      let lodIds = null;
-      for (let k = 0; k < placed.length; k++) {
-        const { i, d } = placed[k];
-        T.set(d.translation, k * 3);
-        R.set(d.rotation, k * 4);
-        S.set(d.scale, k * 3);
-        detail[k] = hash01(k + i);
-        idAttr[k] = placed[k].id;
-      }
+      });
+      const flags = {};
+      if (scene.flags[i0] & 2) flags.collide = false;
+      if (scene.materials[mi].transparent) flags.sort = true;
       const matName = json.materials[mi].name || 'mesh';
-      const lodNode = scene.lodNode[i0];
-      let tess = null;
-      if (entry.lods > 1 && scene.lodChild[i0] === 0) {
-        const levels = [];
-        const deviation = entry.lodDeviation || [0];
-        const map = [];
-        for (let l = 0; l < entry.lods; l++) {
-          const lm = gltfMesh(gi, l, mi, null);
-          if (!lm) continue;
-          if (l === 0) continue;
-          const half = lm.dequant ? lm.dequant.half : [1, 1, 1];
-          const center = lm.dequant ? lm.dequant.center : [0, 0, 0];
-          const lower = addNode({
-            name: `${matName} level ${l}`,
-            mesh: lm.index,
-            ...trsOf(dequantMatrix(center, half)),
-          }, false);
-          levels.push(lower);
-          map[l] = levels.length; // 1..
-        }
-        map[0] = 0;
-        for (let l = 1; l < entry.lods; l++) if (map[l] == null) map[l] = map[l - 1] || 0;
-        if (levels.length) {
-          const dqScale = gmesh.dequant ? gmesh.dequant.scale : 1;
-          tess = {
-            map,
-            deviation: deviation.map((d) => r7(d)),
-            unit: r7(dqScale),
-            dequant: {
-              translation: gmesh.dequant ? gmesh.dequant.center.map(r7) : [0, 0, 0],
-              scale: r7(dqScale),
-            },
-          };
-          lodIds = levels;
-        }
-      }
-      const link = (parent, child) => {
-        const p = json.nodes[parent];
-        p.children = p.children || [];
-        p.children.push(child);
+      const group = {
+        i0,
+        entry,
+        gmesh,
+        qScale: gmesh.dequant ? gmesh.dequant.scale : 1,
+        matName,
+        label,
+        flags,
+        sharedId: ids.every((id) => id === ids[0]) ? ids[0] : null,
+        levels: entry.lods > 1 && scene.lodChild[i0] === 0 ? coarserLevels(gi, mi, entry, gmesh, matName) : null,
       };
-      if (placed.length) {
-        const attrs = {
-          TRANSLATION: vecAccessor(T, placed.length, 'VEC3', 5126, 3),
-          ROTATION: vecAccessor(R, placed.length, 'VEC4', 5126, 4),
-          SCALE: vecAccessor(S, placed.length, 'VEC3', 5126, 3),
-        };
-        const extras = {};
-        if (sameName) extras.id = ids[0];
-        else attrs._ID = vecAccessor(idAttr, placed.length, 'SCALAR', 5126, 1);
-        if (!collide) extras.collide = false;
-        if (scene.materials[mi].transparent) extras.sort = true;
-        if (lodNode >= 0) {
-          const sw = scene.lodSwitches[lodNode];
-          const unit = geomUnit(entry);
-          const world = worldAt(i0);
-          const scale = Math.cbrt(Math.abs(mat4.determinant3(world)) || 1) / unit || 1;
-          const qScale = gmesh.dequant ? gmesh.dequant.scale : 1;
-          extras.lod = {
-            distances: sw.distances.map((d) => r7(d / scale)),
-            child: scene.lodChild[i0],
-            unit: r7(unit * qScale),
-          };
-          attrs._DETAIL = vecAccessor(detail, placed.length, 'SCALAR', 5126, 1);
-        }
-        if (tess) extras.tess = tess;
-        const count = placed.length;
-        const node = {
-          name: label || (count > 1 ? `${matName} ×${count}` : matName),
-          mesh: gmesh.index,
-          extras,
-          extensions: { EXT_mesh_gpu_instancing: { attributes: attrs } },
-        };
-        if (lodIds) {
-          node.extensions.MSFT_lod = { ids: lodIds };
-          used.add('MSFT_lod');
-        }
-        const idx = addNode(node, parentIndex == null);
-        if (parentIndex != null) link(parentIndex, idx);
-      }
-      const qScale = gmesh.dequant ? gmesh.dequant.scale : 1;
-      for (const s of shear) {
-        const fact = factorAffine(s.local);
-        const extras = { id: s.id };
-        if (!collide) extras.collide = false;
-        if (scene.materials[mi].transparent) extras.sort = true;
-        if (tess) {
-          // The mesh node carries only the second rotation, so the stage's
-          // instance axis is 1. Fold this copy's longest axis into the unit
-          // the tessellation test divides by, which is how ES3D measures it.
-          let max = 0;
-          for (let c = 0; c < 3; c++) {
-            const len = Math.hypot(s.local[c * 4], s.local[c * 4 + 1], s.local[c * 4 + 2]);
-            if (len > max) max = len;
-          }
-          const det = Math.abs(mat4.determinant3(s.local)) || 1;
-          extras.tess = { ...tess, unit: r7(Math.cbrt(det) * qScale / (max || 1)) };
-        }
-        const holder = addNode(trsParts(fact.translation, fact.rotation, fact.scale), parentIndex == null);
-        if (parentIndex != null) link(parentIndex, holder);
-        const meshNode = {
-          name: label || matName,
-          mesh: gmesh.index,
-          ...trsParts([0, 0, 0], fact.rotation2, [1, 1, 1]),
-          extras,
-        };
-        // Lines cannot be GPU-instanced. A single instance keeps the curved
-        // shapes on the same level-of-detail path as the instanced ones.
-        if (!gmesh.lines) {
-          meshNode.extensions = { EXT_mesh_gpu_instancing: { attributes: identityInstancing() } };
-          if (lodIds) {
-            meshNode.extensions.MSFT_lod = { ids: lodIds };
-            used.add('MSFT_lod');
-          }
-        }
-        link(holder, addNode(meshNode, false));
-      }
+      if (placed.length) emitPlaced(placed, group, parentIndex);
+      for (const copy of shear) emitSheared(copy, group, parentIndex);
     }
   }
 
@@ -1051,44 +1047,77 @@ export async function exportPackedGLB(text, { baseDir = '', sourceName = 'scene.
       const i = seg.start;
       const key = `${scene.geom[i]}|${scene.mat[i]}|${sig}`;
       let g = morphGroups.get(key);
-      if (!g) morphGroups.set(key, (g = { anim: a, node: seg.node, rows: [] }));
+      if (!g) morphGroups.set(key, (g = { anim: a, node: seg.node, rows: [], animated: [] }));
       g.rows.push(i);
+      g.animated.push({ node: seg.node, a });
     } else treeSegs.push(seg);
   }
 
-  for (const g of morphGroups.values()) {
-    const a = g.anim;
-    const bakedV = sampleAnimation(a, 0, 0);
-    const baked = bakedV ? bakedV[0] : (g.node.base.scale ? g.node.base.scale[0] : 1) || 1;
-    const i0 = g.rows[0];
-    const gi = scene.geom[i0];
-    const mi = scene.mat[i0];
-    const weight0 = baked - 1;
-    const gmesh = gltfMesh(gi, 0, mi, { weight: weight0 });
-    if (!gmesh) continue;
-    const T = new Float32Array(g.rows.length * 3);
-    const R = new Float32Array(g.rows.length * 4);
-    const S = new Float32Array(g.rows.length * 3);
-    const ids = g.rows.map((i) => nameId(scene.uid[i]));
-    for (let k = 0; k < g.rows.length; k++) {
-      const i = g.rows[k];
-      const world = worldAt(i);
-      const local = mat4.clone(world);
-      if (Math.abs(baked) > 1e-8) {
-        local[0] /= baked; local[1] /= baked; local[2] /= baked;
-        local[4] /= baked; local[5] /= baked; local[6] /= baked;
-        local[8] /= baked; local[9] /= baked; local[10] /= baked;
-      }
+  /** The size a scale animation has at the start. */
+  function startScale({ node, a }) {
+    const v = sampleAnimation(a, 0, 0) || (node.base && node.base.scale);
+    return v ? v[0] : 1;
+  }
+
+  /** The instance matrices with these animations held at size 1. */
+  function matricesAtFullSize(animated) {
+    const full = { from: [1, 1, 1], to: [1, 1, 1], keys: null, path: null, begin: 0 };
+    const kept = animated.map(({ node }) => node.anims);
+    for (const { node, a } of animated) node.anims = node.anims.map((x) => (x === a ? { ...a, ...full } : x));
+    updateDynamic(scene, graph, 0, 0);
+    const matrices = scene.matrices.slice();
+    animated.forEach(({ node }, i) => { node.anims = kept[i]; });
+    updateDynamic(scene, graph, 0, 0);
+    return matrices;
+  }
+
+  /**
+   * The placements of copies whose mesh carries the animated size, so that
+   * size is taken out of their matrices. A size of 0 cannot be divided out:
+   * those matrices are worked out again at size 1.
+   */
+  function pulsePlacements(rows, animated, start, invParent) {
+    const gone = Math.abs(start) <= 1e-8;
+    const matrices = gone ? matricesAtFullSize(animated) : scene.matrices;
+    const size = gone ? 1 : start;
+    const T = new Float32Array(rows.length * 3);
+    const R = new Float32Array(rows.length * 4);
+    const S = new Float32Array(rows.length * 3);
+    rows.forEach((row, k) => {
+      const world = Float64Array.from(matrices.subarray(row * 16, row * 16 + 16));
+      const local = invParent ? mul(invParent, world) : world;
+      for (const c of [0, 1, 2, 4, 5, 6, 8, 9, 10]) local[c] /= size;
       const d = mat4.decompose(local) || { translation: [local[12], local[13], local[14]], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
       T.set(d.translation, k * 3);
       R.set(d.rotation, k * 4);
       S.set(d.scale, k * 3);
-    }
-    const attrs = {
-      TRANSLATION: vecAccessor(T, g.rows.length, 'VEC3', 5126, 3),
-      ROTATION: vecAccessor(R, g.rows.length, 'VEC4', 5126, 4),
-      SCALE: vecAccessor(S, g.rows.length, 'VEC3', 5126, 3),
+    });
+    return {
+      TRANSLATION: vecAccessor(T, rows.length, 'VEC3', 5126, 3),
+      ROTATION: vecAccessor(R, rows.length, 'VEC4', 5126, 4),
+      SCALE: vecAccessor(S, rows.length, 'VEC3', 5126, 3),
     };
+  }
+
+  /** The clip that drives the size of these nodes: a morph weight of w draws the mesh at 1 + w. */
+  function pulseClip(nodes, a, start, label) {
+    const series = sampleChannel(a);
+    const weights = series.times.map((t) => {
+      const v = sampleAt(a, a.begin + t, 0);
+      return (v ? v[0] : start) - 1;
+    });
+    const clip = clipFor('time', a.begin || 0, series.period, `twinkle (${label})`);
+    for (const idx of nodes) pushTrack(clip, idx, 'weights', series.times, weights, 'SCALAR');
+  }
+
+  for (const g of morphGroups.values()) {
+    const start = startScale({ node: g.node, a: g.anim });
+    const gi = scene.geom[g.rows[0]];
+    const mi = scene.mat[g.rows[0]];
+    const gmesh = gltfMesh(gi, 0, mi, { weight: start - 1 });
+    if (!gmesh) continue;
+    const ids = g.rows.map((i) => nameId(scene.uid[i]));
+    const attrs = pulsePlacements(g.rows, g.animated, start, null);
     const same = ids.every((id) => id === ids[0]);
     const extras = same ? { id: ids[0] } : {};
     if (!same) attrs._ID = vecAccessor(Float32Array.from(ids), ids.length, 'SCALAR', 5126, 1);
@@ -1099,135 +1128,29 @@ export async function exportPackedGLB(text, { baseDir = '', sourceName = 'scene.
       extras,
       extensions: { EXT_mesh_gpu_instancing: { attributes: attrs } },
     }, true);
-    const series = sampleChannel(a);
-    const weights = series.times.map((t) => {
-      const v = sampleAt(a, a.begin + t, 0);
-      return (v ? v[0] : baked) - 1;
-    });
-    const clip = clipFor('time', a.begin || 0, series.period, `twinkle (${nodeLabel(g.node)} scale)`);
-    pushTrack(clip, idx, 'weights', series.times, weights, 'SCALAR');
+    pulseClip([idx], g.anim, start, `${nodeLabel(g.node)} scale`);
   }
 
-  function emitTree(node, parentFn, attach, cursor, segEnd) {
-    if (!node || node.visible === false) return;
-    if (cursor.i > segEnd) fail(`row cursor ran past segment at ${nodeLabel(node)}`);
-    const baseLocal = localOf(node, 0, 0);
-    const worldFn = (time, progress) => mul(parentFn(time, progress), node.anims.length ? localOf(node, time, progress) : baseLocal);
-    let nextAttach = attach;
-    if (node.anims.length) {
-      const idx = addNode({ name: nodeLabel(node), ...trsOf(worldFn(0, 0)) }, attach == null);
-      if (attach != null) {
-        const p = json.nodes[attach];
-        p.children = p.children || [];
-        p.children.push(idx);
-      }
-      animateWorld(idx, node, parentFn);
-      nextAttach = idx;
-    }
-    const deeper = innerAnims(node);
-    const scaleOnly = deeper.length > 0 && deeper.every(({ a }) => uniformScaleAnim(a));
-    if (node.kind === 'scatter' && scaleOnly) {
-      const n = countRows(node);
-      emitRange(cursor.i, n, nextAttach, worldFn(0, 0), nodeLabel(node));
-      // morph weights: the shape anim inside, applied as a weight track on the meshes just added is hard
-      // because emitRange made several meshes. Sample is identical if we divided scale; fireflies pulse.
-      // Attach the scale track to each child mesh node created for this range.
-      const anim = deeper[0].a;
-      const bakedV = sampleAnimation(anim, 0, 0);
-      const baked = bakedV ? bakedV[0] : 1;
-      const series = sampleChannel(anim);
-      const weights = series.times.map((t) => ((sampleAt(anim, anim.begin + t, 0) || [baked])[0]) - 1);
-      const parent = json.nodes[nextAttach];
-      for (const child of parent.children || []) {
-        const cn = json.nodes[child];
-        if (cn.mesh == null) continue;
-        const mesh = json.meshes[cn.mesh];
-        if (!mesh.weights) continue;
-        const clip = clipFor('time', anim.begin || 0, series.period, `twinkle (${nodeLabel(deeper[0].node)} scale)`);
-        pushTrack(clip, child, 'weights', series.times, weights, 'SCALAR');
-      }
-      // The meshes from emitRange are not morphed. Rebuild is required.
-      // Mark a flag by using a dedicated path below instead. This branch is replaced.
-      cursor.i += n;
-      return;
-    }
-    if (!deeper.length && node.kind !== 'repeat') {
-      const n = countRows(node);
-      if (node.anims.length || node.kind === 'shape' || node.kind === 'group' || node.kind === 'lod' || node.kind === 'use' || node.kind === 'scatter') {
-        if (n) emitRange(cursor.i, n, nextAttach, worldFn(0, 0), node.anims.length ? null : nodeLabel(node));
-        cursor.i += n;
-        return;
-      }
-    }
-    if (!deeper.length) {
-      const n = countRows(node);
-      if (n) emitRange(cursor.i, n, nextAttach, worldFn(0, 0), null);
-      cursor.i += n;
-      return;
-    }
-    if (node.kind === 'repeat') {
-      const acc = mat4.createF64();
-      for (let i = 0; i < node.count; i++) {
-        const accNow = mat4.clone(acc);
-        const childFn = (time, progress) => mul(worldFn(time, progress), accNow);
-        for (const c of node.children || []) emitTree(c, childFn, nextAttach, cursor, segEnd);
-        const tmp = mat4.createF64();
-        mat4.multiply(tmp, acc, node.step);
-        acc.set(tmp);
-      }
-      return;
-    }
-    for (const c of kids(node)) emitTree(c, worldFn, nextAttach, cursor, segEnd);
-  }
-
-  // The scatter+scale branch above emits non-morph meshes and then looks for weights.
-  // Do fireflies properly: if a scatter's only inner anim is uniform scale, emit morphed instances.
-  function emitMorphRange(row0, n, parentIndex, parentWorld, anim) {
-    const bakedV = sampleAnimation(anim, 0, 0);
-    const baked = (bakedV ? bakedV[0] : 1) || 1;
+  /** A scatter or repeat whose only inner animation is a uniform scale (fireflies): instances of a morphed mesh. */
+  function emitMorphRange(row0, n, parentIndex, parentWorld, animated) {
+    const start = startScale(animated[0]);
     const groups = new Map();
     for (let i = row0; i < row0 + n; i++) {
       const key = `${scene.geom[i]}|${scene.mat[i]}`;
-      let g = groups.get(key);
-      if (!g) groups.set(key, (g = []));
-      g.push(i);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(i);
     }
     const made = [];
-    const invP = parentWorld ? inv(parentWorld) : null;
+    const invParent = parentWorld ? inv(parentWorld) : null;
     for (const rows of groups.values()) {
-      const gi = scene.geom[rows[0]];
       const mi = scene.mat[rows[0]];
-      const gmesh = gltfMesh(gi, 0, mi, { weight: baked - 1 });
+      const gmesh = gltfMesh(scene.geom[rows[0]], 0, mi, { weight: start - 1 });
       if (!gmesh) continue;
-      const T = new Float32Array(rows.length * 3);
-      const R = new Float32Array(rows.length * 4);
-      const S = new Float32Array(rows.length * 3);
-      for (let k = 0; k < rows.length; k++) {
-        const world = worldAt(rows[k]);
-        let local = invP ? mul(invP, world) : mat4.clone(world);
-        if (Math.abs(baked) > 1e-8) {
-          local[0] /= baked; local[1] /= baked; local[2] /= baked;
-          local[4] /= baked; local[5] /= baked; local[6] /= baked;
-          local[8] /= baked; local[9] /= baked; local[10] /= baked;
-        }
-        const d = mat4.decompose(local) || { translation: [local[12], local[13], local[14]], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
-        T.set(d.translation, k * 3);
-        R.set(d.rotation, k * 4);
-        S.set(d.scale, k * 3);
-      }
       const idx = addNode({
         name: `${json.materials[mi].name || 'pulse'} ×${rows.length}`,
         mesh: gmesh.index,
         extras: { id: nameId(scene.uid[rows[0]]), ...(scene.materials[mi].transparent ? { sort: true } : {}) },
-        extensions: {
-          EXT_mesh_gpu_instancing: {
-            attributes: {
-              TRANSLATION: vecAccessor(T, rows.length, 'VEC3', 5126, 3),
-              ROTATION: vecAccessor(R, rows.length, 'VEC4', 5126, 4),
-              SCALE: vecAccessor(S, rows.length, 'VEC3', 5126, 3),
-            },
-          },
-        },
+        extensions: { EXT_mesh_gpu_instancing: { attributes: pulsePlacements(rows, animated, start, invParent) } },
       }, parentIndex == null);
       if (parentIndex != null) {
         const p = json.nodes[parentIndex];
@@ -1236,16 +1159,11 @@ export async function exportPackedGLB(text, { baseDir = '', sourceName = 'scene.
       }
       made.push(idx);
     }
-    const series = sampleChannel(anim);
-    const weights = series.times.map((t) => ((sampleAt(anim, anim.begin + t, 0) || [baked])[0]) - 1);
-    const clip = clipFor('time', anim.begin || 0, series.period, `twinkle (${nodeLabel(anim && anim) || 'scale'})`);
-    for (const idx of made) pushTrack(clip, idx, 'weights', series.times, weights, 'SCALAR');
+    pulseClip(made, animated[0].a, start, 'scale');
   }
 
-  // Replace emitTree's scatter shortcut by redefining the walk to call emitMorphRange.
-  // The function above already advances the cursor and emits non-morph meshes; fix by
-  // not using that branch. Patch: tree segments call emitTreeFixed.
-  function emitFixed(node, parentFn, attach, attachWorld, cursor, segEnd) {
+  /** Emit the rows of an animated subtree, advancing the cursor past them. */
+  function emitTree(node, parentFn, attach, attachWorld, cursor) {
     if (!node || node.visible === false) return;
     const baseLocal = localOf(node, 0, 0);
     const worldFn = (time, progress) => mul(parentFn(time, progress), node.anims.length ? localOf(node, time, progress) : baseLocal);
@@ -1264,7 +1182,7 @@ export async function exportPackedGLB(text, { baseDir = '', sourceName = 'scene.
     if (deeper.length && deeper.every(({ a }) => uniformScaleAnim(a)) && (node.kind === 'scatter' || node.kind === 'repeat' || node.kind === 'group' || node.kind === 'use')) {
       if (node.kind === 'scatter' || node.kind === 'repeat') {
         const n = countRows(node);
-        emitMorphRange(cursor.i, n, next, nextWorld, deeper[0].a);
+        emitMorphRange(cursor.i, n, next, nextWorld, deeper);
         cursor.i += n;
         return;
       }
@@ -1280,20 +1198,20 @@ export async function exportPackedGLB(text, { baseDir = '', sourceName = 'scene.
       for (let i = 0; i < (node.count || 0); i++) {
         const accNow = mat4.clone(acc);
         const childFn = (time, progress) => mul(worldFn(time, progress), accNow);
-        for (const c of node.children || []) emitFixed(c, childFn, next, nextWorld, cursor, segEnd);
+        for (const c of node.children || []) emitTree(c, childFn, next, nextWorld, cursor);
         const tmp = mat4.createF64();
         mat4.multiply(tmp, acc, node.step);
         acc.set(tmp);
       }
       return;
     }
-    for (const c of kids(node)) emitFixed(c, worldFn, next, nextWorld, cursor, segEnd);
+    for (const c of kids(node)) emitTree(c, worldFn, next, nextWorld, cursor);
   }
 
   for (const seg of treeSegs) {
     const cursor = { i: seg.start };
     const parent = seg.parent;
-    emitFixed(seg.node, () => parent, null, null, cursor, seg.end);
+    emitTree(seg.node, () => parent, null, null, cursor);
     if (cursor.i !== seg.end) {
       fail(`segment ${nodeLabel(seg.node)} covered ${cursor.i - seg.start} of ${seg.end - seg.start} rows`);
     }

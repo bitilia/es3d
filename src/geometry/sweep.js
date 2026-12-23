@@ -1,10 +1,7 @@
-// Sweeping a 2D profile along a 3D spine.
-//
-// Frames along the spine are rotation minimising (double reflection method,
-// Wang et al. 2008), so tubes do not twist unexpectedly; closed spines get the
-// residual twist distributed evenly so the seam matches. Sharp spine corners
-// are mitered (the profile is stretched along the bend so the tube keeps its
-// thickness). Optional twist and taper are applied along the arc length.
+// Sweeping a 2D profile along a 3D spine. Frames are rotation minimising (double
+// reflection, Wang et al. 2008), so tubes do not twist; a closed spine spreads the
+// residual twist so the seam matches. Sharp corners are mitered, keeping the tube's
+// thickness. Twist and taper follow the arc length.
 
 import { Mesh, MeshBuilder } from './mesh.js';
 import { triangulateRegions, reportTriangulation } from './extrude.js';
@@ -281,9 +278,8 @@ function sweepRing(ring, pts, n, count, ks, cas, sas, Nf, Bf, Pf, Kf, stretch) {
 }
 
 /**
- * Wall of one contour along one spine: for each profile edge, a strip of
- * quads from the first station to the last. The hot loop of a sweep, in a
- * function of its own so the engine optimizes it early and on its own.
+ * Wall of one contour along one spine: a strip of quads per profile edge. The hot loop of a sweep,
+ * in its own function so the engine optimizes it early.
  */
 function sweepWalls(b, ring, f, pts, count, arc, cas, sas, Nf, Bf, Tf, dScale, out) {
   const n = f.n;

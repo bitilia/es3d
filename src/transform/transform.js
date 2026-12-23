@@ -1,18 +1,14 @@
-// The ES3D transform system.
-//
-// transform="translate(0,2,0) rotate(0,45,0) scale(2)" is read exactly like
-// SVG: functions are applied left to right as nested coordinate systems, so the
-// resulting matrix is T1 * T2 * T3 (the rightmost function acts on the object
-// first). Supported functions:
+// The ES3D transform system. transform="translate(0,2,0) rotate(0,45,0) scale(2)" is
+// read like SVG: the matrix is T1 * T2 * T3, so the rightmost function acts on the
+// object first.
 //
 //   translate(x[,y[,z]])      rotate(x,y,z)  Euler degrees (X, then Y, then Z)
 //   rotateX(a) rotateY(a) rotateZ(a)         rotate(a, ax,ay,az) axis-angle
 //   scale(s) | scale(x,y,z)                  quat(x,y,z,w)
 //   matrix(m0..m15)  16 numbers, column-major (like CSS matrix3d)
 //
-// Elements additionally accept position / rotation / scale attributes. The
-// local matrix of an element is   transform * T(position) * R(rotation) * S(scale)
-// mirroring SVG <use>, where x/y are applied after (inside) the transform.
+// With the position, rotation and scale attributes, the local matrix is transform *
+// T(position) * R(rotation) * S(scale), as in SVG's <use>.
 
 import * as mat4 from '../math/mat4.js';
 import { ValueError } from '../format/value-error.js';
@@ -32,6 +28,43 @@ const FUNCS = {
 
 function isWs(c) {
   return c === 32 || c === 9 || c === 10 || c === 13 || c === 44; // comma acts as separator between functions
+}
+
+/** Read the numbers up to the closing parenthesis into args; returns the offset after it. */
+function readArgs(str, start, fn, nameStart, args) {
+  const n = str.length;
+  let i = start;
+  for (;;) {
+    while (i < n && /[\s,]/.test(str[i])) i++;
+    if (str[i] === ')') return i + 1;
+    if (i >= n) throw new ValueError(`Missing ')' to close '${fn}('.`, nameStart, fn.length + 1);
+    const end = readNumber(str, i);
+    if (end < 0) throw new ValueError(`Expected a number in '${fn}()' but found '${str[i]}'.`, i, 1);
+    args.push(numberValue);
+    i = end;
+  }
+}
+
+/** What rotate() with too few numbers probably meant, by their count. */
+const ROTATE_HINTS = {
+  1: 'rotate() takes Euler angles rotate(x,y,z) or an axis-angle rotate(a,ax,ay,az); use rotateY(a) for a single angle.',
+  2: 'rotate() takes 3 Euler angles in degrees, e.g. rotate(0,45,0).',
+};
+
+function checkArgs(fn, args, offset, length) {
+  const [min, max] = FUNCS[fn];
+  if (args.length < min || args.length > max) {
+    throw new ValueError(
+      `${fn}() takes ${min === max ? min : `${min} to ${max}`} numbers but ${args.length} ${args.length === 1 ? 'was' : 'were'} given.`,
+      offset,
+      length,
+      { hint: fn === 'rotate' ? ROTATE_HINTS[args.length] : undefined },
+    );
+  }
+  if (fn === 'rotate' && args.length === 4 && Math.hypot(args[1], args[2], args[3]) < 1e-12) {
+    throw new ValueError('rotate(angle, ax, ay, az): the rotation axis must not be zero.', offset, length);
+  }
+  if (fn === 'scale' && args.length === 2) throw new ValueError('scale() takes 1 (uniform) or 3 numbers.', offset, length);
 }
 
 /** Parse a transform list into operations (validated, with offsets). */
@@ -56,36 +89,8 @@ export function parseTransformOps(str) {
     if (str[i] !== '(') throw new ValueError(`Expected '(' after '${fn}'.`, i, 1);
     i++;
     const args = [];
-    for (;;) {
-      while (i < n && /[\s,]/.test(str[i])) i++;
-      if (str[i] === ')') {
-        i++;
-        break;
-      }
-      if (i >= n) throw new ValueError(`Missing ')' to close '${fn}('.`, nameStart, fn.length + 1);
-      const end = readNumber(str, i);
-      if (end < 0) throw new ValueError(`Expected a number in '${fn}()' but found '${str[i]}'.`, i, 1);
-      args.push(numberValue);
-      i = end;
-    }
-    const [min, max] = FUNCS[fn];
-    if (args.length < min || args.length > max) {
-      let hint;
-      if (fn === 'rotate' && args.length === 1) hint = 'rotate() takes Euler angles rotate(x,y,z) or an axis-angle rotate(a,ax,ay,az); use rotateY(a) for a single angle.';
-      if (fn === 'rotate' && args.length === 2) hint = 'rotate() takes 3 Euler angles in degrees, e.g. rotate(0,45,0).';
-      throw new ValueError(
-        `${fn}() takes ${min === max ? min : `${min} to ${max}`} numbers but ${args.length} ${args.length === 1 ? 'was' : 'were'} given.`,
-        nameStart,
-        i - nameStart,
-        { hint },
-      );
-    }
-    if (fn === 'rotate' && args.length === 4 && Math.hypot(args[1], args[2], args[3]) < 1e-12) {
-      throw new ValueError('rotate(angle, ax, ay, az): the rotation axis must not be zero.', nameStart, i - nameStart);
-    }
-    if (fn === 'scale' && args.length === 2) {
-      throw new ValueError('scale() takes 1 (uniform) or 3 numbers.', nameStart, i - nameStart);
-    }
+    i = readArgs(str, i, fn, nameStart, args);
+    checkArgs(fn, args, nameStart, i - nameStart);
     ops.push({ fn, args, offset: nameStart });
   }
   return ops;

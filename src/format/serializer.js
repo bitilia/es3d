@@ -2,13 +2,13 @@
 //
 //   serialize(doc, { syntax: 'xml' | 'compact' | 'json', pretty, aliases, precision, comments })
 //
-// pretty   : indentation, one element per line, comments kept (default true)
-// aliases  : use the short attribute aliases (p, r, s, m, ...) (default !pretty)
-// precision: quantize numbers to this many decimals (null = keep source values)
-// normalize: re-format typed values canonically (implied by precision / !pretty)
+//   pretty   : indentation, one element per line, comments kept (default true)
+//   aliases  : short attribute names (p, r, s, m, ...) (default !pretty)
+//   precision: quantize numbers to this many decimals (null = keep source values)
+//   normalize: re-format typed values (implied by precision / !pretty)
 //
-// Without precision/normalize the original attribute strings are written
-// unchanged, so load -> save is lossless.
+// Without precision and normalize, attributes are written as they were, so load -> save
+// is lossless.
 
 import { elementSpec, attrSpec } from './schema.js';
 import { formatNumber, formatNumberList, formatColor, formatTransformOps, formatPathData } from './value-format.js';
@@ -46,79 +46,70 @@ function canonicalName(el, a) {
 
 const allEqual = (v) => v.every((x) => x === v[0]);
 
+/** A range as a value or as low..high. */
+const formatRange = ([a, b], { precision: p, compact: c }) => (a === b ? formatNumber(a, p, c) : `${formatNumber(a, p, c)}..${formatNumber(b, p, c)}`);
+
+const formatOne = (v, { precision, compact }) => formatNumber(v, precision, compact);
+const formatList = (extra) => (v, o) => formatNumberList(v, { ...extra, ...o });
+const withCommas = formatList({ sep: ',' });
+const orOneValue = (v, o) => (allEqual(v) ? formatOne(v[0], o) : withCommas(v, o));
+const joined = (sep) => (v) => Array.from(v).join(sep);
+
+function formatSpine(v, o) {
+  if (v.kind === 'path') return formatPathData(v.segments, { precision: o.precision, minify: o.compact, dim: 3 });
+  if (v.kind === 'points') return formatNumberList(v.points, { group: 3, ...o });
+  const parts = [v.radius, v.pitch, v.turns, ...(v.segmentsPerTurn ? [v.segmentsPerTurn] : [])];
+  return `helix(${parts.map((x) => formatOne(x, o)).join(',')})`;
+}
+
+/** The colour as written where that is shorter than its hexadecimal form. */
+function formatShortColor(v, o, raw) {
+  const hex = formatColor(v);
+  return raw.length < hex.length ? raw : hex;
+}
+
+/** Attribute type to writer: (value, {precision, compact}, raw text) => text. */
+const VALUE_WRITERS = {
+  number: formatOne,
+  angle: formatOne,
+  int: String,
+  vec2: withCommas,
+  vec3: withCommas,
+  vec4: withCommas,
+  numbers: withCommas,
+  animValue: withCommas,
+  keyframes: (v, o) => v.map((k) => withCommas(k, o)).join(o.compact ? ';' : '; '),
+  size2: orOneValue,
+  size3: orOneValue,
+  scale3: orOneValue,
+  count2: joined(','),
+  points2: formatList({ group: 2 }),
+  points3: formatList({ group: 3 }),
+  floats: formatList({ sep: ' ' }),
+  indices: joined(' '),
+  color: formatShortColor,
+  ref: String,
+  id: String,
+  enum: String,
+  string: String,
+  bool: String,
+  transform: (v, o) => formatTransformOps(v.ops, o.precision, o.compact),
+  path2d: (v, o) => formatPathData(v.segments, { precision: o.precision, minify: o.compact, dim: 2 }),
+  spine: formatSpine,
+  range: formatRange,
+  range3: (v, o) => v.ranges.map((r) => formatRange(r, o)).join(','),
+  idlist: joined(','),
+  duration: (v, o) => `${formatOne(v, o)}s`,
+  repeatCount: (v, o) => (v === Infinity ? 'indefinite' : formatOne(v, o)),
+};
+
 /** Format an attribute value, re-encoding typed values when normalizing. */
 export function formatAttrValue(el, canonical, raw, opts) {
   if (!opts.normalize) return raw;
   const spec = attrSpec(el.name, canonical);
   const v = el.values ? el.values[canonical] : undefined;
-  if (!spec || v === undefined) return raw.trim();
-  const p = opts.precision;
-  const c = !opts.pretty;
-  switch (spec.type) {
-    case 'number':
-    case 'angle':
-      return formatNumber(v, p, c);
-    case 'int':
-      return String(v);
-    case 'vec2':
-    case 'vec3':
-    case 'vec4':
-    case 'numbers':
-    case 'animValue':
-      return formatNumberList(v, { sep: ',', precision: p, compact: c });
-    case 'keyframes':
-      return v.map((k) => formatNumberList(k, { sep: ',', precision: p, compact: c })).join(c ? ';' : '; ');
-    case 'size2':
-    case 'size3':
-    case 'scale3':
-      return allEqual(v) ? formatNumber(v[0], p, c) : formatNumberList(v, { sep: ',', precision: p, compact: c });
-    case 'count2':
-      return v.join(',');
-    case 'points2':
-      return formatNumberList(v, { group: 2, precision: p, compact: c });
-    case 'points3':
-      return formatNumberList(v, { group: 3, precision: p, compact: c });
-    case 'floats':
-      return formatNumberList(v, { sep: ' ', precision: p, compact: c });
-    case 'indices':
-      return Array.from(v).join(' ');
-    case 'color': {
-      const hex = formatColor(v);
-      const r = raw.trim();
-      return r.length < hex.length ? r : hex;
-    }
-    case 'ref':
-    case 'id':
-    case 'enum':
-    case 'string':
-      return String(v);
-    case 'bool':
-      return v ? 'true' : 'false';
-    case 'transform':
-      return formatTransformOps(v.ops, p, c);
-    case 'path2d':
-      return formatPathData(v.segments, { precision: p, minify: c, dim: 2 });
-    case 'spine':
-      if (v.kind === 'path') return formatPathData(v.segments, { precision: p, minify: c, dim: 3 });
-      if (v.kind === 'points') return formatNumberList(v.points, { group: 3, precision: p, compact: c });
-      return `helix(${[v.radius, v.pitch, v.turns, ...(v.segmentsPerTurn ? [v.segmentsPerTurn] : [])].map((x) => formatNumber(x, p, c)).join(',')})`;
-    case 'range': {
-      const [a, b] = v;
-      return a === b ? formatNumber(a, p, c) : `${formatNumber(a, p, c)}..${formatNumber(b, p, c)}`;
-    }
-    case 'range3': {
-      const f = ([a, b]) => (a === b ? formatNumber(a, p, c) : `${formatNumber(a, p, c)}..${formatNumber(b, p, c)}`);
-      return v.ranges.map(f).join(',');
-    }
-    case 'idlist':
-      return v.join(',');
-    case 'duration':
-      return formatNumber(v, p, c) + 's';
-    case 'repeatCount':
-      return v === Infinity ? 'indefinite' : formatNumber(v, p, c);
-    default:
-      return raw.trim();
-  }
+  const write = spec && v !== undefined ? VALUE_WRITERS[spec.type] : null;
+  return write ? write(v, { precision: opts.precision, compact: !opts.pretty }, raw.trim()) : raw.trim();
 }
 
 // ---------------------------------------------------------------------------

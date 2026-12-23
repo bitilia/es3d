@@ -5,15 +5,15 @@
 // Compiles every generated mesh shader (each combination of material feature
 // flags, under several light setups) with WebGL2 and, where available, WebGPU.
 // Driven by scripts/shader-check.mjs; the result is window.__result.
-import { meshVertexShader, meshFragmentShader, TEXTURE_FLAGS, DEPTH_VS, DEPTH_FS } from '/src/render/shaders/glsl.js';
-import { meshShader, DEPTH_WGSL } from '/src/render/shaders/wgsl.js';
+import { meshVertexShader, meshFragmentShader, TEXTURE_FLAGS, DEPTH_VS, DEPTH_FS, SHADOW_VS, SHADOW_FS } from '/src/render/shaders/glsl.js';
+import { meshShader, DEPTH_WGSL, SHADOW_WGSL } from '/src/render/shaders/wgsl.js';
 import {
   MAT_FLAG_MAP, MAT_FLAG_NORMAL_MAP, MAT_FLAG_DOUBLE_SIDED, MAT_FLAG_UNLIT, MAT_FLAG_MR_MAP,
   MAT_FLAG_OCCLUSION, MAT_FLAG_EMISSIVE_MAP, MAT_FLAG_ALPHA_MASK,
 } from '/src/render/lighting.js';
 
 const BITS = [MAT_FLAG_MAP, MAT_FLAG_NORMAL_MAP, MAT_FLAG_DOUBLE_SIDED, MAT_FLAG_UNLIT, MAT_FLAG_MR_MAP, MAT_FLAG_OCCLUSION, MAT_FLAG_EMISSIVE_MAP, MAT_FLAG_ALPHA_MASK];
-const LIGHTS = ['', '0', '0,0', '0,1,2', '0,1,2,3,4', '4,3'];
+const LIGHTS = ['', '0', '0,0', '0,1,2', '0,1,2,3,4', '4,3', '5', '0,5,1']; // 5: the light that casts shadows
 const flagSets = Array.from({ length: 1 << BITS.length }, (_, m) => BITS.reduce((f, b, i) => (m & (1 << i) ? f | b : f), 0));
 const result = { glsl: 0, wgsl: 0, webgpu: false, errors: [] };
 
@@ -39,18 +39,18 @@ for (const flags of flagSets) {
     gl.deleteShader(fs);
   }
 }
-{
-  // the depth pre-pass program
+// the depth pre-pass and shadow programs
+for (const [name, vs, fs] of [['depth', DEPTH_VS, DEPTH_FS], ['shadow', SHADOW_VS, SHADOW_FS]]) {
   const p = gl.createProgram();
-  for (const [type, src] of [[gl.VERTEX_SHADER, DEPTH_VS], [gl.FRAGMENT_SHADER, DEPTH_FS]]) {
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
     const sh = gl.createShader(type);
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) result.errors.push(`GLSL depth: ${gl.getShaderInfoLog(sh)}`);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) result.errors.push(`GLSL ${name}: ${gl.getShaderInfoLog(sh)}`);
     gl.attachShader(p, sh);
   }
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) result.errors.push(`GLSL depth: ${gl.getProgramInfoLog(p)}`);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) result.errors.push(`GLSL ${name}: ${gl.getProgramInfoLog(p)}`);
 }
 
 const adapter = navigator.gpu ? await navigator.gpu.requestAdapter() : null;
@@ -58,7 +58,14 @@ if (adapter) {
   result.webgpu = true;
   const device = await adapter.requestDevice();
   const uniform = { type: 'uniform' };
-  const frameLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: uniform }] });
+  const lightLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: uniform }] });
+  const frameLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: 3, buffer: uniform },
+      { binding: 1, visibility: 2, texture: { sampleType: 'depth', viewDimension: '2d-array' } },
+      { binding: 2, visibility: 2, sampler: { type: 'comparison' } },
+    ],
+  });
   const materialLayout = device.createBindGroupLayout({
     entries: [{ binding: 0, visibility: 3, buffer: uniform }, { binding: 1, visibility: 2, sampler: { type: 'filtering' } }, ...[2, 3, 4, 5, 6].map((binding) => ({ binding, visibility: 2, texture: { sampleType: 'float' } }))],
   });
@@ -98,6 +105,15 @@ if (adapter) {
     multisample: { count: 4 },
   });
   const depthError = await device.popErrorScope();
+  device.pushErrorScope('validation');
+  device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [lightLayout] }),
+    vertex: { module: device.createShaderModule({ code: SHADOW_WGSL }), entryPoint: 'vs_shadow', buffers },
+    primitive: { topology: 'triangle-list' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
+  });
+  const shadowError = await device.popErrorScope();
+  if (shadowError) result.errors.push(`WGSL shadow: ${shadowError.message}`);
   if (depthMessages.length || depthError) result.errors.push(`WGSL depth: ${depthMessages.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; ')} ${depthError ? depthError.message : ''}`);
 }
 result.expected = flagSets.length * LIGHTS.length;

@@ -1,21 +1,13 @@
-// Shared vertex / index buffers.
+// Shared vertex and index buffers: every mesh, level, wireframe and normal line in ONE
+// interleaved vertex array and ONE 32-bit index array. Indices are absolute, so a draw
+// is just (firstIndex, indexCount), the same for WebGL2 and WebGPU.
 //
-// All meshes (every geometry, every level of detail, wireframe edge lists and
-// normal-visualisation lines) are packed into ONE interleaved vertex array and
-// ONE 32-bit index array. Indices are stored pre-offset (absolute), so a draw
-// is just (firstIndex, indexCount). No per-draw buffer binding, and no base
-// vertex. That keeps the WebGL2 and WebGPU paths the same.
+// The pool is on the CPU, and backends upload what was appended since their last sync.
+// It is kept so a lost GPU context can be rebuilt.
 //
-// The pool is CPU-side; backends upload the ranges appended since their last
-// sync. The CPU copy is kept so a lost GPU context can be rebuilt.
-//
-// Growing and resetting are different events:
-// - Growing keeps every byte and adds room. The CPU side adds a chunk (old
-//   chunks are never copied), and backends grow their buffers with a GPU-side
-//   copy of what they already hold, then upload only what is new. Vertex and
-//   index storage grow independently.
-// - Resetting (reset(), a repack) throws the content away. It bumps
-//   `generation`, and backends reallocate and upload from zero.
+// - Growing keeps every byte: the CPU adds a chunk, backends copy what they hold
+//   on the GPU and upload only the new part.
+// - Resetting (reset(), a repack) bumps `generation`: backends start from zero.
 
 export const VERTEX_FLOATS = 8; // position xyz, normal xyz, uv
 export const VERTEX_BYTES = VERTEX_FLOATS * 4;

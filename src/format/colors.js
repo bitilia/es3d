@@ -1,6 +1,5 @@
-// Color parsing. ES3D colors are sRGB like CSS/SVG: #rgb, #rgba, #rrggbb,
-// #rrggbbaa, rgb(r,g,b), rgba(r,g,b,a) and the 148 CSS named colors.
-// Values are returned as [r, g, b, a] in 0..1 (sRGB, not linearized).
+// Color parsing, sRGB as in CSS and SVG: #rgb, #rgba, #rrggbb, #rrggbbaa, rgb(), rgba()
+// and the 148 named colors. Values are [r, g, b, a] in 0..1, not linearized.
 
 const NAMED =
   'aliceblue:f0f8ff,antiquewhite:faebd7,aqua:00ffff,aquamarine:7fffd4,azure:f0ffff,beige:f5f5dc,bisque:ffe4c4,' +

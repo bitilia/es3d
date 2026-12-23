@@ -1,5 +1,4 @@
-// File conversion to and from ES3D, shared by the website's converter and
-// the command-line tool. Works in browsers and in Node.
+// File conversion to and from ES3D, for the website, the command line and Node.
 //
 //   const r = await importFiles([{ name: 'logo.svg', bytes }]);   // → ES3D markup in r.text
 //   const out = exportFormat(r.text, 'glb', { baseName: 'logo' });  // → { files: [{ name, data, mime }] }
@@ -10,7 +9,7 @@ import { serialize } from '../format/serializer.js';
 import { isGLB, glbToScene, gltfToScene, exportGLB } from './gltf.js';
 import { objToScene, exportOBJ } from './obj.js';
 import { isBinarySTL, isAsciiSTL, stlToScene, exportSTL } from './stl.js';
-import { isSTEP, stepToScene, exportSTEP } from './step.js';
+import { parseSTEP, isSTEP, stepToScene, exportSTEP } from './step.js';
 import { stepToExact } from './step-exact.js';
 import { svgToES3D } from './svg-import.js';
 import { sceneToMeshDocument } from './mesh-import.js';
@@ -104,6 +103,108 @@ export const IMPORT_DEFAULTS = {
   stl: { up: 'z' },
 };
 
+const plural = (n, one = '', many = 's') => (n === 1 ? one : many);
+const TEXTURE_FILE = /\.(png|jpe?g|webp|gif|tga|bmp)$/i;
+
+function importSvg({ main, svgOpts, warnings, notes }) {
+  const r = svgToES3D(decode(main.bytes), { name: main.name, ...svgOpts });
+  warnings.push(...r.warnings);
+  const { fills, strokes, materials } = r.stats;
+  notes.push(`${fills} filled shape${plural(fills)} extruded, ${strokes} stroke${plural(strokes)} turned into tubes, ${materials} material${plural(materials)}.`);
+  return r.text;
+}
+
+/** The material library among the companions: the one the OBJ names, else any. */
+function findMtl(lib, companions) {
+  const libraries = companions.filter((f) => /\.mtl$/i.test(f.name));
+  const wanted = lib && lib.split(/[\\/]/).pop().toLowerCase();
+  return libraries.find((f) => !lib || f.name.toLowerCase() === wanted) || libraries[0];
+}
+
+function importObj({ main, companions, warnings, meshDocument }) {
+  const text = decode(main.bytes);
+  const lib = (/^mtllib\s+(.+?)\s*$/m.exec(text) || [])[1];
+  const mtlFile = findMtl(lib, companions);
+  const mtl = mtlFile ? decode(mtlFile.bytes) : '';
+  if (lib && !mtlFile) warnings.push(`The material library ${lib} was not given; default colors are used. Select the .obj and .mtl files together to keep the materials.`);
+  if (companions.some((f) => TEXTURE_FILE.test(f.name)) || /^\s*map_/m.test(mtl)) warnings.push('Textures are not converted; the materials keep their base colors.');
+  return meshDocument(objToScene(text, mtl), /^vn\s/m.test(text));
+}
+
+const turned = (up) => (up === 'z' ? '; turned from Z-up to Y-up' : '');
+
+function importStl({ main, stlOpts, meshOpts, warnings, notes, meshDocument }) {
+  const s = stlToScene(main.bytes, { up: stlOpts.up, smooth: meshOpts.smooth });
+  const { degenerate, format, triangles, vertices } = s.info;
+  if (degenerate) warnings.push(`${degenerate} degenerate triangle${plural(degenerate)} (with two identical corners) ${plural(degenerate, 'was', 'were')} dropped.`);
+  notes.push(`${format === 'binary' ? 'Binary' : 'ASCII'} STL with ${triangles.toLocaleString('en-US')} triangles, welded to ${vertices.toLocaleString('en-US')} vertices${turned(stlOpts.up)}.`);
+  return meshDocument(s, false);
+}
+
+function importStep({ main, title, stlOpts, meshOpts, warnings, notes, meshDocument }) {
+  // a B-rep (what CAD tools export) becomes ES3D shapes; tessellated STEP stays a mesh
+  const doc = parseSTEP(main.bytes);
+  const exact = stepToExact(doc, { up: stlOpts.up, name: title });
+  if (exact) {
+    notes.push(exact.note);
+    return exact.text;
+  }
+  const s = stepToScene(doc, { up: stlOpts.up, smooth: meshOpts.smooth });
+  const { curved, triangles, meshes } = s.info;
+  if (curved) warnings.push(`${curved} curved face${plural(curved)} skipped. ES3D tessellates planar faces, circles and cylinders; re-export other curved solids as tessellated STEP or STL to keep them.`);
+  const unit = s.info.unit ? ` Coordinates are in ${s.info.unit} and were not rescaled.` : ' The file does not name a length unit; coordinates were used as written.';
+  notes.push(`STEP with ${triangles.toLocaleString('en-US')} triangles in ${meshes} mesh${plural(meshes, '', 'es')}${turned(stlOpts.up)}.${unit}`);
+  return meshDocument(s, false);
+}
+
+/** What a glTF file holds that an ES3D mesh document cannot. */
+function gltfWarnings({ skipped, scene, json }) {
+  const out = [];
+  if (skipped.textures) out.push(`Textures are not converted (${skipped.textures} textured material${plural(skipped.textures)}); the materials keep their base colors.`);
+  if (skipped.points) out.push(`${skipped.points} point cloud primitive${plural(skipped.points, ' was', 's were')} skipped.`);
+  const lines = scene.geometries.filter((g) => g.kind === 'lines').length;
+  if (lines) out.push(`${lines} line primitive${plural(lines, ' was', 's were')} skipped (ES3D meshes hold triangles).`);
+  if ((json.skins || []).length || (json.animations || []).length) out.push('Skins and animations are not converted; the model is shown in its rest pose.');
+  if (json.extensionsRequired && json.extensionsRequired.length) out.push(`The file requires extensions that are not supported: ${json.extensionsRequired.join(', ')}.`);
+  return out;
+}
+
+function importGltf({ kind, main, companions, warnings, meshDocument }) {
+  const resources = Object.fromEntries(companions.map((f) => [f.name, f.bytes]));
+  const s = kind === 'glb' ? glbToScene(main.bytes) : gltfToScene(decode(main.bytes), resources);
+  warnings.push(...gltfWarnings(s));
+  const hasNormals = (s.json.meshes || []).some((m) => m.primitives.some((p) => p.attributes && p.attributes.NORMAL !== undefined));
+  return meshDocument(s, hasNormals);
+}
+
+/** An importer that writes ES3D itself and says in notes what it did. */
+const direct = (read) => ({ main, companions, notes }) => {
+  const imported = read(decode(main.bytes), companions);
+  notes.push(...imported.notes);
+  return imported.text;
+};
+
+function rejectUsdc() {
+  throw new Error('USDC and USDZ are not read here. This tool reads and writes USDA text; convert a crate with usdcat if you have the USD tools.');
+}
+
+/** Per input kind: its file as ES3D text, with warnings and notes added to the lists given. */
+const IMPORTERS = {
+  es3d: ({ main }) => decode(main.bytes),
+  svg: importSvg,
+  obj: importObj,
+  stl: importStl,
+  step: importStep,
+  gltf: importGltf,
+  glb: importGltf,
+  x3dv: direct((text) => importX3D(text)),
+  x3d: direct((text) => importX3D(text)),
+  usda: direct((text) => importUSD(text)),
+  usdc: rejectUsdc,
+  usdz: rejectUsdc,
+  scad: direct((text, companions) => importOpenSCAD(text, { files: companions })),
+};
+
 /**
  * Convert input files into an ES3D document.
  * @param {Iterable<{name: string, bytes: Uint8Array}|Blob>} files the main file plus companions
@@ -130,94 +231,19 @@ export async function importFiles(files, opts = {}) {
   const kind = detectKind(main.name, main.bytes);
   if (!kind) throw new Error(`${main.name}: unknown file type. The converter reads SVG, OBJ, STL, STEP (.step, .stp), glTF (.gltf, .glb), X3D (.x3d, .x3dv), USDA, OpenSCAD (.scad) and ES3D (.es3d) files.`);
   const title = main.name.replace(/\.[^.]+$/, '') || 'untitled';
-  const svgOpts = { ...IMPORT_DEFAULTS.svg, ...(opts.svg || {}) };
-  const meshOpts = { ...IMPORT_DEFAULTS.mesh, ...(opts.mesh || {}) };
-  const stlOpts = { ...IMPORT_DEFAULTS.stl, ...(opts.stl || {}) };
+  const svgOpts = { ...IMPORT_DEFAULTS.svg, ...opts.svg };
+  const meshOpts = { ...IMPORT_DEFAULTS.mesh, ...opts.mesh };
+  const stlOpts = { ...IMPORT_DEFAULTS.stl, ...opts.stl };
   const warnings = [];
   const notes = [];
+  /** Write an imported triangle scene as an ES3D document. */
   const meshDocument = (s, sourceHasNormals) => {
     const normals = meshOpts.normals === 'auto' ? sourceHasNormals : !!meshOpts.normals;
     const digits = meshOpts.precision === 'exact' ? null : meshOpts.precision;
     if (!normals) notes.push(`Normals are not stored; viewers compute them with a ${meshOpts.smooth}° crease angle.`);
     return sceneToMeshDocument(s.scene, s.meshOf, title, { digits, normals, uvs: meshOpts.uvs ? 'auto' : false, smooth: meshOpts.smooth });
   };
-  let text;
-  switch (kind) {
-    case 'es3d':
-      text = decode(main.bytes);
-      break;
-    case 'svg': {
-      const r = svgToES3D(decode(main.bytes), { name: main.name, ...svgOpts });
-      text = r.text;
-      warnings.push(...r.warnings);
-      notes.push(`${r.stats.fills} filled shape${r.stats.fills === 1 ? '' : 's'} extruded, ${r.stats.strokes} stroke${r.stats.strokes === 1 ? '' : 's'} turned into tubes, ${r.stats.materials} material${r.stats.materials === 1 ? '' : 's'}.`);
-      break;
-    }
-    case 'obj': {
-      const objText = decode(main.bytes);
-      const lib = (/^mtllib\s+(.+?)\s*$/m.exec(objText) || [])[1];
-      const mtlFile = companions.find((f) => /\.mtl$/i.test(f.name) && (!lib || f.name.toLowerCase() === lib.split(/[\\/]/).pop().toLowerCase())) || companions.find((f) => /\.mtl$/i.test(f.name));
-      if (lib && !mtlFile) warnings.push(`The material library ${lib} was not given; default colors are used. Select the .obj and .mtl files together to keep the materials.`);
-      if (companions.some((f) => /\.(png|jpe?g|webp|gif|tga|bmp)$/i.test(f.name)) || /^\s*map_/m.test(mtlFile ? decode(mtlFile.bytes) : '')) warnings.push('Textures are not converted; the materials keep their base colors.');
-      const s = objToScene(objText, mtlFile ? decode(mtlFile.bytes) : '');
-      const hasNormals = /^vn\s/m.test(objText);
-      text = meshDocument(s, hasNormals);
-      break;
-    }
-    case 'stl': {
-      const s = stlToScene(main.bytes, { up: stlOpts.up, smooth: meshOpts.smooth });
-      if (s.info.degenerate) warnings.push(`${s.info.degenerate} degenerate triangle${s.info.degenerate === 1 ? '' : 's'} (with two identical corners) ${s.info.degenerate === 1 ? 'was' : 'were'} dropped.`);
-      notes.push(`${s.info.format === 'binary' ? 'Binary' : 'ASCII'} STL with ${s.info.triangles.toLocaleString('en-US')} triangles, welded to ${s.info.vertices.toLocaleString('en-US')} vertices${stlOpts.up === 'z' ? '; turned from Z-up to Y-up' : ''}.`);
-      text = meshDocument(s, false);
-      break;
-    }
-    case 'step': {
-      // a B-rep (what CAD tools export) becomes ES3D shapes; tessellated STEP stays a mesh
-      const exact = stepToExact(main.bytes, { up: stlOpts.up, name: title });
-      if (exact) {
-        notes.push(exact.note);
-        text = exact.text;
-        break;
-      }
-      const s = stepToScene(main.bytes, { up: stlOpts.up, smooth: meshOpts.smooth });
-      if (s.info.curved) warnings.push(`${s.info.curved} curved face${s.info.curved === 1 ? '' : 's'} skipped. ES3D tessellates planar faces, circles and cylinders; re-export other curved solids as tessellated STEP or STL to keep them.`);
-      const unit = s.info.unit ? ` Coordinates are in ${s.info.unit} and were not rescaled.` : ' The file does not name a length unit; coordinates were used as written.';
-      notes.push(`STEP with ${s.info.triangles.toLocaleString('en-US')} triangles in ${s.info.meshes} mesh${s.info.meshes === 1 ? '' : 'es'}${stlOpts.up === 'z' ? '; turned from Z-up to Y-up' : ''}.${unit}`);
-      text = meshDocument(s, false);
-      break;
-    }
-    case 'gltf':
-    case 'glb': {
-      const resources = Object.fromEntries(companions.map((f) => [f.name, f.bytes]));
-      const s = kind === 'glb' ? glbToScene(main.bytes) : gltfToScene(decode(main.bytes), resources);
-      if (s.skipped.textures) warnings.push(`Textures are not converted (${s.skipped.textures} textured material${s.skipped.textures === 1 ? '' : 's'}); the materials keep their base colors.`);
-      if (s.skipped.points) warnings.push(`${s.skipped.points} point cloud primitive${s.skipped.points === 1 ? ' was' : 's were'} skipped.`);
-      const lines = s.scene.geometries.filter((g) => g.kind === 'lines').length;
-      if (lines) warnings.push(`${lines} line primitive${lines === 1 ? ' was' : 's were'} skipped (ES3D meshes hold triangles).`);
-      if ((s.json.skins || []).length || (s.json.animations || []).length) warnings.push('Skins and animations are not converted; the model is shown in its rest pose.');
-      if (s.json.extensionsRequired && s.json.extensionsRequired.length) warnings.push(`The file requires extensions that are not supported: ${s.json.extensionsRequired.join(', ')}.`);
-      const hasNormals = (s.json.meshes || []).some((m) => m.primitives.some((p) => p.attributes && p.attributes.NORMAL !== undefined));
-      text = meshDocument(s, hasNormals);
-      break;
-    }
-    case 'x3dv':
-    case 'x3d':
-    case 'usda': {
-      const imported = kind === 'usda' ? importUSD(decode(main.bytes)) : importX3D(decode(main.bytes));
-      text = imported.text;
-      notes.push(...imported.notes);
-      break;
-    }
-    case 'usdc':
-    case 'usdz':
-      throw new Error('USDC and USDZ are not read here. This tool reads and writes USDA text; convert a crate with usdcat if you have the USD tools.');
-    case 'scad': {
-      const imported = importOpenSCAD(decode(main.bytes), { files: companions });
-      text = imported.text;
-      notes.push(...imported.notes);
-      break;
-    }
-  }
+  const text = IMPORTERS[kind]({ kind, main, companions, title, svgOpts, meshOpts, stlOpts, warnings, notes, meshDocument });
   return { kind, name: main.name, title, text, warnings, notes };
 }
 
@@ -232,6 +258,43 @@ function describeErrors(diagnostics, lineIndex) {
   const errors = diagnostics.filter((d) => d.severity === 'error');
   const shown = errors.slice(0, 3).map((d) => d.format(lineIndex)).join('\n\n');
   return `The ES3D document has ${errors.length} error${errors.length === 1 ? '' : 's'}:\n\n${shown}${errors.length > 3 ? `\n\n… and ${errors.length - 3} more` : ''}`;
+}
+
+/** The forms of ES3D itself: how each one is serialized. */
+const TEXT_FORMS = {
+  es3d: { syntax: 'xml', pretty: true, comments: true },
+  'es3d-min': { syntax: 'xml', pretty: false },
+  'es3d-compact': { syntax: 'compact', pretty: true, comments: true },
+};
+
+/** Formats that keep the scene's structure (export-model.js). */
+const TREE_WRITERS = { x3dv: exportX3D, usda: exportUSD, scad: exportOpenSCAD, js: exportThree };
+
+const count = (n) => n.toLocaleString('en-US');
+
+function writeTree(format, compiled, meshOf, lod, structure) {
+  const model = buildExportModel(compiled, meshOf, {
+    lod,
+    structure: structure === 'flatten' ? 'flatten' : 'keep',
+    // X3D and USD solids are always round: they have no number of sides.
+    roundOnly: format === 'x3dv' || format === 'usda',
+  });
+  if (model.meshTriangles > OBJ_TRIANGLE_LIMIT) {
+    throw new Error(`At this level of detail the scene has ${count(model.meshTriangles)} triangles, too many for this file (limit ${count(OBJ_TRIANGLE_LIMIT)}). Choose a coarser detail.`);
+  }
+  return TREE_WRITERS[format](model);
+}
+
+/** Refuse an OBJ file too large to be of use, before writing it. */
+function checkObjSize(scene, meshOf, lod) {
+  let triangles = 0;
+  for (const i of exportableInstances(scene)) {
+    const m = meshOf(scene.geometries[scene.geom[i]], lod);
+    if (m.kind === 'triangles') triangles += m.primitiveCount;
+  }
+  if (triangles > OBJ_TRIANGLE_LIMIT) {
+    throw new Error(`At this level of detail the scene has ${count(triangles)} triangles, too many for an OBJ file (limit ${count(OBJ_TRIANGLE_LIMIT)}). Choose a coarser detail, or glTF, which stores repeated shapes once.`);
+  }
 }
 
 /**
@@ -249,50 +312,28 @@ export function exportFormat(source, format, { baseName = 'scene', lod = 0, comp
   if (!spec) throw new Error(`Unknown output format ${format}.`);
   const name = baseName + spec.ext;
   const one = (data) => ({ files: [{ name, data, mime: spec.mime }] });
+  if (TEXT_FORMS[format]) return one(serialize(validDocument(source), TEXT_FORMS[format]));
+  const r = compiled || compile(source);
+  if (!r.ok) throw new Error(describeErrors(r.diagnostics, r.doc && r.doc.lineIndex));
+  const meshOf = (e, l) => r.cache.mesh(e, Math.min(l, e.lods - 1));
+  if (TREE_WRITERS[format]) {
+    const { text, notes } = writeTree(format, r, meshOf, lod, structure);
+    return { ...one(text), notes };
+  }
   switch (format) {
-    case 'es3d':
-      return one(serialize(validDocument(source), { syntax: 'xml', pretty: true, comments: true }));
-    case 'es3d-min':
-      return one(serialize(validDocument(source), { syntax: 'xml', pretty: false }));
-    case 'es3d-compact':
-      return one(serialize(validDocument(source), { syntax: 'compact', pretty: true, comments: true }));
+    case 'glb':
+      return one(exportGLB(r.scene, meshOf, { lod, instancing }));
+    case 'stl':
+    case 'step': {
+      const write = format === 'stl' ? exportSTL : exportSTEP;
+      const { data, triangles } = write(r.scene, meshOf, { lod, name: baseName, maxTriangles: OBJ_TRIANGLE_LIMIT });
+      return { ...one(data), triangles };
+    }
     default: {
-      const r = compiled || compile(source);
-      if (!r.ok) throw new Error(describeErrors(r.diagnostics, r.doc && r.doc.lineIndex));
-      const meshOf = (e, l) => r.cache.mesh(e, Math.min(l, e.lods - 1));
-      if (format === 'x3dv' || format === 'usda' || format === 'scad' || format === 'js') {
-        const model = buildExportModel(r, meshOf, { lod, structure: structure === 'flatten' ? 'flatten' : 'keep' });
-        if (model.meshTriangles > OBJ_TRIANGLE_LIMIT) {
-          throw new Error(`At this level of detail the scene has ${model.meshTriangles.toLocaleString('en-US')} triangles, too many for this file (limit ${OBJ_TRIANGLE_LIMIT.toLocaleString('en-US')}). Choose a coarser detail.`);
-        }
-        const written = format === 'x3dv' ? exportX3D(model) : format === 'usda' ? exportUSD(model) : format === 'scad' ? exportOpenSCAD(model) : exportThree(model);
-        return { ...one(written.text), notes: written.notes };
-      }
-      if (format === 'glb') return one(exportGLB(r.scene, meshOf, { lod, instancing }));
-      if (format === 'obj') {
-        let triangles = 0;
-        for (const i of exportableInstances(r.scene)) {
-          const m = meshOf(r.scene.geometries[r.scene.geom[i]], lod);
-          if (m.kind === 'triangles') triangles += m.primitiveCount;
-        }
-        if (triangles > OBJ_TRIANGLE_LIMIT) throw new Error(`At this level of detail the scene has ${triangles.toLocaleString('en-US')} triangles, too many for an OBJ file (limit ${OBJ_TRIANGLE_LIMIT.toLocaleString('en-US')}). Choose a coarser detail, or glTF, which stores repeated shapes once.`);
-      }
-      if (format === 'stl') {
-        const s = exportSTL(r.scene, meshOf, { lod, name: baseName, maxTriangles: OBJ_TRIANGLE_LIMIT });
-        return { ...one(s.data), triangles: s.triangles };
-      }
-      if (format === 'step') {
-        const s = exportSTEP(r.scene, meshOf, { lod, name: baseName, maxTriangles: OBJ_TRIANGLE_LIMIT });
-        return { ...one(s.data), triangles: s.triangles };
-      }
-      const o = exportOBJ(r.scene, meshOf, { lod, name: baseName });
-      return {
-        files: [
-          { name, data: o.obj, mime: spec.mime },
-          { name: `${baseName}.mtl`, data: o.mtl, mime: 'text/plain' },
-        ],
-        triangles: o.triangles,
-      };
+      checkObjSize(r.scene, meshOf, lod);
+      const { obj, mtl, triangles } = exportOBJ(r.scene, meshOf, { lod, name: baseName });
+      const { files } = one(obj);
+      return { files: [...files, { name: `${baseName}.mtl`, data: mtl, mime: 'text/plain' }], triangles };
     }
   }
 }

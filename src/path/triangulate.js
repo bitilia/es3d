@@ -1,13 +1,8 @@
-// Polygon triangulation with holes.
-//
-// Ear clipping on a doubly linked vertex list with hole elimination by
-// bridging (David Eberly's method), z-order curve acceleration for large
-// polygons and the classic fallbacks for degenerate input (curing local
-// self-intersections, splitting the polygon). The algorithm follows the
-// structure popularised by Mapbox "earcut" (ISC license, Vladimir Agafonkin).
-//
-// Input: flat coordinate array [x0,y0,x1,y1,...] and hole start indices (in
-// vertices). Output: triangle vertex indices, counter-clockwise (y up).
+// Polygon triangulation with holes: ear clipping on a linked vertex list, holes bridged
+// (David Eberly's method), z-order acceleration for large polygons, and fallbacks for
+// degenerate input. The structure follows Mapbox "earcut" (ISC license, Vladimir
+// Agafonkin). Input: flat coordinates [x0,y0,x1,y1,...] and the first vertex of each
+// hole. Output: vertex indices, counter-clockwise (y up).
 
 import { triangulateWasm } from '../wasm/kernels.js';
 

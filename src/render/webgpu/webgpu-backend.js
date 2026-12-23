@@ -1,17 +1,22 @@
-// WebGPU rendering backend.
-//
-// Same architecture as the WebGL2 backend: one shared vertex buffer, one
-// shared uint32 index buffer, one instance buffer, explicit bind group
-// layouts and a cache of pipeline variants (shader specialised per material
-// features and light setup, cull mode, winding, blending, topology). Each
-// batch is one drawIndexed call using firstInstance.
+// WebGPU rendering backend, built like the WebGL2 one: shared vertex and index buffers,
+// one instance buffer, explicit bind group layouts and a cache of pipeline variants.
+// Each batch is one drawIndexed call with firstInstance.
 
-import { meshShader, LINE_WGSL, DEPTH_WGSL } from '../shaders/wgsl.js';
-import { FRAME_BYTES, MATERIAL_FLOATS, packMaterial, packOverlay, lightTypes } from '../lighting.js';
+import { meshShader, LINE_WGSL, DEPTH_WGSL, SHADOW_WGSL } from '../shaders/wgsl.js';
+import { FRAME_BYTES, MATERIAL_FLOATS, MAX_CASCADES, packMaterial, packOverlay, lightTypes } from '../lighting.js';
+import { MATERIAL_TEXTURES, readyTextures } from '../material-textures.js';
 import { VERTEX_BYTES } from '../geometry-pool.js';
 import { buildMips } from '../textures.js';
 
 const SAMPLE_COUNT = 4;
+const DEPTH_FORMAT = 'depth24plus';
+/** A device lost this often without drawing a frame in between is not asked for again. */
+const MAX_RESTARTS = 3;
+
+const ALPHA_BLEND = {
+  color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+  alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+};
 
 const VERTEX_LAYOUTS = [
   {
@@ -41,6 +46,35 @@ const pow2 = (n, min) => {
   return c;
 };
 
+/** Culling and winding of a batch's pipeline. */
+const cullOf = (batch) => ({ cull: batch.doubleSided ? 'none' : 'back', frontFace: batch.mirrored ? 'cw' : 'ccw' });
+
+/** A render pass that sets a pipeline or material only when it changes. */
+class DrawPass {
+  constructor(pass) {
+    this.pass = pass;
+    this.pipeline = null;
+    this.material = null;
+  }
+
+  setPipeline(pipeline) {
+    if (pipeline === this.pipeline) return;
+    this.pass.setPipeline(pipeline);
+    this.pipeline = pipeline;
+  }
+
+  setMaterial(group) {
+    if (group === this.material) return;
+    this.pass.setBindGroup(1, group);
+    this.material = group;
+  }
+
+  /** One instanced draw. */
+  draw({ range, count, firstInstance }) {
+    this.pass.drawIndexed(range.indexCount, count, range.firstIndex, 0, firstInstance);
+  }
+}
+
 export class WebGPUBackend {
   /**
    * @param {HTMLCanvasElement} canvas
@@ -52,6 +86,17 @@ export class WebGPUBackend {
     this.present = opts.present || 'canvas';
     this.kind = 'webgpu';
     this.zeroToOne = true;
+    this.lost = false;
+    this.disposed = false;
+    this.restarts = 0;
+    this.resourceEpoch = 0; // bumps when a new device replaced a lost one
+    this.info = '';
+    this.errors = [];
+    this.forgetResources();
+  }
+
+  /** Everything a device owns, before it has made any of it. */
+  forgetResources() {
     this.pipelines = new Map();
     this.meshModules = new Map();
     this.materialBindings = new Map();
@@ -60,74 +105,128 @@ export class WebGPUBackend {
     this.vertexBuffer = null;
     this.indexBuffer = null;
     this.instanceBuffer = null;
+    this.shadowInstances = [];
+    this.shadowMap = null;
+    this.msaa = null;
+    this.depth = null;
+    this.offscreen = null;
+    this.readBuffer = null;
+    this.readPending = null;
     this.gpuBytes = 0;
-    this.lost = false;
-    this.info = '';
-    this.errors = [];
   }
 
   async init() {
     if (!navigator.gpu) throw new Error('WebGPU is not available in this browser.');
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('No WebGPU adapter is available.');
-    this.adapter = adapter;
     const info = adapter.info || {};
     this.info = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ') || 'WebGPU adapter';
     const device = await adapter.requestDevice();
     this.device = device;
-    device.lost.then((i) => {
-      this.lost = true;
-      this.errors.push(`WebGPU device lost: ${i.message}`);
-    });
+    this.maxTextureSize = device.limits.maxTextureDimension2D;
+    device.lost.then((reason) => this.deviceLost(device, reason));
     device.onuncapturederror = (e) => {
       this.errors.push(e.error && e.error.message ? e.error.message : String(e));
     };
+    this.configureCanvas();
+    this.createLayouts();
+    await this.createModules();
+    this.createFrameResources();
+  }
+
+  /** The browser took the device away (a driver reset, a sleeping laptop): start again on a new one. */
+  async deviceLost(device, { message }) {
+    if (this.disposed || device !== this.device) return;
+    this.lost = true;
+    this.errors.push(`WebGPU device lost: ${message}`);
+    while (this.restarts < MAX_RESTARTS && !this.disposed) {
+      this.restarts++;
+      this.forgetResources();
+      try {
+        await this.init();
+        if (this.disposed) {
+          this.device.destroy();
+          return;
+        }
+        this.lost = false;
+        this.resourceEpoch++;
+        return;
+      } catch (e) {
+        this.errors.push(`WebGPU restart failed: ${e.message}`);
+      }
+    }
+  }
+
+  configureCanvas() {
+    this.canvasUsed = true;
     if (this.present === 'readback') {
       this.format = 'rgba8unorm';
       this.ctx2d = this.canvas.getContext('2d');
       if (!this.ctx2d) throw new Error('Cannot create a 2D context for WebGPU readback presentation.');
-      this.canvasUsed = true;
-    } else {
-      const ctx = this.canvas.getContext('webgpu');
-      if (!ctx) throw new Error('Cannot create a WebGPU canvas context.');
-      this.canvasUsed = true;
-      this.context = ctx;
-      this.format = navigator.gpu.getPreferredCanvasFormat();
-      // colours are written already encoded as sRGB and tone mapped to 0..1: pin the
-      // colour space and standard range so HDR and wide-gamut screens show them unchanged
-      ctx.configure({ device, format: this.format, alphaMode: 'opaque', colorSpace: 'srgb', toneMapping: { mode: 'standard' } });
+      return;
     }
+    const context = this.canvas.getContext('webgpu');
+    if (!context) {
+      this.canvasUsed = false;
+      throw new Error('Cannot create a WebGPU canvas context.');
+    }
+    this.context = context;
+    this.format = navigator.gpu.getPreferredCanvasFormat();
+    // colours are written already encoded as sRGB and tone mapped to 0..1: pin the
+    // colour space and standard range so HDR and wide-gamut screens show them unchanged
+    context.configure({ device: this.device, format: this.format, alphaMode: 'opaque', colorSpace: 'srgb', toneMapping: { mode: 'standard' } });
+  }
 
+  createLayouts() {
+    const { device } = this;
+    const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+    const uniform = { binding: 0, visibility: both, buffer: { type: 'uniform' } };
     this.frameLayout = device.createBindGroupLayout({
-      entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }],
+      entries: [
+        uniform,
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth', viewDimension: '2d-array' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
+      ],
     });
     this.materialLayout = device.createBindGroupLayout({
       entries: [
-        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        uniform,
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        ...MATERIAL_TEXTURES.map((_, i) => ({ binding: 2 + i, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } })),
       ],
     });
+    this.lightLayout = device.createBindGroupLayout({ entries: [uniform] });
     this.pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [this.frameLayout, this.materialLayout] });
+    // the depth pre-pass reads only the frame group, the shadow pass only the light's matrix
+    this.depthLayout = device.createPipelineLayout({ bindGroupLayouts: [this.frameLayout] });
+    this.shadowLayout = device.createPipelineLayout({ bindGroupLayouts: [this.lightLayout] });
+  }
+
+  /** Compile the fixed shaders, and one mesh shader so that a broken compiler shows here. */
+  async createModules() {
+    const { device } = this;
     device.pushErrorScope('validation');
     this.lineModule = device.createShaderModule({ code: LINE_WGSL, label: 'es3d lines' });
     this.depthModule = device.createShaderModule({ code: DEPTH_WGSL, label: 'es3d depth' });
-    // the depth pre-pass reads only the frame group
-    this.depthLayout = device.createPipelineLayout({ bindGroupLayouts: [this.frameLayout] });
-    for (const [name, mod] of [['mesh', this.meshModule(0, '0')], ['lines', this.lineModule], ['depth', this.depthModule]]) {
-      const info2 = await mod.getCompilationInfo();
-      const errs = info2.messages.filter((m) => m.type === 'error');
-      if (errs.length) throw new Error(`WGSL ${name} shader error: ${errs.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; ')}`);
+    this.shadowModule = device.createShaderModule({ code: SHADOW_WGSL, label: 'es3d shadows' });
+    const modules = { mesh: this.meshModule(0, '0'), lines: this.lineModule, depth: this.depthModule, shadows: this.shadowModule };
+    for (const [name, module] of Object.entries(modules)) {
+      const { messages } = await module.getCompilationInfo();
+      const errors = messages.filter((m) => m.type === 'error').map((m) => `${m.lineNum}:${m.linePos} ${m.message}`);
+      if (errors.length) throw new Error(`WGSL ${name} shader error: ${errors.join('; ')}`);
     }
-    const err = await device.popErrorScope();
-    if (err) throw new Error(`WebGPU initialisation error: ${err.message}`);
+    const error = await device.popErrorScope();
+    if (error) throw new Error(`WebGPU initialisation error: ${error.message}`);
+  }
 
-    this.frameBuffer = device.createBuffer({ size: FRAME_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.frameBindGroup = device.createBindGroup({ layout: this.frameLayout, entries: [{ binding: 0, resource: { buffer: this.frameBuffer } }] });
+  createFrameResources() {
+    const { device } = this;
+    const uniformUsage = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
+    this.frameBuffer = device.createBuffer({ size: FRAME_BYTES, usage: uniformUsage });
+    this.lightBuffers = Array.from({ length: MAX_CASCADES }, () => device.createBuffer({ size: 64, usage: uniformUsage }));
+    this.lightGroups = this.lightBuffers.map((buffer) => device.createBindGroup({ layout: this.lightLayout, entries: [{ binding: 0, resource: { buffer } }] }));
+    this.shadowSampler = device.createSampler({ compare: 'less-equal', magFilter: 'linear', minFilter: 'linear' });
+    this.ensureShadowMap(1); // the frame group always has one bound
     this.sampler = device.createSampler({
       addressModeU: 'repeat',
       addressModeV: 'repeat',
@@ -139,6 +238,27 @@ export class WebGPUBackend {
     this.whiteTex = this.createTexture({ width: 1, height: 1, data: new Uint8Array([255, 255, 255, 255]) }, true);
     this.flatNormalTex = this.createTexture({ width: 1, height: 1, data: new Uint8Array([128, 128, 255, 255]) }, false);
     this.matData = new Float32Array(MATERIAL_FLOATS);
+  }
+
+  /** The depth texture array with one layer per cascade, and the frame's bind group around it. */
+  ensureShadowMap(size) {
+    if (this.shadowMap && this.shadowMap.size === size) return;
+    if (this.shadowMap) this.shadowMap.texture.destroy();
+    const texture = this.device.createTexture({
+      size: [size, size, MAX_CASCADES],
+      format: DEPTH_FORMAT,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const layers = Array.from({ length: MAX_CASCADES }, (_, layer) => texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1 }));
+    this.shadowMap = { size, texture, layers };
+    this.frameBindGroup = this.device.createBindGroup({
+      layout: this.frameLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.frameBuffer } },
+        { binding: 1, resource: texture.createView({ dimension: '2d-array' }) },
+        { binding: 2, resource: this.shadowSampler },
+      ],
+    });
   }
 
   createTexture(px, srgb) {
@@ -172,56 +292,62 @@ export class WebGPUBackend {
     return m;
   }
 
-  pipeline(kind, { cull = 'back', frontFace = 'ccw', blend = false, depthWrite = true, depthCompare = 'less-equal', flags = 0, lights = '' } = {}) {
-    const isMesh = kind === 'mesh';
-    const key = `${kind}|${cull}|${frontFace}|${blend}|${depthWrite}|${depthCompare}${isMesh ? `|${flags}|${lights}` : ''}`;
+  /** A pipeline of this kind and state, made on first use. */
+  cachedPipeline(key, describe) {
     let p = this.pipelines.get(key);
-    if (p) return p;
-    const module = isMesh ? this.meshModule(flags, lights) : this.lineModule;
-    const entry = isMesh ? 'vs_main' : kind === 'normals' ? 'vs_normals' : 'vs_line';
-    p = this.device.createRenderPipeline({
-      label: key,
-      layout: this.pipelineLayout,
-      vertex: { module, entryPoint: entry, buffers: VERTEX_LAYOUTS },
-      fragment: {
-        module,
-        entryPoint: isMesh ? 'fs_main' : 'fs_line',
-        targets: [
-          {
-            format: this.format,
-            blend: blend
-              ? {
-                  color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-                  alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-                }
-              : undefined,
-          },
-        ],
-      },
-      primitive: { topology: isMesh ? 'triangle-list' : 'line-list', cullMode: isMesh ? cull : 'none', frontFace },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: depthWrite, depthCompare },
-      multisample: { count: SAMPLE_COUNT },
-    });
-    this.pipelines.set(key, p);
+    if (!p) this.pipelines.set(key, (p = this.device.createRenderPipeline({ label: key, ...describe() })));
     return p;
   }
 
+  meshPipeline({ cull, frontFace, blend, flags, lights }) {
+    return this.cachedPipeline(`mesh|${cull}|${frontFace}|${blend}|${flags}|${lights}`, () => {
+      const module = this.meshModule(flags, lights);
+      return {
+        layout: this.pipelineLayout,
+        vertex: { module, entryPoint: 'vs_main', buffers: VERTEX_LAYOUTS },
+        fragment: { module, entryPoint: 'fs_main', targets: [this.colorTarget(blend)] },
+        primitive: { topology: 'triangle-list', cullMode: cull, frontFace },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: !blend, depthCompare: 'less-equal' },
+        multisample: { count: SAMPLE_COUNT },
+      };
+    });
+  }
+
+  /** Lines of the scene and of the overlays; `entry` is the vertex shader. */
+  linePipeline({ entry = 'vs_line', blend, depthCompare = 'less-equal' }) {
+    return this.cachedPipeline(`${entry}|${blend}|${depthCompare}`, () => ({
+      layout: this.pipelineLayout,
+      vertex: { module: this.lineModule, entryPoint: entry, buffers: VERTEX_LAYOUTS },
+      fragment: { module: this.lineModule, entryPoint: 'fs_line', targets: [this.colorTarget(blend)] },
+      primitive: { topology: 'line-list' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: !blend, depthCompare },
+      multisample: { count: SAMPLE_COUNT },
+    }));
+  }
+
+  colorTarget(blend) {
+    return { format: this.format, blend: blend ? ALPHA_BLEND : undefined };
+  }
+
   /** Depth-only pipeline of the pre-pass, with the colour pass's culling. */
-  depthPipeline(cull, frontFace) {
-    const key = `depth|${cull}|${frontFace}`;
-    let p = this.pipelines.get(key);
-    if (p) return p;
-    p = this.device.createRenderPipeline({
-      label: key,
+  depthPipeline({ cull, frontFace }) {
+    return this.cachedPipeline(`depth|${cull}|${frontFace}`, () => ({
       layout: this.depthLayout,
       vertex: { module: this.depthModule, entryPoint: 'vs_depth', buffers: VERTEX_LAYOUTS },
       fragment: { module: this.depthModule, entryPoint: 'fs_depth', targets: [{ format: this.format, writeMask: 0 }] },
       primitive: { topology: 'triangle-list', cullMode: cull, frontFace },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less-equal' },
       multisample: { count: SAMPLE_COUNT },
-    });
-    this.pipelines.set(key, p);
-    return p;
+    }));
+  }
+
+  shadowPipeline() {
+    return this.cachedPipeline('shadow', () => ({
+      layout: this.shadowLayout,
+      vertex: { module: this.shadowModule, entryPoint: 'vs_shadow', buffers: VERTEX_LAYOUTS },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less-equal', depthBias: 2, depthBiasSlopeScale: 1.5 },
+    }));
   }
 
   ensureTargets() {
@@ -230,7 +356,7 @@ export class WebGPUBackend {
     if (this.msaa) this.msaa.destroy();
     if (this.depth) this.depth.destroy();
     this.msaa = this.device.createTexture({ size: [w, h], sampleCount: SAMPLE_COUNT, format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT });
-    this.depth = this.device.createTexture({ size: [w, h], sampleCount: SAMPLE_COUNT, format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    this.depth = this.device.createTexture({ size: [w, h], sampleCount: SAMPLE_COUNT, format: DEPTH_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT });
     this.msaaView = this.msaa.createView();
     this.depthView = this.depth.createView();
     if (this.present === 'readback') {
@@ -272,18 +398,16 @@ export class WebGPUBackend {
         this.lastFrameCopied = true;
         this.startReadback();
       }
-    });
+    }, () => {}); // the device was lost: the next one draws again
   }
 
   /**
-   * Upload geometry appended to the pool since the last sync.
-   *
-   * A new pool generation (reset, repack) reallocates both buffers and uploads
-   * everything. A pool that only grew keeps its content: the buffer that ran
-   * out of room is replaced by a larger one, the bytes already uploaded are
-   * copied on the GPU, and only new data is sent.
+   * Upload geometry appended to the pool since the last sync. A new generation (reset, repack)
+   * uploads everything. A pool that only grew gets a larger buffer, a copy on the GPU, and only the
+   * new data.
    */
   syncPool(pool) {
+    if (this.lost) return 0;
     const d = this.device;
     const vBytes = pool.vertexCapacityBytes;
     const iBytes = pool.indexCapacityBytes;
@@ -335,76 +459,64 @@ export class WebGPUBackend {
     return uploaded;
   }
 
+  /** Write the frame's instance matrices, into a larger buffer when they do not fit. */
   uploadInstances(data, count) {
-    const bytes = Math.max(64, count * 64);
-    if (!this.instanceBuffer || this.instanceBuffer.size < bytes) {
-      if (this.instanceBuffer) this.instanceBuffer.destroy();
-      this.instanceBuffer = this.device.createBuffer({ size: pow2(bytes, 64 * 256), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-    }
-    if (count) this.device.queue.writeBuffer(this.instanceBuffer, 0, data.buffer, data.byteOffset, count * 64);
+    this.instanceBuffer = this.writeInstances(this.instanceBuffer, data, count);
     return count * 64;
   }
 
-  readyTexture(entry, srgb) {
-    if (entry && entry.status === 'ready' && !entry.gpu) entry.gpu = this.createTexture(entry.pixels, srgb);
-    return entry && entry.gpu ? entry.gpu : null;
+  writeInstances(old, data, count) {
+    const bytes = Math.max(64, count * 64);
+    let buffer = old;
+    if (!old || old.size < bytes) {
+      if (old) old.destroy();
+      buffer = this.device.createBuffer({ size: pow2(bytes, 64 * 256), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    }
+    if (count) this.device.queue.writeBuffer(buffer, 0, data.buffer, data.byteOffset, count * 64);
+    return buffer;
   }
 
-  materialEntries(buffer, map, normal, mr, occlusion, emissive) {
-    return [
-      { binding: 0, resource: { buffer } },
-      { binding: 1, resource: this.sampler },
-      { binding: 2, resource: map.view },
-      { binding: 3, resource: normal.view },
-      { binding: 4, resource: mr.view },
-      { binding: 5, resource: occlusion.view },
-      { binding: 6, resource: emissive.view },
-    ];
+  materialGroup(buffer, textures) {
+    return this.device.createBindGroup({
+      layout: this.materialLayout,
+      entries: [
+        { binding: 0, resource: { buffer } },
+        { binding: 1, resource: this.sampler },
+        ...MATERIAL_TEXTURES.map((t, i) => ({ binding: 2 + i, resource: (textures[i] || (t.flat ? this.flatNormalTex : this.whiteTex)).view })),
+      ],
+    });
   }
 
+  /**
+   * Uniform buffer and textures of a material. A double-sided geometry with a single-sided
+   * material has a second one.
+   */
   materialBinding(material, textures, doubleSided) {
-    const id = doubleSided ? 'ds' : 'ss';
-    let rec = this.materialBindings.get(material);
-    if (!rec) {
-      rec = {};
-      this.materialBindings.set(material, rec);
-    }
-    const mapGpu = this.readyTexture(material.map ? textures.get(material.map, 'color') : null, true);
-    const nrmGpu = this.readyTexture(material.normalMap ? textures.get(material.normalMap, 'normal') : null, false);
-    const mrGpu = this.readyTexture(material.metallicRoughnessMap ? textures.get(material.metallicRoughnessMap, 'linear') : null, false);
-    const occGpu = this.readyTexture(material.occlusionMap ? textures.get(material.occlusionMap, 'linear') : null, false);
-    const emGpu = this.readyTexture(material.emissiveMap ? textures.get(material.emissiveMap, 'color') : null, true);
-    const hasMap = !!mapGpu;
-    const hasNormalMap = !!nrmGpu;
-    const hasMrMap = !!mrGpu;
-    const hasOcclusionMap = !!occGpu;
-    const hasEmissiveMap = !!emGpu;
-    const key = `${hasMap}|${hasNormalMap}|${hasMrMap}|${hasOcclusionMap}|${hasEmissiveMap}`;
-    let b = rec[id];
-    if (!b || b.key !== key) {
-      if (b) b.buffer.destroy();
-      packMaterial(this.matData, material, { hasMap, hasNormalMap, hasMrMap, hasOcclusionMap, hasEmissiveMap, doubleSided: doubleSided || material.doubleSided });
-      const buffer = this.device.createBuffer({ size: MATERIAL_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      this.device.queue.writeBuffer(buffer, 0, this.matData);
-      const bindGroup = this.device.createBindGroup({
-        layout: this.materialLayout,
-        entries: this.materialEntries(buffer, mapGpu || this.whiteTex, nrmGpu || this.flatNormalTex, mrGpu || this.whiteTex, occGpu || this.whiteTex, emGpu || this.whiteTex),
-      });
-      b = rec[id] = { key, buffer, bindGroup, flags: this.matData[10] };
-    }
-    return b;
+    let record = this.materialBindings.get(material);
+    if (!record) this.materialBindings.set(material, (record = {}));
+    const side = doubleSided || material.doubleSided ? 'double' : 'single';
+    const ready = readyTextures(material, textures, (pixels, srgb) => this.createTexture(pixels, srgb));
+    const old = record[side];
+    if (old && old.key === ready.key) return old;
+    if (old) old.buffer.destroy();
+    packMaterial(this.matData, material, { ...ready.has, doubleSided: side === 'double' });
+    const buffer = this.materialBuffer();
+    record[side] = { key: ready.key, buffer, bindGroup: this.materialGroup(buffer, ready.list), flags: this.matData[10] };
+    return record[side];
+  }
+
+  /** A uniform buffer with what matData holds. */
+  materialBuffer() {
+    const buffer = this.device.createBuffer({ size: MATERIAL_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.device.queue.writeBuffer(buffer, 0, this.matData);
+    return buffer;
   }
 
   overlayBinding(name, rgba) {
     let b = this.overlayBindings.get(name);
     if (b) return b;
     packOverlay(this.matData, rgba);
-    const buffer = this.device.createBuffer({ size: MATERIAL_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.device.queue.writeBuffer(buffer, 0, this.matData);
-    b = this.device.createBindGroup({
-      layout: this.materialLayout,
-      entries: this.materialEntries(buffer, this.whiteTex, this.flatNormalTex, this.whiteTex, this.whiteTex, this.whiteTex),
-    });
+    b = this.materialGroup(this.materialBuffer(), []);
     this.overlayBindings.set(name, b);
     return b;
   }
@@ -422,7 +534,7 @@ export class WebGPUBackend {
     return {
       msaaSamples: SAMPLE_COUNT,
       anisotropy: 8,
-      maxTextureSize: this.device ? this.device.limits.maxTextureDimension2D : 0,
+      maxTextureSize: this.maxTextureSize || 0,
       colorSpace: 'srgb',
     };
   }
@@ -434,13 +546,42 @@ export class WebGPUBackend {
     }
   }
 
+  /** Draw the cascades that changed (shadows.js). */
+  encodeShadows(encoder, { size, cascades }) {
+    this.ensureShadowMap(size);
+    cascades.forEach(({ draw, viewProj }, i) => {
+      if (!draw) return;
+      this.shadowInstances[i] = this.writeInstances(this.shadowInstances[i], draw.instanceData, draw.instanceCount);
+      this.device.queue.writeBuffer(this.lightBuffers[i], 0, viewProj);
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: this.shadowMap.layers[i], depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      });
+      pass.setBindGroup(0, this.lightGroups[i]);
+      const drawing = this.beginDrawing(pass, this.shadowInstances[i]);
+      drawing.setPipeline(this.shadowPipeline());
+      for (const b of draw.batches) drawing.draw(b);
+      pass.end();
+    });
+  }
+
+  beginDrawing(pass, instances) {
+    pass.setVertexBuffer(0, this.vertexBuffer);
+    pass.setIndexBuffer(this.indexBuffer, 'uint32');
+    pass.setVertexBuffer(1, instances);
+    return new DrawPass(pass);
+  }
+
+  /** @param {object} ctx {background:[r,g,b], textures, overlayColors, cubeRange, shadows} */
   render(draw, frameData, ctx) {
     if (this.lost) return;
-    const d = this.device;
+    this.restarts = 0;
+    const { queue } = this.device;
     this.ensureTargets();
-    d.queue.writeBuffer(this.frameBuffer, 0, frameData.buffer, frameData.byteOffset, frameData.byteLength);
+    queue.writeBuffer(this.frameBuffer, 0, frameData.buffer, frameData.byteOffset, frameData.byteLength);
     this.uploadInstances(draw.instanceData, draw.instanceCount);
-    const encoder = d.createCommandEncoder();
+    const encoder = this.device.createCommandEncoder();
+    if (ctx.shadows) this.encodeShadows(encoder, ctx.shadows);
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
@@ -454,69 +595,53 @@ export class WebGPUBackend {
       depthStencilAttachment: { view: this.depthView, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
     });
     pass.setBindGroup(0, this.frameBindGroup);
-    if (this.vertexBuffer) {
-      pass.setVertexBuffer(0, this.vertexBuffer);
-      pass.setIndexBuffer(this.indexBuffer, 'uint32');
-    }
-    pass.setVertexBuffer(1, this.instanceBuffer);
-    let currentPipeline = null;
-    const setPipe = (p) => {
-      if (p !== currentPipeline) {
-        pass.setPipeline(p);
-        currentPipeline = p;
-      }
-    };
-    if (this.vertexBuffer) {
-      let boundGroup = null;
-      const lights = lightTypes(frameData);
-      // depth pre-pass (frame-builder.js depthPrepass): the opaque surfaces'
-      // depth with the colour pass's culling, so the colour pass shades each
-      // pixel once and draws the same picture
-      if (draw.depthPrepass) {
-        for (const b of draw.batches) {
-          if (!b.prepass) continue;
-          setPipe(this.depthPipeline(b.doubleSided ? 'none' : 'back', b.mirrored ? 'cw' : 'ccw'));
-          pass.drawIndexed(b.range.indexCount, b.count, b.range.firstIndex, 0, b.firstInstance);
-        }
-      }
-      for (const b of draw.batches) {
-        const lines = b.kind === 'lines';
-        const binding = this.materialBinding(b.material, ctx.textures, b.doubleSided && !b.material.doubleSided);
-        const pipe = lines
-          ? this.pipeline('lines', { blend: b.transparent, depthWrite: !b.transparent })
-          : this.pipeline('mesh', {
-              cull: b.doubleSided ? 'none' : 'back',
-              frontFace: b.mirrored ? 'cw' : 'ccw',
-              blend: b.transparent,
-              depthWrite: !b.transparent,
-              flags: binding.flags,
-              lights,
-            });
-        setPipe(pipe);
-        const group = binding.bindGroup;
-        if (group !== boundGroup) {
-          pass.setBindGroup(1, group);
-          boundGroup = group;
-        }
-        pass.drawIndexed(b.range.indexCount, b.count, b.range.firstIndex, 0, b.firstInstance);
-      }
-      const ov = draw.overlays;
-      const drawLines = (kind, name, color, list, depthCompare = 'less-equal') => {
-        if (!list.length) return;
-        setPipe(this.pipeline(kind, { blend: true, depthWrite: false, depthCompare }));
-        pass.setBindGroup(1, this.overlayBinding(name, color));
-        for (const o of list) pass.drawIndexed(o.range.indexCount, o.count, o.range.firstIndex, 0, o.firstInstance);
-      };
-      drawLines('lines', 'wireframe', ctx.overlayColors.wireframe, ov.wireframe);
-      drawLines('normals', 'normals', ctx.overlayColors.normals, ov.normals);
-      if (ov.bbox && ov.bbox.count) drawLines('lines', 'bbox', ctx.overlayColors.bbox, [{ ...ov.bbox, range: ctx.cubeRange }]);
-      if (ov.selection && ov.selection.count) drawLines('lines', 'selection', ctx.overlayColors.selection, [{ ...ov.selection, range: ctx.cubeRange }], 'always');
-    }
+    const drawing = this.beginDrawing(pass, this.instanceBuffer);
+    if (draw.depthPrepass) this.drawDepth(draw.batches, drawing);
+    this.drawSurfaces(draw.batches, lightTypes(frameData), ctx.textures, drawing);
+    this.drawOverlays(draw.overlays, ctx, drawing);
     pass.end();
     const copied = this.present === 'readback' && this.readback(encoder);
-    d.queue.submit([encoder.finish()]);
+    queue.submit([encoder.finish()]);
     if (copied) this.startReadback();
     this.lastFrameCopied = copied;
+  }
+
+  /**
+   * Depth pre-pass (frame-builder.js depthPrepass): the opaque surfaces' depth with the colour
+   * pass's culling, so the colour pass shades each pixel once and draws the same picture.
+   */
+  drawDepth(batches, drawing) {
+    for (const b of batches) {
+      if (!b.prepass) continue;
+      drawing.setPipeline(this.depthPipeline(cullOf(b)));
+      drawing.draw(b);
+    }
+  }
+
+  /** The colour pass. Batches arrive sorted by pipeline state, then material. */
+  drawSurfaces(batches, lights, textures, drawing) {
+    for (const b of batches) {
+      const binding = this.materialBinding(b.material, textures, b.doubleSided);
+      const blend = b.transparent;
+      drawing.setPipeline(b.kind === 'lines' ? this.linePipeline({ blend }) : this.meshPipeline({ ...cullOf(b), blend, flags: binding.flags, lights }));
+      drawing.setMaterial(binding.bindGroup);
+      drawing.draw(b);
+    }
+  }
+
+  /** Wireframe, normals, bounding boxes and the selection, on top of the scene. */
+  drawOverlays({ wireframe, normals, bbox, selection }, { overlayColors, cubeRange }, drawing) {
+    const boxes = (overlay) => (overlay && overlay.count ? [{ ...overlay, range: cubeRange }] : []);
+    const lines = (name, list, options) => {
+      if (!list.length) return;
+      drawing.setPipeline(this.linePipeline({ blend: true, ...options }));
+      drawing.setMaterial(this.overlayBinding(name, overlayColors[name]));
+      for (const o of list) drawing.draw(o);
+    };
+    lines('wireframe', wireframe);
+    lines('normals', normals, { entry: 'vs_normals' });
+    lines('bbox', boxes(bbox));
+    lines('selection', boxes(selection), { depthCompare: 'always' });
   }
 
   async finish() {
@@ -534,11 +659,9 @@ export class WebGPUBackend {
   }
 
   dispose() {
+    this.disposed = true;
     if (!this.device) return;
-    for (const b of [this.vertexBuffer, this.indexBuffer, this.instanceBuffer, this.frameBuffer]) if (b) b.destroy();
-    for (const rec of this.materialBindings.values()) for (const b of Object.values(rec)) b.buffer.destroy();
-    if (this.msaa) this.msaa.destroy();
-    if (this.depth) this.depth.destroy();
+    // destroying the device frees everything made with it
     this.device.destroy();
   }
 }

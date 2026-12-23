@@ -7,12 +7,22 @@
 //   vec4 lightDir[16]   xyz = direction, w = range
 //   vec4 lightColor[16] rgb = color * intensity, w = cos(outer cone)
 //   vec4 lightExtra[16] x = cos(inner cone), yzw = hemisphere ground color
+//   mat4 shadowMatrix[3] world to shadow map coordinates; vec4 shadowInfo(cascades, map size,
+//   world size of a pixel per unit of distance, and the same at any distance);
+//   vec4 shadowTexel    world size of a texel in each cascade
+// The light that casts shadows has type 5 instead of 0.
 
 import { colorToLinear } from '../format/colors.js';
 
 export const MAX_LIGHTS = 16;
-export const FRAME_FLOATS = 48 + MAX_LIGHTS * 16;
+/** Shadow maps of the key light, nearest first (shadows.js). */
+export const MAX_CASCADES = 3;
+const SHADOW_OFFSET = 48 + MAX_LIGHTS * 16;
+export const FRAME_FLOATS = SHADOW_OFFSET + MAX_CASCADES * 16 + 8;
 export const FRAME_BYTES = FRAME_FLOATS * 4;
+
+/** Type of a directional light that casts shadows. */
+export const LIGHT_SHADOWED = 5;
 
 const TYPE_CODE = { directional: 0, point: 1, spot: 2, ambient: 3, hemisphere: 4 };
 
@@ -32,7 +42,7 @@ function norm(v) {
 /**
  * @returns {{data: Float32Array, lightCount: number, truncated: number}}
  */
-export function packFrameUniforms(out, { viewProj, view, cameraPos, time, environment, lights, normalLength = 0.1, lineBias = 0.0015, viewportHeight = 1 }) {
+export function packFrameUniforms(out, { viewProj, view, cameraPos, time, environment, lights, normalLength = 0.1, lineBias = 0.0015, viewportHeight = 1, shadows = null }) {
   out.fill(0);
   out.set(viewProj, 0);
   out.set(view, 16);
@@ -80,7 +90,18 @@ export function packFrameUniforms(out, { viewProj, view, cameraPos, time, enviro
     out[e + 2] = l.ground ? l.ground[1] : 0;
     out[e + 3] = l.ground ? l.ground[2] : 0;
   }
+  if (shadows) packShadows(out, shadows);
   return { data: out, lightCount: count, truncated: Math.max(0, list.length - MAX_LIGHTS), usedDefaults: !(lights && lights.length) };
+}
+
+function packShadows(out, { light, size, cascades, pixel, orthographic }) {
+  out[48 + light * 4 + 3] = LIGHT_SHADOWED;
+  cascades.forEach((c, i) => out.set(c.sample, SHADOW_OFFSET + i * 16));
+  const info = SHADOW_OFFSET + MAX_CASCADES * 16;
+  out[info] = cascades.length;
+  out[info + 1] = size;
+  out[info + (orthographic ? 3 : 2)] = pixel;
+  cascades.forEach((c, i) => (out[info + 4 + i] = c.texel));
 }
 
 /**

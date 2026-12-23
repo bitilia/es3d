@@ -1,9 +1,6 @@
-// The ES3D abstract syntax tree.
-//
-// Every surface syntax (markup, compact, JSON, binary) produces the same tree of
-// Element / Comment nodes. Attribute values stay as raw strings in the AST so a
-// document can be round-tripped losslessly; typed values are attached by the
-// validator in `element.values` (keyed by canonical attribute name).
+// The ES3D syntax tree. Markup, compact, JSON and binary all give the same Element and
+// Comment nodes. Attributes stay raw strings, so a document round-trips losslessly; the
+// validator adds typed values in `element.values`, by canonical name.
 
 export class Attr {
   constructor(name, value, nameStart = -1, nameEnd = -1, valueStart = -1, valueEnd = -1, quote = '"') {
@@ -22,10 +19,9 @@ export class Attr {
 }
 
 /**
- * Attribute whose typed value is known and whose text is produced on demand
- * (binary decoding of large arrays: formatting a mesh as text only to parse
- * it again would dominate the load time). Assigning a new text value drops
- * the typed value.
+ * Attribute whose typed value is known and whose text is made on demand: formatting a binary mesh
+ * as text only to parse it again would dominate loading. Assigning a new text drops the typed
+ * value.
  */
 export class LazyAttr extends Attr {
   constructor(name, typed, format) {

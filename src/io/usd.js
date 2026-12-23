@@ -1,54 +1,31 @@
-// USD ASCII, as read by OpenUSD's USDA parser.
+// USD ASCII (`#usda 1.0`), as OpenUSD's parser reads it. A USDC file would be smaller,
+// but cannot be written correctly without the OpenUSD library, which does not run in a
+// browser.
 //
-// Specification: Universal Scene Description, schema version used by OpenUSD
-// 24.x (the crate magic and the composition rules are stable back to the 1.0
-// documents). This module writes `#usda 1.0`. USDC is smaller and is accepted
-// by stock USD readers, but a correct crate cannot be produced without the
-// OpenUSD library, and that library cannot run in the browser. USDA is the
-// encoding a stock reader accepts without it. The size comparison should say
-// so: a USDC file of the same scene would be smaller.
+// Stage: upAxis "Y". metersPerUnit is always written; its fallback 0.01 would turn
+// metres into centimetres.
 //
-// Stage: upAxis = "Y" (ES3D is Y-up). metersPerUnit is always written;
-// the fallback is 0.01, which would silently turn metres into centimetres.
-// metres → 1, centimetres → 0.01, millimetres → 0.001, kilometres → 1000,
-// inches → 0.0254, feet → 0.3048.
+// Prims (UsdGeom): Cube.size is one edge, so another box is a Cube of size 1 plus a
+// scale. Cylinder, Cone, Capsule and Plane default to axis "Z", so axis is always
+// written. A frustum is a mesh. Capsule.height leaves out the hemispheres: h − 2r.
+// extent is the local bound and goes with every size. Meshes are "rightHanded" with
+// subdivisionScheme "none".
 //
-// Prims (UsdGeom):
-//   Cube.size is one edge length, default 2, so the cube extends ±size/2.
-//   A box that is not a cube is a Cube of size 1 (extent ±0.5, the ES3D unit
-//   cube) plus a scale.
-//   Sphere.radius defaults to 1.
-//   Cylinder, Cone, Capsule and Plane default to axis "Z"; ES3D axes are Y,
-//   so axis is always written. Cylinder has one radius (a frustum is a mesh).
-//   Cone's apex is along +axis and its base is at the negative end.
-//   Capsule.height is the cylindrical portion only. ES3D height includes the
-//   hemispheres, so the written height is h − 2r.
-//   Plane axis "Y": width runs along X and length along Z (UsdGeomPlane).
-//   The plane is double-sided by default.
-//   Extent is the local bound, excluding the prim's own transform, and is
-//   written whenever a size is written.
-//   Mesh subdivisionScheme = "none", orientation = "rightHanded" (counter-clockwise).
+// Transforms: xformOpOrder is translate, rotate, scale. A matrix4d is for row vectors,
+// with the translation in the last row.
 //
-// Transforms (UsdGeomXformable): xformOpOrder lists the least-local op first.
-// The documented TRS order is translate, rotate, scale, so a column vector
-// sees scale, then rotation, then translation. A matrix4d is stored for row
-// vectors (p' = p · M): the translation is the last row.
+// Materials are UsdPreviewSurface with a linear diffuseColor. There is no unlit preview
+// shader, so an unlit material is written as diffuse and noted. Lights and cameras are
+// only counted in the notes.
 //
-// Materials: UsdPreviewSurface. diffuseColor is linear. There is no unlit
-// preview shader; an unlit material is written as a diffuse colour and noted.
-// Lights and cameras are counted in the notes and left out. This module does
-// not write UsdLux lights or UsdGeomCamera.
-//
-// Reuse: a geometry used more than once is a prototype under an invisible
-// Xform, referenced by the instances. Repeat and scatter become a
-// PointInstancer (prototypes, protoIndices, positions, orientations as
-// quatf real-first, scales). A copy whose transform shears is an ordinary
-// Xform with a matrix4d instead.
+// Reuse: a geometry used more than once is a prototype under an invisible Xform. Repeat
+// and scatter become a PointInstancer; a copy that shears is an Xform with a matrix4d.
 
 import * as mat4 from '../math/mat4.js';
 import { matrixToTransformString } from '../transform/transform.js';
 import { colorToShortHex } from '../format/colors.js';
-import { n, trsOf, usdRows, metresPerUnit } from './text-encode.js';
+import { DIGITS, n, trsOf, usdRows, metresPerUnit } from './text-encode.js';
+import { intList, pointList } from './text-writer.js';
 import { repeatCopies, scatterCopies, paint } from './export-model.js';
 
 function vec3(v) {
@@ -60,9 +37,7 @@ function extent(min, max) {
 }
 
 function pointsOf(flat) {
-  const parts = [];
-  for (let i = 0; i < flat.length; i += 3) parts.push(vec3([flat[i], flat[i + 1], flat[i + 2]]));
-  return parts.join(', ');
+  return pointList(flat, DIGITS, '(', ')');
 }
 
 function matrixText(m) {
@@ -357,18 +332,13 @@ function indent(text, spaces) {
 function meshBody(mesh, doubleSided) {
   if (!mesh) return `uniform token subdivisionScheme = "none"\n`;
   if (mesh.kind === 'lines') {
-    const counts = [];
-    const idx = [];
-    for (let i = 0; i < mesh.indices.length; i += 2) {
-      counts.push(2);
-      idx.push(mesh.indices[i], mesh.indices[i + 1]);
-    }
+    const counts = new Array(mesh.indices.length / 2).fill(2);
     return `int[] curveVertexCounts = [${counts.join(', ')}]\npoint3f[] points = [${pointsOf(mesh.positions)}]\nuniform token type = "linear"\nfloat3[] extent = ${boundsOf(mesh.positions)}\n`;
   }
   const counts = new Array(mesh.indices.length / 3).fill(3);
   const normals = mesh.normals ? `normal3f[] normals = [${pointsOf(mesh.normals)}]\nuniform token normals:interpolation = "vertex"\n` : '';
   const side = doubleSided ? 'uniform bool doubleSided = 1\n' : '';
-  return `int[] faceVertexCounts = [${counts.join(', ')}]\nint[] faceVertexIndices = [${Array.from(mesh.indices).join(', ')}]\npoint3f[] points = [${pointsOf(mesh.positions)}]\n${normals}${side}uniform token subdivisionScheme = "none"\nuniform token orientation = "rightHanded"\nfloat3[] extent = ${boundsOf(mesh.positions)}\n`;
+  return `int[] faceVertexCounts = [${counts.join(', ')}]\nint[] faceVertexIndices = [${intList(mesh.indices, ', ')}]\npoint3f[] points = [${pointsOf(mesh.positions)}]\n${normals}${side}uniform token subdivisionScheme = "none"\nuniform token orientation = "rightHanded"\nfloat3[] extent = ${boundsOf(mesh.positions)}\n`;
 }
 
 function firstShape(node) {
@@ -381,12 +351,13 @@ function firstShape(node) {
   return null;
 }
 
+/** metersPerUnit of a stage that does not say. */
+const FALLBACK_METRES = 0.01;
+
 /**
- * Read the USDA this module writes: Cube, Sphere, Cylinder, Cone, Capsule,
- * Plane, Mesh, references to prototypes, and PointInstancer copies.
- * Transforms are translate, scale and matrix4d (row-vector, translation in the
- * last row, which is how usdRows lays a column-major matrix out).
- * Crate files are rejected by the caller.
+ * Read the USDA this module writes: the UsdGeom solids, Mesh, references to prototypes and
+ * PointInstancer copies. Transforms are translate, scale and matrix4d (row vectors, see usdRows).
+ * The caller rejects crate files.
  * @returns {{text: string, notes: string[]}}
  */
 export function importUSD(text) {
@@ -394,8 +365,8 @@ export function importUSD(text) {
   const src = String(text).replace(/^\uFEFF/, '');
   if (!/^\s*#usda\b/.test(src)) notes.push('The file does not start with #usda; it was read as USDA anyway.');
   const meters = /metersPerUnit\s*=\s*([0-9.eE+-]+)/.exec(src);
-  const unit = unitFromMetres(meters ? Number(meters[1]) : 1);
-  if (!meters) notes.push('metersPerUnit was missing; USD defaults to centimetres, and this file was read as metres.');
+  const unit = unitFromMetres(meters ? Number(meters[1]) : FALLBACK_METRES);
+  if (!meters) notes.push('metersPerUnit was missing, so the file was read in centimetres, the USD default.');
   const world = blockNamed(src, 'Xform', 'World') || src;
   const lib = new Map();
   const materials = new Map();
@@ -507,7 +478,7 @@ function emitInstancer(prim, lib, materials, paint, notes, parent) {
   const names = [...prim.body.matchAll(/<([^>]+)>/g)].map((m) => m[1].split('/').pop());
   const rel = /prototypes\s*=\s*\[([^\]]*)\]/.exec(prim.body);
   const protoNames = rel ? [...rel[1].matchAll(/<([^>]+)>/g)].map((m) => m[1].split('/').pop()) : names;
-  const indices = intList(prim.body, 'protoIndices');
+  const indices = intsNamed(prim.body, 'protoIndices');
   const positions = tupleList(prim.body, 'positions');
   const orients = tupleList(prim.body, 'orientations');
   const scales = tupleList(prim.body, 'scales');
@@ -554,8 +525,8 @@ function gprimTag(prim, notes, matrix, style) {
 
 function meshTag(prim, notes, matrix, style) {
   const points = tupleList(prim.body, 'points');
-  const counts = intList(prim.body, 'faceVertexCounts');
-  const indices = intList(prim.body, 'faceVertexIndices');
+  const counts = intsNamed(prim.body, 'faceVertexCounts');
+  const indices = intsNamed(prim.body, 'faceVertexIndices');
   if (!points.length || !indices.length) { notes.push(`Mesh ${prim.name} had no points.`); return ''; }
   const left = /orientation\s*=\s*"leftHanded"/.test(prim.body);
   const tris = [];
@@ -647,7 +618,7 @@ function tupleList(body, name) {
   return out;
 }
 
-function intList(body, name) {
+function intsNamed(body, name) {
   const hit = new RegExp(`${name}\\s*=\\s*\\[([^\\]]*)\\]`).exec(body);
   if (!hit) return [];
   return hit[1].split(/[\s,]+/).filter(Boolean).map(Number).filter((v) => Number.isFinite(v));

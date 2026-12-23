@@ -3,17 +3,15 @@
 //
 //   npm run stage:prepare
 //
-// 1. packs the package exactly as `npm publish` would (the "files" list);
-// 2. unpacks it into staging/package/ and replaces the repository README with
-//    the package README (npm/README.md), which is what npmjs.com shows;
-// 3. checks it: no personal or private data, no secrets, every import resolves;
-// 4. packs staging/package/ again into staging/<name>-<version>.tgz, the exact
-//    tarball `npm stage publish` will send from that folder.
+// 1. packs the package as `npm publish` would;
+// 2. unpacks it into staging/package/ with the package README (npm/README.md);
+// 3. checks it: no private data, no secrets, every import resolves;
+// 4. packs that folder again into staging/<name>-<version>.tgz.
 //
-// Staging itself is a separate, deliberate step (see staging/REVIEW.md):
+// Publishing is a separate step (staging/REVIEW.md). It needs an npm login with 2FA and
+// npm 11.15 or newer:
+//
 //   cd staging/package && npm stage publish
-// It needs an npm login with 2FA and npm 11.15 or newer. Nothing here logs in
-// or publishes.
 
 import fs from 'node:fs';
 import path from 'node:path';

@@ -1,9 +1,9 @@
-// The modeller's inspector: every attribute of one element, read from the
-// schema, so each element and each attribute of the format can be edited.
-// Values are kept as written; the validator judges them and its messages
-// are shown above the fields.
+// Build's inspector: every attribute of one element, read from the schema. Values are
+// kept as written; the validator judges them, and its messages are shown above the
+// fields.
 
 import { h, clear } from '../ui/dom.js';
+import { icon, iconButton } from '../ui/icons.js';
 import { elementSpec } from '../format/schema.js';
 import { formatAttrValue } from '../format/serializer.js';
 import { parseColor, colorToHex } from '../format/colors.js';
@@ -74,7 +74,7 @@ function widget(name, attr, spec, raw, refs, set) {
  * @param {{material?: string[], path?: string[], node?: string[]}} [o.refs] ids to offer for references
  * @param {(attr: string, raw: string|null) => void} o.onSet
  * @param {(text: string) => void} [o.onText]
- * @param {{label: string, title?: string, danger?: boolean, onClick: () => void}[]} [o.actions]
+ * @param {{label?: string, icon?: string, title?: string, danger?: boolean, onClick: () => void}[]} [o.actions]
  */
 export function renderInspector(container, o) {
   clear(container);
@@ -85,7 +85,7 @@ export function renderInspector(container, o) {
       'div',
       { class: 'insp-head' },
       h('div', {}, h('strong', {}, o.heading || `<${o.name}>`), h('div', { class: 'note' }, spec.desc)),
-      h('div', { class: 'insp-actions' }, (o.actions || []).map((a) => h('button', { class: `small${a.danger ? ' danger' : ''}`, title: a.title || '', onclick: a.onClick }, a.label))),
+      h('div', { class: 'insp-actions' }, (o.actions || []).map((a) => h('button', { class: `small${a.danger ? ' danger' : ''}`, title: a.title || '', 'aria-label': a.icon ? a.title : null, onclick: a.onClick }, a.icon ? icon(a.icon) : a.label))),
     ),
   );
   for (const d of o.diagnostics || []) {
@@ -111,7 +111,7 @@ export function renderInspector(container, o) {
         { class: `insp-row${raw !== undefined ? ' set' : ''}`, title: aspec.desc },
         h('span', { class: 'insp-name' }, attr, aspec.required ? h('b', { title: 'Required' }, '*') : null),
         widget(o.name, attr, aspec, raw, o.refs || {}, o.onSet),
-        raw !== undefined ? h('button', { type: 'button', class: 'icon', title: `Remove ${attr} (use the default)`, onclick: (e) => (e.preventDefault(), o.onSet(attr, null)) }, '×') : h('span'),
+        raw !== undefined ? iconButton('close', `Remove ${attr} (use the default)`, (e) => (e.preventDefault(), o.onSet(attr, null))) : h('span'),
       ),
     );
   }

@@ -1,6 +1,5 @@
-// How the site states a file size: the ES3D file and its gzipped size. The
-// site plugin uses it to write the recorded sizes (docs/site/sizes.json, from
-// `npm run sizes`) into pages, so every page says it the same way.
+// How the site states a file size: the ES3D file and its gzipped size, from
+// docs/site/sizes.json, the same way on every page.
 
 // A no-break space keeps a number and its unit on one line wherever a size wraps.
 const NBSP = ' ';

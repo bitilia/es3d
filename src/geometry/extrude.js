@@ -1,9 +1,6 @@
-// Flat fills and extrusions of 2D regions.
-//
-// extrude: caps are the triangulated regions (front at z = depth facing +Z,
-// back at z = 0 facing -Z); side walls follow the contours where the fill
-// state changes. An optional quarter-circle bevel insets the caps by `bevel`
-// so the silhouette of the 2D path is kept at the widest point.
+// Flat fills and extrusions of 2D regions. The caps are the triangulated regions, front
+// at z = depth and back at z = 0; walls follow the contours where the fill changes. A
+// quarter-circle bevel insets the caps, so the outline is kept at the widest point.
 
 import { Mesh, MeshBuilder } from './mesh.js';
 import { triangulateRegion } from '../path/shapes.js';

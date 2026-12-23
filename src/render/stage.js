@@ -3,39 +3,21 @@
 //   const stage = await createStage(canvas, { scroll: document.querySelector('#tour') });
 //   stage.show(source);
 //
-// It compiles the document, draws it with the renderer, and handles what a
-// page needs around that:
+// - Draws only when something visible changed, and not while scrolled away.
+// - Applies the document's <controls>: limits, collision, no dragging, or a
+//   camera driven by page scroll (see ScrollTimeline). The meshes a scroll path
+//   needs are built while the browser is idle.
+// - Keeps geometry between documents (a new colour re-tessellates nothing) and
+//   between visits (IndexedDB, src/cache/geometry-store.js).
+// - Shows fragments, whole documents inside this one (scene/fragments.js),
+//   within changeBudget milliseconds per frame.
+// - Compiles off the main thread: prepare() uses a worker started from this same
+//   file (render/compile-worker.js).
 //
-// - Draws only when something visible changed (camera, animation, size, a
-//   texture arriving), and not at all while the canvas is scrolled away.
-// - Applies the document's <controls>: orbit limits, collision with the scene,
-//   no dragging (mode="none") or a camera driven by page scroll (mode="scroll").
-// - Drives timeline="scroll" animations from the scroll position of a page
-//   section (see ScrollTimeline), and builds the meshes the scroll path will
-//   need while the browser is idle, so scrolling does not stutter later.
-// - Keeps geometry between documents: show() reuses the previous document's
-//   geometry cache, so swapping a colour re-tessellates and re-uploads nothing.
-// - Keeps geometry between visits: the meshes a document's shapes produced
-//   are stored in the browser (IndexedDB, src/cache/geometry-store.js) once
-//   the page is idle, and read back instead of tessellated on the next visit.
-// - Shows fragments: stage.add(source) puts a whole other document into the
-//   scene (a map tile, a room, a route), and only that document is compiled
-//   when it is added, replaced or removed (scene/fragments.js). Changes are
-//   applied in the frame loop within changeBudget milliseconds per frame.
-// - Compiles off the main thread: stage.prepare(source) compiles in a worker
-//   started from this same file (render/compile-worker.js), and add() or
-//   show() of the result takes about a millisecond here.
-//
-// Until a page calls add(), show() does exactly what it did before fragments
-// existed: the host's scene is handed to the renderer as it is.
-//
-// Reduced motion (prefers-reduced-motion) stops clock animations and the
-// automatic orbit; scroll-driven cameras jump between stops. stage.reducedMotion
-// reads that preference on each access, and the clock checks it every frame.
-//
-// clock: 'always' advances time even when the document has no <animate>.
-// background: true selects that clock and leaves the camera still, for a
-// page that moves shapes itself with stage.setTransform(id, matrix).
+// Until a page calls add(), the host's scene goes to the renderer as it is.
+// prefers-reduced-motion stops clock animations and the automatic orbit; a
+// scroll-driven camera jumps between stops. clock: 'always' runs the clock without an
+// <animate>; background: true does that and holds the camera still.
 
 // first: in the compiler worker it keeps messages that arrive while the modules load
 import './worker-boot.js';
@@ -114,6 +96,7 @@ const waitAtMost = (promise, ms) => Promise.race([promise, new Promise((resolve)
  * @param {boolean} [opts.interactive=true] false: no dragging, whatever the document says
  * @param {HTMLElement} [opts.scroll] section whose scroll position drives timeline="scroll"
  *   animations (default: the whole page)
+ * @param {boolean} [opts.shadows=false] the brightest directional light casts shadows
  * @param {string} [opts.backend] 'auto' | 'webgpu' | 'webgl2'
  * @param {'canvas'|'readback'} [opts.present] WebGPU: 'readback' copies each frame into a 2D canvas
  *   (headless browsers, which do not show WebGPU canvases)
@@ -133,6 +116,7 @@ export async function createStage(canvas, opts = {}) {
   const persist = persistGeometry(opts.geometryStore === false ? null : opts.geometryStore || openGeometryStore());
   const renderer = await createRenderer(canvas, { backend: opts.backend, present: opts.present });
   renderer.options.tessellationBudget = PROGRESSIVE_BUDGET_MS;
+  renderer.options.shadows = Boolean(opts.shadows);
   const target = renderer.canvas || canvas;
   const parent = target.parentElement;
   target.style.display = 'block';
@@ -439,13 +423,10 @@ export async function createStage(canvas, opts = {}) {
       return { ...state.stats };
     },
     /**
-     * Replace the local matrix of each element. An entry is `[id, matrix]`
-     * or `{id, matrix}`. The matrix is column-major, 16 numbers, the same
-     * layout as matrix(). Every matrix is stored first, then each affected
-     * part of the scene is walked once. The returned array has false for an
-     * id that is missing or drawn in more than one place (a shared
-     * definition, or a copy made by repeat or scatter). Ids are those of the
-     * stage's document; a fragment has fragment.setTransforms.
+     * Replace the local matrix of each element. An entry is `[id, matrix]` or `{id, matrix}`,
+     * column-major, 16 numbers. Every matrix is stored first, then each affected part is walked
+     * once. The result has false for an id that is missing or drawn in more than one place (a
+     * definition, or a repeat or scatter copy). Fragments have their own fragment.setTransforms.
      * @param {Array<[string, ArrayLike<number>]|{id: string, matrix: ArrayLike<number>}>} entries
      */
     setTransforms(entries) {
@@ -465,10 +446,9 @@ export async function createStage(canvas, opts = {}) {
       return applied;
     },
     /**
-     * Replace the local matrix of the element with this id. The matrix is
-     * column-major, 16 numbers, the same layout as matrix(). Returns false
-     * when the id is missing or that element is drawn in more than one place
-     * (a shared definition, or a copy made by repeat or scatter).
+     * Replace the local matrix of the element with this id (column-major, 16 numbers). False when
+     * the id is missing or drawn in more than one place (a definition, or a repeat or scatter
+     * copy).
      * @param {string} id
      * @param {ArrayLike<number>} matrix
      */
@@ -495,11 +475,9 @@ export async function createStage(canvas, opts = {}) {
       if (source instanceof Prepared) {
         ({ result, owner } = frags.fromPrepared(source, 'document'));
       } else {
-        // Reusing the cache keeps every mesh whose definition did not change
-        // (a new wrap or paint only changes materials), so nothing is re-tessellated
-        // and the renderer finds those meshes already on the GPU. Next to
-        // fragments the document builds as an owner of its own, so it does not
-        // evict theirs.
+        // Reusing the cache keeps every mesh whose definition did not change, so
+        // nothing is tessellated or uploaded again. Next to fragments the document is
+        // an owner of its own and does not evict theirs.
         owner = state.setMode ? frags.newOwner('document') : DOCUMENT;
         result = compile(source, { time: state.time, progress: state.progress, cache: state.cache, owner });
       }
@@ -600,45 +578,37 @@ export async function createStage(canvas, opts = {}) {
     },
   };
 
-  const frame = (now) => {
-    if (state.disposed) return;
-    requestAnimationFrame(frame);
-    const t0 = clock();
-    const dt = state.last ? Math.min(0.05, (now - state.last) / 1000) : 0;
-    state.last = now;
-    if (state.setMode) {
-      // fragments compile and place within the budget, also while off screen
-      if (frags.queue.length) {
-        const c = frags.applyQueued(state.changeBudget);
-        state.since.changeMs += c.changeMs;
-        state.since.compileMs += c.compileMs;
-      }
-      if (frags.takeChanged()) {
-        renderer.updateScene(frags.set);
-        configureScroll(false);
-        state.placedSinceDraw = true;
-        state.dirty = true;
-      }
+  /** Fragments compile and place within the budget, also while off screen. */
+  const applyFragments = () => {
+    if (frags.queue.length) {
+      const c = frags.applyQueued(state.changeBudget);
+      state.since.changeMs += c.changeMs;
+      state.since.compileMs += c.compileMs;
     }
-    const scene = drawScene();
-    if (!scene || !state.onScreen) return;
-    if (!state.width || !state.height) return;
+    if (frags.takeChanged()) {
+      renderer.updateScene(frags.set);
+      configureScroll(false);
+      state.placedSinceDraw = true;
+      state.dirty = true;
+    }
+  };
+
+  /** Turn the camera about its target. */
+  const autoOrbit = (dt) => {
+    const prev = controls.snapshot();
+    const dx = camera.position[0] - camera.target[0];
+    const dz = camera.position[2] - camera.target[2];
+    const a = state.orbitSpeed * dt;
+    const co = Math.cos(a);
+    const si = Math.sin(a);
+    camera.position[0] = camera.target[0] + dx * co - dz * si;
+    camera.position[2] = camera.target[2] + dx * si + dz * co;
+    controls.constrain(prev);
+  };
+
+  /** Bring animated matrices to the current time and progress. */
+  const animateScene = () => {
     const res = state.result;
-    const reduced = prefersReducedMotion();
-    if (clockAdvances(state, scene, reduced)) state.time += dt;
-    if (state.timeline && state.timeline.update(dt)) state.progress = state.timeline.value;
-    if (opts.onFrame) opts.onFrame(dt, api);
-    if (orbitAdvances(state, reduced)) {
-      const prev = controls.snapshot();
-      const dx = camera.position[0] - camera.target[0];
-      const dz = camera.position[2] - camera.target[2];
-      const a = state.orbitSpeed * dt;
-      const co = Math.cos(a);
-      const si = Math.sin(a);
-      camera.position[0] = camera.target[0] + dx * co - dz * si;
-      camera.position[2] = camera.target[2] + dx * si + dz * co;
-      controls.constrain(prev);
-    }
     if (res && res.graph && res.scene.dynamic.length && (state.time !== state.sceneTime || state.progress !== state.sceneProgress)) {
       updateDynamic(res.scene, res.graph, state.time, state.progress);
       state.sceneTime = state.time;
@@ -648,21 +618,19 @@ export async function createStage(canvas, opts = {}) {
       state.dirty = true;
     }
     if (state.setMode && frags.updateDynamic(state.time, state.progress)) state.dirty = true;
-    if (cameraMoved()) state.dirty = true;
+  };
+
+  /** A new pixel ratio, or GPU resources that had to be made again, need a redraw. */
+  const checkDevice = () => {
     const dpr = renderer.pixelRatio(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
-    if (dpr !== state.dpr) {
-      state.dpr = dpr;
-      state.dirty = true;
-    }
     const epoch = renderer.backend.resourceEpoch || 0;
-    if (epoch !== state.gpuEpoch) {
-      state.gpuEpoch = epoch;
-      state.dirty = true;
-    }
-    if (!state.dirty || (state.holdUntil && now < state.holdUntil)) {
-      settleWaiters();
-      return;
-    }
+    if (dpr === state.dpr && epoch === state.gpuEpoch) return;
+    state.dpr = dpr;
+    state.gpuEpoch = epoch;
+    state.dirty = true;
+  };
+
+  const draw = (t0) => {
     state.dirty = false;
     const generated = state.cache.stats.generateMs;
     const r0 = clock();
@@ -688,6 +656,26 @@ export async function createStage(canvas, opts = {}) {
     state.placedSinceDraw = false;
     state.framesDrawn++;
     s.frameMs = clock() - t0;
+  };
+
+  const frame = (now) => {
+    if (state.disposed) return;
+    requestAnimationFrame(frame);
+    const t0 = clock();
+    const dt = state.last ? Math.min(0.05, (now - state.last) / 1000) : 0;
+    state.last = now;
+    if (state.setMode) applyFragments();
+    const scene = drawScene();
+    if (!scene || !state.onScreen || !state.width || !state.height) return;
+    const reduced = prefersReducedMotion();
+    if (clockAdvances(state, scene, reduced)) state.time += dt;
+    if (state.timeline && state.timeline.update(dt)) state.progress = state.timeline.value;
+    if (opts.onFrame) opts.onFrame(dt, api);
+    if (orbitAdvances(state, reduced)) autoOrbit(dt);
+    animateScene();
+    if (cameraMoved()) state.dirty = true;
+    checkDevice();
+    if (state.dirty && !(state.holdUntil && now < state.holdUntil)) draw(t0);
     settleWaiters();
   };
   requestAnimationFrame(frame);

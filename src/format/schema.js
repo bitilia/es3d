@@ -1,9 +1,9 @@
-// The ES3D v1 schema: elements, attributes, value types, defaults, aliases and
-// cross-attribute rules. The validator, the serializer (short aliases), the
-// inspector (editable fields) and the specification generator all read this table.
+// The ES3D v1 schema: elements, attributes, types, defaults, aliases and rules across
+// attributes. The validator, serializer, inspector and reference generator all read
+// this table.
 //
-// Design rule: every primitive's default size fits in the unit cube centred at
-// the origin, so <box/>, <sphere/>, <cylinder/> ... are all visible and comparable.
+// Every primitive's default size fits the unit cube at the origin, so <box/>,
+// <sphere/>, <cylinder/> ... are all visible and comparable.
 
 import { MAX_COPIES } from './limits.js';
 
@@ -52,6 +52,59 @@ export const SHAPES = [
 ];
 export const CONTAINERS = ['group', 'repeat', 'scatter', 'lod'];
 export const SCENE_NODES = [...SHAPES, ...CONTAINERS, 'use', 'light', 'camera', 'material'];
+
+/** Which attributes of <animate> go together. */
+function checkAnimateSources(v, err, given) {
+  const sources = ['to', 'values', 'along'].filter((k) => given(k));
+  if (!sources.length) err(null, 'animate needs to="…", values="…" or along="…".', 'E_MISSING_ATTRIBUTE');
+  else if (sources.length > 1) err(sources[1], `Give only one of to, values and along (found ${sources.join(' and ')}).`, 'E_CONFLICTING_ATTRIBUTES');
+  if (given('from') && (given('values') || given('along'))) err('from', 'from is only used with to.', 'E_CONFLICTING_ATTRIBUTES');
+  if (v.timeline !== 'scroll' && !given('dur')) err(null, "animate requires the attribute 'dur' (or timeline=\"scroll\").", 'E_MISSING_ATTRIBUTE');
+  if (v.dur !== undefined && v.dur <= 0) err('dur', 'dur must be positive.', 'E_RANGE');
+}
+
+/** Whether the animated attribute exists on the parent. */
+function checkAnimateTarget(v, err, parent, given) {
+  const isCamera = parent && parent.name === 'camera';
+  if ((v.attr === 'target' || v.attr === 'fov') && parent && !isCamera) {
+    err('attr', `attr="${v.attr}" can only animate a <camera>.`, 'E_INVALID_VALUE');
+  }
+  if (v.attr === 'target' && isCamera && parent.attrIndex && parent.attrIndex.rotation) {
+    err('attr', 'This camera is oriented by rotation; give it a target instead to animate the target.', 'E_CONFLICTING_ATTRIBUTES');
+  }
+  if (given('along') && v.attr && v.attr !== 'position' && v.attr !== 'target') err('along', 'along can only move position or target.', 'E_INVALID_VALUE');
+}
+
+/** How many numbers one value of an animated attribute may have. */
+const ANIM_VALUE_SIZES = { scale: [1, 3], fov: [1] };
+
+function checkAnimateValues(v, err) {
+  const sizes = ANIM_VALUE_SIZES[v.attr] || [3];
+  const need = `${v.attr || 'value'} animation values need ${sizes.join(' or ')} number${sizes.at(-1) === 1 ? '' : 's'}`;
+  for (const k of ['from', 'to']) {
+    if (v[k] !== undefined && !sizes.includes(v[k].length)) err(k, `${need}.`, 'E_TYPE');
+  }
+  if (!v.values) return;
+  if (v.values.length < 2) err('values', 'values needs at least 2 key values.', 'E_RANGE');
+  const bad = v.values.findIndex((x) => !sizes.includes(x.length));
+  if (bad >= 0) err('values', `${need}; key value ${bad + 1} has ${v.values[bad].length}.`, 'E_TYPE');
+}
+
+function checkKeyTimes(v, err, given) {
+  if (given('keyTimes') && !given('values')) err('keyTimes', 'keyTimes needs values.', 'E_MISSING_ATTRIBUTE');
+  const kt = v.keyTimes;
+  if (!kt || !v.values) return;
+  if (kt.length !== v.values.length) err('keyTimes', `keyTimes has ${kt.length} entries but values has ${v.values.length}.`, 'E_RANGE');
+  else if (kt[0] !== 0 || kt[kt.length - 1] !== 1) err('keyTimes', 'keyTimes must start at 0 and end at 1.', 'E_RANGE');
+  else if (kt.some((t, i) => i > 0 && t < kt[i - 1])) err('keyTimes', 'keyTimes must not decrease.', 'E_RANGE');
+}
+
+function checkAnimate(v, err, el, given = (k) => v[k] !== undefined) {
+  checkAnimateSources(v, err, given);
+  checkAnimateTarget(v, err, el && el.parent, given);
+  checkAnimateValues(v, err);
+  checkKeyTimes(v, err, given);
+}
 
 export const ELEMENTS = {
   es3d: {
@@ -229,40 +282,7 @@ export const ELEMENTS = {
       easing: { type: 'enum', values: ['linear', 'ease-in', 'ease-out', 'ease-in-out'], default: 'linear', desc: 'Timing function.' },
       timeline: { type: 'enum', values: ['time', 'scroll'], default: 'time', desc: 'time: plays by the clock. scroll: progress follows page scroll from 0 to 1 (dur, begin, repeat and alternate are not used).' },
     },
-    check(v, err, el, given = (k) => v[k] !== undefined) {
-      const sources = ['to', 'values', 'along'].filter((k) => given(k));
-      if (!sources.length) err(null, 'animate needs to="…", values="…" or along="…".', 'E_MISSING_ATTRIBUTE');
-      else if (sources.length > 1) err(sources[1], `Give only one of to, values and along (found ${sources.join(' and ')}).`, 'E_CONFLICTING_ATTRIBUTES');
-      if (given('from') && (given('values') || given('along'))) err('from', 'from is only used with to.', 'E_CONFLICTING_ATTRIBUTES');
-      const scroll = v.timeline === 'scroll';
-      if (!scroll && !given('dur')) err(null, "animate requires the attribute 'dur' (or timeline=\"scroll\").", 'E_MISSING_ATTRIBUTE');
-      if (v.dur !== undefined && v.dur <= 0) err('dur', 'dur must be positive.', 'E_RANGE');
-      const parent = el && el.parent;
-      if ((v.attr === 'target' || v.attr === 'fov') && parent && parent.name !== 'camera') {
-        err('attr', `attr="${v.attr}" can only animate a <camera>.`, 'E_INVALID_VALUE');
-      }
-      if (v.attr === 'target' && parent && parent.name === 'camera' && parent.attrIndex && parent.attrIndex.rotation) {
-        err('attr', 'This camera is oriented by rotation; give it a target instead to animate the target.', 'E_CONFLICTING_ATTRIBUTES');
-      }
-      if (given('along') && v.attr && v.attr !== 'position' && v.attr !== 'target') err('along', 'along can only move position or target.', 'E_INVALID_VALUE');
-      const n = v.attr === 'scale' ? [1, 3] : v.attr === 'fov' ? [1, 1] : [3, 3];
-      const need = `${v.attr || 'value'} animation values need ${n[0] === n[1] ? n[0] : '1 or 3'} number${n[1] === 1 ? '' : 's'}`;
-      for (const k of ['from', 'to']) {
-        if (v[k] !== undefined && !n.includes(v[k].length)) err(k, `${need}.`, 'E_TYPE');
-      }
-      if (v.values) {
-        if (v.values.length < 2) err('values', 'values needs at least 2 key values.', 'E_RANGE');
-        const bad = v.values.findIndex((x) => !n.includes(x.length));
-        if (bad >= 0) err('values', `${need}; key value ${bad + 1} has ${v.values[bad].length}.`, 'E_TYPE');
-      }
-      if (given('keyTimes') && !given('values')) err('keyTimes', 'keyTimes needs values.', 'E_MISSING_ATTRIBUTE');
-      const kt = v.keyTimes;
-      if (kt && v.values) {
-        if (kt.length !== v.values.length) err('keyTimes', `keyTimes has ${kt.length} entries but values has ${v.values.length}.`, 'E_RANGE');
-        else if (kt[0] !== 0 || kt[kt.length - 1] !== 1) err('keyTimes', 'keyTimes must start at 0 and end at 1.', 'E_RANGE');
-        else if (kt.some((t, i) => i > 0 && t < kt[i - 1])) err('keyTimes', 'keyTimes must not decrease.', 'E_RANGE');
-      }
-    },
+    check: checkAnimate,
   },
   camera: {
     category: 'camera',
@@ -575,8 +595,8 @@ export const ELEMENTS = {
   },
 };
 
-/** Elements accepted as the root (v3d is a legacy alias). */
-export const ROOT_ELEMENTS = ['es3d', 'v3d'];
+/** The root element. */
+export const ROOT_ELEMENT = 'es3d';
 
 // alias tables --------------------------------------------------------------
 const aliasCache = new Map();
@@ -586,7 +606,7 @@ export function aliasesFor(elementName) {
   let m = aliasCache.get(elementName);
   if (m) return m;
   m = new Map();
-  const spec = ELEMENTS[elementName === 'v3d' ? 'es3d' : elementName];
+  const spec = ELEMENTS[elementName];
   if (spec) {
     for (const [name, a] of Object.entries(spec.attrs)) {
       m.set(name, name);
@@ -598,7 +618,7 @@ export function aliasesFor(elementName) {
 }
 
 export function elementSpec(name) {
-  return ELEMENTS[name === 'v3d' ? 'es3d' : name] || null;
+  return ELEMENTS[name] || null;
 }
 
 export function attrSpec(elementName, canonical) {

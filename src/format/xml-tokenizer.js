@@ -1,9 +1,6 @@
-// Tokenizer for the ES3D markup syntax (an XML subset).
-//
-// A hand written, allocation-light scanner: the parser pulls tokens one at a
-// time with next(). Every token carries character offsets so the parser and
-// validator can report exact line/column positions and the editor can perform
-// lossless text edits.
+// Tokenizer for the ES3D markup syntax (an XML subset). The parser pulls tokens one at
+// a time with next(). Every token carries character offsets, for exact error positions
+// and lossless edits.
 
 import { Diagnostic, ES3DError } from './errors.js';
 

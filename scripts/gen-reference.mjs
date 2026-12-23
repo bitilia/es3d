@@ -71,8 +71,8 @@ function formatRange(a) {
 
 function typeCell(a) {
   if (a.type === 'enum') return a.values.map((v) => `\`${v}\``).join(' \\| ');
-  if (a.type === 'ref') return `ref → ${a.ref}`;
-  if (a.type === 'idlist') return `ids → ${a.ref}`;
+  if (a.type === 'ref') return `ref to ${a.ref}`;
+  if (a.type === 'idlist') return `ids of ${a.ref}`;
   return a.type;
 }
 

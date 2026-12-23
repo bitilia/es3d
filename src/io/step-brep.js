@@ -1,12 +1,7 @@
-// The exact geometry of a STEP boundary representation: every face with its
-// surface (plane, cylinder, cone, sphere, torus, linear extrusion, or other)
-// and its loops of edges with their curves (line, circle, ellipse, B-spline,
-// polyline). Nothing is sampled here; step-exact.js decides what each face
-// becomes in ES3D.
-//
-// B-spline curves that are in fact straight or circular (CAD tools write
-// circles as rational quadratic B-splines, and lines as degree-1 splines)
-// are recognised as such, so the faces they bound keep exact edges.
+// The exact geometry of a STEP boundary representation: every face with its surface and
+// its loops of edges with their curves. Nothing is sampled; step-exact.js decides what
+// each face becomes. B-splines that are really straight or circular, as CAD tools often
+// write them, are recognised, so their faces keep exact edges.
 
 import { has, part, coordsOf, directionOf, placementFrame, shellEntries, isFaceEntity, labelOf } from './step.js';
 

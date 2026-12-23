@@ -1,9 +1,6 @@
-// The release history page (docs/history/): every published GitHub release,
-// newest first, with its notes. The notes come from docs/site/releases.json,
-// which `npm run releases` writes from GitHub (scripts/fetch-releases.mjs);
-// the website workflow refreshes it before each build and rebuilds the site
-// when a release is published, edited or deleted. Only published releases
-// are shown: nothing is announced before it is out.
+// The release history page: every published GitHub release, newest first, with its
+// notes from docs/site/releases.json (`npm run releases`, refreshed by the website
+// workflow). Nothing is announced before it is out.
 
 import fs from 'node:fs';
 import path from 'node:path';

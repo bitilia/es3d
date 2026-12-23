@@ -1,11 +1,8 @@
-// Shared number and transform formatting for the text exporters.
-//
-// Coordinates use fixed() so the same scene always produces the same bytes.
-// Six digits is enough to round-trip the placements these formats store
-// (a degree of rotation, a scale, a coordinate) without trailing noise.
+// Number and transform formatting for the text exporters. fixed() gives the same bytes
+// for the same scene; six digits round-trip the placements these formats store.
 
 import * as mat4 from '../math/mat4.js';
-import { fixed } from './external-scene.js';
+import { TextWriter, fixed } from './text-writer.js';
 
 export const DIGITS = 6;
 
@@ -18,12 +15,12 @@ export function n(v) {
 
 /** Numbers wrapped onto several lines. `per` values per line. */
 export function numList(values, per = 12) {
-  const parts = [];
+  const out = new TextWriter(values.length * 10 + 64);
   for (let i = 0; i < values.length; i++) {
-    if (i) parts.push(i % per === 0 ? '\n        ' : ' ');
-    parts.push(n(values[i]));
+    if (i) out.ascii(i % per === 0 ? '\n        ' : ' ');
+    out.fixed(values[i], DIGITS);
   }
-  return parts.join('');
+  return out.toString();
 }
 
 /**

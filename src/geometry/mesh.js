@@ -1,8 +1,6 @@
-// Mesh data structure and building helpers.
-//
-// A Mesh is an indexed triangle (or line) list with interleavable attributes:
-// positions (xyz), normals (xyz), uvs (uv). Generators produce meshes in a
-// canonical local space; the renderer packs them into shared GPU buffers.
+// Mesh data structure and helpers: an indexed triangle or line list with positions
+// (xyz), normals (xyz) and uvs, in a canonical local space. The renderer packs meshes
+// into shared GPU buffers.
 
 import { computeNormalsWasm } from '../wasm/kernels.js';
 
@@ -233,11 +231,9 @@ export class MeshBuilder {
   }
 }
 
-// Every generator writes through a builder, and a builder lives only while
-// one mesh is made. When a full collection finds no builder alive, V8 drops
-// the hidden class of the instances and discards all optimized code that
-// relied on it, so the next scene would run the generators unoptimized again.
-// This one never dies, and neither does the class.
+// Keeps the builder class alive. When a full collection finds no builder, V8 drops
+// their hidden class and all code optimized for it, and the next scene runs the
+// generators unoptimized. This one never dies.
 MeshBuilder.shapeKeeper = new MeshBuilder('triangles', 1, 1);
 
 /**

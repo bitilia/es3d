@@ -1,11 +1,6 @@
-// SHA-256 (FIPS 180-4), synchronous.
-//
-// The persistent geometry cache names its records by content. Web Crypto's
-// digest() would do, but it is asynchronous and only exists in secure
-// contexts (https, localhost): a page served over plain http on a local
-// network, as the LAN benchmark is, has no crypto.subtle. The inputs hashed
-// here are short (shape parameters and path data), so a plain
-// implementation is fast enough and gives the same digest everywhere.
+// SHA-256 (FIPS 180-4), synchronous, for naming the geometry cache's records. Web
+// Crypto is asynchronous and missing on plain http pages, such as the LAN benchmark.
+// The inputs are short, so this is fast enough and gives the same digest everywhere.
 
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,

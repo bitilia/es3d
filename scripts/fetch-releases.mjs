@@ -1,14 +1,12 @@
 #!/usr/bin/env node
-// The release notes the website's history page shows (docs/history/), from
-// the project's GitHub releases. Writes docs/site/releases.json.
+// The release notes of the history page, from the project's GitHub releases. Writes
+// docs/site/releases.json.
 //
 //   npm run releases
 //
-// The website workflow runs this before every build, and it runs again when a
-// release is published, edited or deleted, so the page follows GitHub. The
-// file is also committed: a build without network (or with the API limited)
-// keeps the last notes it had, and this script never fails a build. With
-// GITHUB_TOKEN set (as in GitHub Actions) the request is authenticated.
+// The website workflow runs it before every build and whenever a release changes. The
+// file is committed, and this script never fails a build: without network the last
+// notes stay. GITHUB_TOKEN, when set, authenticates the request.
 
 import fs from 'node:fs';
 import path from 'node:path';

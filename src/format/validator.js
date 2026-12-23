@@ -1,13 +1,11 @@
-// Schema validation and reference resolution.
-//
-// Converts raw attribute strings into typed values (element.values), checks
-// element nesting, numeric ranges and cross-attribute rules, verifies every id
-// reference and detects circular <use> chains. All problems are collected (not
-// just the first) and reported with exact source positions and suggestions.
+// Schema validation and reference resolution: raw attributes to typed values
+// (element.values), nesting, ranges, rules across attributes, id references and
+// circular <use> chains. All problems are collected, with exact positions and
+// suggestions.
 
 import { DiagnosticList, suggest } from './errors.js';
 import { indexTree } from './ast.js';
-import { ELEMENTS, ROOT_ELEMENTS, SHAPES, CONTAINERS, aliasesFor, elementSpec, ALL_ELEMENT_NAMES } from './schema.js';
+import { ELEMENTS, ROOT_ELEMENT, SHAPES, CONTAINERS, aliasesFor, elementSpec, ALL_ELEMENT_NAMES } from './schema.js';
 import { parseTyped } from './values.js';
 import { ValueError } from './value-error.js';
 
@@ -66,6 +64,23 @@ function requiredAttrs(spec) {
   return list;
 }
 
+const TRANSFORM_ATTRS = ['id', 'name', 'transform', 'position', 'rotation', 'scale', 'visible', 'material', 'color'];
+
+/** What an element accepts, for an unknown attribute that resembles none of them. */
+function acceptedAttrsHint(el, spec) {
+  const own = Object.keys(spec.attrs).filter((k) => !TRANSFORM_ATTRS.includes(k));
+  return own.length ? `<${el.name}> accepts: ${own.join(', ')} (plus id, name, transform, position, rotation, scale, material, color).` : null;
+}
+
+/** Where a misplaced element belongs, or null. */
+function placementHint(name, parentSpec) {
+  if (name === 'animate') return '<animate> can only be placed inside an element with a transform (shapes, group, use, repeat, scatter, lod, light, camera).';
+  if (name === 'scene' || name === 'defs') return `<${name}> is only allowed directly inside <es3d>.`;
+  if (name === 'controls') return '<controls> is only allowed directly inside <es3d> or <scene>.';
+  if (parentSpec.category === 'shape') return 'Shapes cannot contain other shapes; wrap them in a <group>.';
+  return null;
+}
+
 export function validate(doc) {
   const diags = new DiagnosticList(doc.lineIndex);
   indexTree(doc);
@@ -88,42 +103,56 @@ export function validate(doc) {
   };
 
   const root = doc.root;
-  if (!ROOT_ELEMENTS.includes(root.name)) {
+  if (root.name !== ROOT_ELEMENT) {
     report('error', 'E_ROOT', `The root element must be <es3d> but found <${root.name}>.`, locEl(root), { suggestion: 'es3d' }, root);
     doc.diagnostics = diags.sorted();
     return doc;
   }
-  if (root.name === 'v3d') {
-    report('warning', 'W_LEGACY_ROOT', 'The root element <v3d> is a legacy alias; write <es3d>.', locEl(root), {}, root);
-  }
 
-  let sceneCount = 0;
-  let envCount = 0;
-  let controlsCount = 0;
+  const reportUnknownElement = (el) => {
+    if (el.name.startsWith('x-')) {
+      report('warning', 'W_EXTENSION', `Extension element <${el.name}> is not supported by this reader; it and its children are not rendered.`, locEl(el), {}, el);
+    } else {
+      report('error', 'E_UNKNOWN_ELEMENT', `Unknown element: ${el.name}`, locEl(el), { suggestion: suggest(el.name, ALL_ELEMENT_NAMES.concat(['es3d'])) }, el);
+    }
+  };
 
-  const visit = (el, parentSpec, inDefs) => {
-    const spec = elementSpec(el.name);
-    if (!spec) {
-      if (el.name.startsWith('x-')) {
-        report('warning', 'W_EXTENSION', `Extension element <${el.name}> is not supported by this reader; it and its children are not rendered.`, locEl(el), {}, el);
-      } else {
-        report('error', 'E_UNKNOWN_ELEMENT', `Unknown element: ${el.name}`, locEl(el), { suggestion: suggest(el.name, ALL_ELEMENT_NAMES.concat(['es3d'])) }, el);
-      }
-      el.values = {};
-      el.attrIndex = {};
-      el.unknown = true;
+  // elements that a document has at most one of
+  const seen = { scene: 0, environment: 0, controls: 0 };
+  const checkSingle = (el) => {
+    if (!Object.hasOwn(seen, el.name) || ++seen[el.name] === 1) return;
+    if (el.name === 'scene') report('error', 'E_MULTIPLE_SCENES', 'Only one <scene> element is allowed.', locEl(el), {}, el);
+    else report('warning', `W_MULTIPLE_${el.name === 'controls' ? 'CONTROLS' : 'ENVIRONMENTS'}`, `More than one <${el.name}>: only the first one is used.`, locEl(el), {}, el);
+  };
+
+  /** The typed value of an attribute, or undefined when it is invalid (which is reported). */
+  const typedValue = (el, a, aspec) => {
+    let value;
+    try {
+      value = a.typed !== undefined ? a.typed : parseTyped(aspec, a.value);
+    } catch (e) {
+      if (!(e instanceof ValueError)) throw e;
+      report('error', e.code || 'E_INVALID_VALUE', `Invalid value for '${a.name}': ${e.message}`, locAttrValue(el, a, e), { suggestion: e.suggestion, hint: e.hint }, el);
+      return undefined;
+    }
+    const bad = checkNumeric(aspec, value);
+    if (!bad) return value;
+    report('error', 'E_RANGE', `'${a.name}' must be ${bad}; found ${value}.`, locAttrValue(el, a), {}, el);
+    return undefined;
+  };
+
+  const registerId = (el, a, id) => {
+    const prev = doc.ids.get(id);
+    if (!prev) {
+      doc.ids.set(id, el);
       return;
     }
-    el.unknown = false;
-    if (el.name === 'scene' && ++sceneCount > 1) report('error', 'E_MULTIPLE_SCENES', 'Only one <scene> element is allowed.', locEl(el), {}, el);
-    if (el.name === 'environment' && ++envCount > 1) {
-      report('warning', 'W_MULTIPLE_ENVIRONMENTS', 'More than one <environment>: only the first one is used.', locEl(el), {}, el);
-    }
-    if (el.name === 'controls' && ++controlsCount > 1) {
-      report('warning', 'W_MULTIPLE_CONTROLS', 'More than one <controls>: only the first one is used.', locEl(el), {}, el);
-    }
+    const where = prev.nameStart >= 0 && doc.lineIndex ? ` (first defined at line ${doc.lineIndex.position(prev.nameStart).line})` : '';
+    report('error', 'E_DUPLICATE_ID', `Duplicate id '${id}'${where}.`, locAttrValue(el, a), {}, el);
+  };
 
-    // attributes
+  /** Parse the attributes into el.values and el.attrIndex, and note ids and references. */
+  const readAttributes = (el, spec) => {
     const aliases = aliasesFor(el.name);
     const values = {};
     const attrIndex = {};
@@ -131,14 +160,9 @@ export function validate(doc) {
       const canonical = aliases.get(a.name);
       if (!canonical) {
         if (a.name === 'xmlns' || a.name.startsWith('xmlns:')) continue;
-        const candidates = [...aliases.keys()];
-        const sug = suggest(a.name, candidates);
-        let hint = null;
-        if (!sug) {
-          const own = Object.keys(spec.attrs).filter((k) => !['id', 'name', 'transform', 'position', 'rotation', 'scale', 'visible', 'material', 'color'].includes(k));
-          if (own.length) hint = `<${el.name}> accepts: ${own.join(', ')} (plus id, name, transform, position, rotation, scale, material, color).`;
-        }
-        report('error', 'E_UNKNOWN_ATTRIBUTE', `Unknown attribute: ${a.name}`, locAttrName(el, a), { suggestion: sug, hint }, el);
+        const suggestion = suggest(a.name, [...aliases.keys()]);
+        const hint = suggestion ? null : acceptedAttrsHint(el, spec);
+        report('error', 'E_UNKNOWN_ATTRIBUTE', `Unknown attribute: ${a.name}`, locAttrName(el, a), { suggestion, hint }, el);
         continue;
       }
       if (attrIndex[canonical]) {
@@ -147,88 +171,77 @@ export function validate(doc) {
       }
       attrIndex[canonical] = a;
       const aspec = spec.attrs[canonical];
-      let value;
-      try {
-        value = a.typed !== undefined ? a.typed : parseTyped(aspec, a.value);
-      } catch (e) {
-        if (!(e instanceof ValueError)) throw e;
-        report('error', e.code || 'E_INVALID_VALUE', `Invalid value for '${a.name}': ${e.message}`, locAttrValue(el, a, e), { suggestion: e.suggestion, hint: e.hint }, el);
-        continue;
-      }
-      const bad = checkNumeric(aspec, value);
-      if (bad) {
-        report('error', 'E_RANGE', `'${a.name}' must be ${bad}; found ${value}.`, locAttrValue(el, a), {}, el);
-        continue;
-      }
+      const value = typedValue(el, a, aspec);
+      if (value === undefined) continue;
       values[canonical] = value;
-      if (aspec.type === 'id' && canonical === 'id') {
-        const prev = doc.ids.get(value);
-        if (prev) {
-          let where = '';
-          if (prev.nameStart >= 0 && doc.lineIndex) {
-            const p = doc.lineIndex.position(prev.nameStart);
-            where = ` (first defined at line ${p.line})`;
-          }
-          report('error', 'E_DUPLICATE_ID', `Duplicate id '${value}'${where}.`, locAttrValue(el, a), {}, el);
-        } else {
-          doc.ids.set(value, el);
-        }
-      }
+      if (aspec.type === 'id' && canonical === 'id') registerId(el, a, value);
       if (aspec.type === 'ref') refs.push({ el, attr: a, canonical, id: value, kind: aspec.ref });
       if (aspec.type === 'idlist' && aspec.ref) for (const id of value) refs.push({ el, attr: a, canonical, id, kind: aspec.ref });
     }
     el.values = values;
     el.attrIndex = attrIndex;
+  };
 
+  /** Rules about the attributes together: required ones, and the element's own check. */
+  const checkAttributes = (el, spec) => {
+    const { values, attrIndex } = el;
+    // attributes that are present but failed to parse count as given, so
+    // cross-attribute rules do not cascade into "missing attribute" errors
+    const given = (k) => values[k] !== undefined || !!attrIndex[k];
     for (const name of requiredAttrs(spec)) {
-      if (values[name] === undefined && !attrIndex[name]) {
-        report('error', 'E_MISSING_ATTRIBUTE', `<${el.name}> requires the attribute '${name}'.`, locEl(el), { hint: spec.attrs[name].desc }, el);
-      }
+      if (!given(name)) report('error', 'E_MISSING_ATTRIBUTE', `<${el.name}> requires the attribute '${name}'.`, locEl(el), { hint: spec.attrs[name].desc }, el);
     }
-    if (spec.check) {
-      // attributes that are present but failed to parse count as given, so
-      // cross-attribute rules do not cascade into "missing attribute" errors
-      const given = (k) => values[k] !== undefined || !!attrIndex[k];
-      spec.check(values, (attrName, message, code = 'E_INVALID_VALUE') => {
-        const a = attrName ? attrIndex[attrName] : null;
-        report('error', code, message, a ? locAttrValue(el, a) : locEl(el), {}, el);
-      }, el, given);
-    }
+    if (!spec.check) return;
+    spec.check(values, (attrName, message, code = 'E_INVALID_VALUE') => {
+      const a = attrName ? attrIndex[attrName] : null;
+      report('error', code, message, a ? locAttrValue(el, a) : locEl(el), {}, el);
+    }, el, given);
+  };
 
-    // text content
-    if (el.text !== null && el.text.trim() !== '' && spec.children !== 'text') {
-      const loc = el.textStart >= 0 ? { offset: el.textStart, length: Math.max(1, Math.min(20, el.textEnd - el.textStart)) } : locEl(el);
-      report('error', 'E_TEXT_NOT_ALLOWED', `Text content is not allowed inside <${el.name}>.`, loc, {}, el);
-    }
+  const checkText = (el, spec) => {
+    if (el.text === null || el.text.trim() === '' || spec.children === 'text') return;
+    const loc = el.textStart >= 0 ? { offset: el.textStart, length: Math.max(1, Math.min(20, el.textEnd - el.textStart)) } : locEl(el);
+    report('error', 'E_TEXT_NOT_ALLOWED', `Text content is not allowed inside <${el.name}>.`, loc, {}, el);
+  };
 
-    if (inDefs && el.parent && el.parent.name === 'defs' && values.id === undefined && !attrIndex.id) {
+  const checkId = (el, inDefs) => {
+    if (el.values.id !== undefined || el.attrIndex.id) return;
+    if (inDefs && el.parent && el.parent.name === 'defs') {
       report('warning', 'W_DEF_WITHOUT_ID', `<${el.name}> inside <defs> has no id, so it can never be used.`, locEl(el), {}, el);
     }
-    if (el.name === 'material' && values.id === undefined && !attrIndex.id) {
+    if (el.name === 'material') {
       report('warning', 'W_MATERIAL_WITHOUT_ID', '<material> without an id can never be referenced.', locEl(el), {}, el);
     }
+  };
 
-    // children
-    const allowed = spec.children;
+  const checkPlacement = (el, spec, child) => {
+    // an unknown child is reported when it is visited
+    if (!elementSpec(child.name)) return;
+    if (Array.isArray(spec.children) && spec.children.includes(child.name)) return;
+    report('error', 'E_MISPLACED_ELEMENT', `<${child.name}> is not allowed inside <${el.name}>.`, locEl(child), { hint: placementHint(child.name, spec) }, child);
+  };
+
+  const visit = (el, inDefs) => {
+    const spec = elementSpec(el.name);
+    el.unknown = !spec;
+    if (!spec) {
+      reportUnknownElement(el);
+      el.values = {};
+      el.attrIndex = {};
+      return;
+    }
+    checkSingle(el);
+    readAttributes(el, spec);
+    checkAttributes(el, spec);
+    checkText(el, spec);
+    checkId(el, inDefs);
     for (const c of el.children) {
       if (c.type !== 'element') continue;
-      if (allowed === 'text' || !Array.isArray(allowed) || !allowed.includes(c.name)) {
-        const childSpec = elementSpec(c.name);
-        if (childSpec || !c.name.startsWith('x-')) {
-          if (childSpec) {
-            let hint = null;
-            if (c.name === 'animate') hint = '<animate> can only be placed inside an element with a transform (shapes, group, use, repeat, scatter, lod, light, camera).';
-            else if (c.name === 'scene' || c.name === 'defs') hint = `<${c.name}> is only allowed directly inside <es3d>.`;
-            else if (c.name === 'controls') hint = '<controls> is only allowed directly inside <es3d> or <scene>.';
-            else if (spec.category === 'shape') hint = 'Shapes cannot contain other shapes; wrap them in a <group>.';
-            report('error', 'E_MISPLACED_ELEMENT', `<${c.name}> is not allowed inside <${el.name}>.`, locEl(c), { hint }, c);
-          }
-        }
-      }
-      visit(c, spec, inDefs || el.name === 'defs');
+      checkPlacement(el, spec, c);
+      visit(c, inDefs || el.name === 'defs');
     }
   };
-  visit(root, null, false);
+  visit(root, false);
 
   // references ---------------------------------------------------------------
   const kindLabel = { material: 'material', path: 'path', node: 'element' };
@@ -303,7 +316,7 @@ export function validate(doc) {
           diags.add({
             phase: 'reference',
             code: 'E_CIRCULAR_REFERENCE',
-            message: `Circular reference: ${ids.join(' → ')}.`,
+            message: `Circular reference: ${ids.join(' uses ')}.`,
             offset: a && a.valueStart >= 0 ? a.valueStart : u.nameStart,
             length: a && a.valueStart >= 0 ? a.valueEnd - a.valueStart : u.nameEnd - u.nameStart,
             path: u.nameStart < 0 ? elementPath(u) : null,
@@ -318,7 +331,7 @@ export function validate(doc) {
     }
     state.set(target, 2);
   };
-  for (const target of new Set([...doc.ids.values()])) {
+  for (const target of new Set(doc.ids.values())) {
     if (!state.has(target)) dfs(target, [target]);
   }
   // uses outside any referenced subtree (e.g. in the scene) that point into a cycle are covered above.

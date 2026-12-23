@@ -1,11 +1,9 @@
-// Contours -> fill regions (polygons with holes) following SVG fill rules.
+// Contours -> fill regions (polygons with holes) by SVG's fill rules.
 //
-// Closed contours are organised into a containment tree. A contour's interior
-// (minus its children) is filled when its nesting depth is even ("evenodd") or
-// when the accumulated winding number is non-zero ("nonzero", SVG default).
-// Side walls for extrusions/sweeps exist exactly where the fill state changes
-// across a contour; walls are oriented with the filled side on the left so the
-// right-hand perpendicular of each edge is the outward normal.
+// Closed contours form a containment tree. An interior is filled when its depth is even
+// ("evenodd") or its winding number is non-zero ("nonzero", the default). Side walls
+// stand where the fill changes across a contour, with the filled side on the left, so
+// an edge's right-hand perpendicular points outward.
 
 import { signedArea, reverseContour } from './path-flatten.js';
 import { triangulate, triangulationError } from './triangulate.js';

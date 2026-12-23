@@ -1,20 +1,15 @@
-// The ES3D Modeller's data and its ES3D output. Points are typed as x, y, z;
-// planes join three or more of them; paints (materials) colour the planes;
-// every other ES3D element is an object (objects.js). This module has no
-// DOM, so the tests run it in Node.
-//
-// The output uses ES3D as it is, nothing added to the format:
+// The data behind Studio's Build half, and its ES3D. Points are x, y, z; planes join
+// three or more; paints (materials) colour them; every other element is an object
+// (objects.js). No DOM, so the tests run it in Node.
 //
 //   <material id="clay" color="#c8553d"/>
 //   <group material="clay">
 //     <polygon position="2,2,1.5" rotation="-56.309932,0,0" points="0,0 1.802776,0 …"/>
 //   </group>
 //
-// A <polygon> is a flat face in its local XY plane. Each plane is written as
-// one, placed with position (its first point) and rotation="pitch,yaw,0", so
-// its local x axis stays level and its local z axis is the face's outward
-// normal. Points that are not on one flat plane cannot be a polygon, so such
-// a plane is split into triangles, each a plane of its own.
+// A plane is written as a <polygon>, flat in its local XY plane: position is its first
+// point, and rotation="pitch,yaw,0" keeps its x axis level and turns its z axis
+// outward. Points that are not on one plane become triangles, each a plane of its own.
 
 import { h, Document, walk } from '../format/ast.js';
 import { serialize } from '../format/serializer.js';
@@ -43,7 +38,7 @@ export const DEFAULT_PAINTS = [
 ];
 
 export function createModel() {
-  return { title: 'Untitled model', points: [], planes: [], paints: DEFAULT_PAINTS.map((p) => ({ ...p })), objects: [], nextPoint: 1, nextPlane: 1, nextObject: 1 };
+  return { title: 'Untitled model', root: { version: '1' }, points: [], planes: [], paints: DEFAULT_PAINTS.map((p) => ({ ...p })), objects: [], nextPoint: 1, nextPlane: 1, nextObject: 1 };
 }
 
 export const pointLabel = (id) => `P${id}`;
@@ -152,9 +147,9 @@ export function deletePlanes(model, ids) {
 }
 
 /**
- * After points moved: planes through them that are no longer flat are split
- * into triangles, and an outline that now crosses itself is put back in order.
- * A plane that has become a line stays in the list, marked, and is not drawn.
+ * After points moved: planes that are no longer flat are split into triangles, and an outline that
+ * crosses itself is put back in order. A plane that became a line stays in the list, marked, and is
+ * not drawn.
  * @param {Set<number>|null} touched point ids that changed (null: check every plane)
  * @returns {string[]} what changed, for the person
  */
@@ -310,12 +305,10 @@ function referencedMaterials(objects) {
 const FIRST = new Set(['desc', 'environment', 'controls', 'defs']);
 
 /**
- * The model as an ES3D document: the title, the document-wide elements, the
- * materials, the planes as polygons grouped by paint, then the other
- * elements. With `view`, editing aids are added for the preview (point
- * markers, edges, the outline being picked, light and camera markers and a
- * ground grid) and <controls> is left out, so it cannot lock the editor's camera.
- * The document carries objectOf (element → object id) and planeOf (polygon → plane id).
+ * The model as an ES3D document: title, document-wide elements, materials, planes as polygons
+ * grouped by paint, then the other elements. With `view` it gets editing aids (points, edges, the
+ * picked outline, markers, a grid) and no <controls>, which could lock the editor's camera. The
+ * document carries objectOf (element → object id) and planeOf (polygon → plane id).
  * @param {object} model
  * @param {{selectedPoints?: number[], selectedPlanes?: Iterable<number>, edges?: boolean, grid?: boolean, bounds?: {min: number[], max: number[]}}|null} [view]
  *   bounds: what the model draws, so the grid reaches past it
@@ -334,7 +327,7 @@ export function buildDocument(model, view = null) {
   const objectOf = new Map();
   const planeOf = new Map();
 
-  const root = h('es3d', { version: '1' });
+  const root = h('es3d', { version: '1', ...model.root });
   if (model.title) root.appendChild(h('title', {}, String(model.title)));
   const roots = model.objects.filter((n) => !(view && n.name === 'controls'));
   for (const n of roots) if (FIRST.has(n.name)) root.appendChild(toElement(n, objectOf));
@@ -350,7 +343,7 @@ export function buildDocument(model, view = null) {
   }
   const refs = referencedMaterials(model.objects);
   const materials = [...new Set([...model.paints, ...groups.keys()])].filter((p) => groups.has(p) || p.keep || refs.has(p.id));
-  for (const paint of materials) root.appendChild(h('material', { id: paint.id, color: paint.color, ...(paint.attrs || {}) }));
+  for (const paint of materials) root.appendChild(h('material', { id: paint.id, color: paint.color, ...paint.attrs }));
   for (const paint of materials) {
     if (!groups.has(paint)) continue;
     const g = root.appendChild(h('group', { material: paint.id }));
@@ -487,11 +480,9 @@ export function checkModel(model) {
 // --- ES3D input ----------------------------------------------------------------------
 
 /**
- * Read an ES3D document (any syntax) back into a model. Every element is
- * kept. Polygons that sit directly in groups (not in a repeat, scatter, lod,
- * defs or use, not animated, hidden or referenced by id) become planes,
- * placed in the world; the corners they share become one point. Materials
- * become paints.
+ * Read an ES3D document (any syntax) into a model. Every element is kept. Polygons directly in
+ * groups (not repeated, scattered, defined, animated, hidden or named by id) become planes in the
+ * world, and the corners they share one point. Materials become paints.
  * @returns {{model: object, planes: number, objects: number}}
  */
 export function fromES3D(text) {
@@ -502,6 +493,7 @@ export function fromES3D(text) {
   }
   const model = createModel();
   model.paints = [];
+  model.root = fromElement(doc.root, () => true).attrs;
   const titleEl = doc.root.children.find((c) => c.type === 'element' && c.name === 'title');
   model.title = titleEl && titleEl.text ? titleEl.text.trim() : '';
 
@@ -632,11 +624,11 @@ export function parsePointList(text) {
 const ID_RE = /^[A-Za-z_][A-Za-z0-9_.:-]*$/;
 const MATERIAL_ATTRS = Object.keys(ELEMENTS.material.attrs).filter((k) => k !== 'id' && k !== 'color');
 
+const strings = (attrs) => Object.fromEntries(Object.entries(attrs || {}).filter(([, v]) => typeof v === 'string'));
+
 function restoreObject(n) {
   if (!n || typeof n.name !== 'string' || !ELEMENTS[n.name] || !n.attrs || typeof n.attrs !== 'object' || !Array.isArray(n.children)) return null;
-  const attrs = {};
-  for (const [k, v] of Object.entries(n.attrs)) if (typeof v === 'string') attrs[k] = v;
-  return { oid: 0, name: n.name, attrs, children: n.children.map(restoreObject).filter(Boolean), text: typeof n.text === 'string' ? n.text : null };
+  return { oid: 0, name: n.name, attrs: strings(n.attrs), children: n.children.map(restoreObject).filter(Boolean), text: typeof n.text === 'string' ? n.text : null };
 }
 
 /** A model from saved JSON (autosave), or null when it does not look like one. */
@@ -667,6 +659,7 @@ export function restoreModel(data) {
   const max = (list) => list.reduce((m, p) => Math.max(m, p.id), 0);
   return {
     title: typeof data.title === 'string' ? data.title : '',
+    root: { version: '1', ...strings(data.root) },
     points,
     planes,
     paints,

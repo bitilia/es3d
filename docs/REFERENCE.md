@@ -18,7 +18,7 @@ Scene nodes (shapes, containers, `<use>`, `<scene>`) accept these placement and 
 | `rotation` | `rot` | vec3 | `0,0,0` |  | Euler angles in degrees, applied about X, then Y, then Z. |
 | `scale` | `sc` | scale3 | `1,1,1` |  | Uniform scale or x,y,z. |
 | `visible` |  | bool | `true` |  | When false the element and its children are not rendered. |
-| `material` | `m` | ref → material |  |  | Material id. Inherited by descendants, like SVG fill. |
+| `material` | `m` | ref to material |  |  | Material id. Inherited by descendants, like SVG fill. |
 | `color` | `c` | color |  |  | Base colour override. Inherited by descendants. |
 
 ## Document structure
@@ -171,7 +171,7 @@ Accepts the common attributes, plus:
 | `jitter` |  | number | `0` | ≥ 0, ≤ 1 | Grid layout: random offset as a fraction of the cell. |
 | `randomScale` |  | range3 |  |  | Per-copy scale: a range (uniform, e.g. 0.8..1.2) or x,y,z ranges. |
 | `randomRotation` |  | range3 |  |  | Per-copy Euler ranges in degrees, e.g. 0,0..360,0. |
-| `randomMaterial` |  | ids → material |  |  | Per-copy material chosen from this list of ids. |
+| `randomMaterial` |  | ids of material |  |  | Per-copy material chosen from this list of ids. |
 
 ### `<lod>`
 
@@ -197,7 +197,7 @@ Accepts the common attributes, plus:
 | Attribute | Alias | Type | Default | Range | Description |
 |---|---|---|---|---|---|
 | `collide` |  | bool | `true` |  | When false the camera may pass through the element and its children (see &lt;controls collide&gt;). |
-| `ref` **(required)** | `href` | ref → node |  |  | Id of the element to instantiate. |
+| `ref` **(required)** | `href` | ref to node |  |  | Id of the element to instantiate. |
 
 ## Shapes
 
@@ -367,7 +367,7 @@ Accepts the common attributes, plus:
 |---|---|---|---|---|---|
 | `collide` |  | bool | `true` |  | When false the camera may pass through the element and its children (see &lt;controls collide&gt;). |
 | `d` |  | path2d |  |  | SVG path data in the local XY plane (y up): M L H V C S Q T A Z. |
-| `path` |  | ref → path |  |  | Id of a &lt;path&gt; element whose d is used. |
+| `path` |  | ref to path |  |  | Id of a &lt;path&gt; element whose d is used. |
 | `fillRule` |  | `nonzero` \| `evenodd` | `nonzero` |  | How nested contours become holes (SVG fill-rule). |
 
 ### `<extrude>`
@@ -382,7 +382,7 @@ Accepts the common attributes, plus:
 |---|---|---|---|---|---|
 | `collide` |  | bool | `true` |  | When false the camera may pass through the element and its children (see &lt;controls collide&gt;). |
 | `d` |  | path2d |  |  | SVG path data in the local XY plane (y up): M L H V C S Q T A Z. |
-| `path` |  | ref → path |  |  | Id of a &lt;path&gt; element whose d is used. |
+| `path` |  | ref to path |  |  | Id of a &lt;path&gt; element whose d is used. |
 | `fillRule` |  | `nonzero` \| `evenodd` | `nonzero` |  | How nested contours become holes (SVG fill-rule). |
 | `depth` |  | number | `1` | > 0 | Extrusion depth along Z. |
 | `bevel` |  | number | `0` | ≥ 0 | Bevel radius on the front and back edges. |
@@ -401,7 +401,7 @@ Accepts the common attributes, plus:
 |---|---|---|---|---|---|
 | `collide` |  | bool | `true` |  | When false the camera may pass through the element and its children (see &lt;controls collide&gt;). |
 | `d` |  | path2d |  |  | SVG path data in the local XY plane (y up): M L H V C S Q T A Z. |
-| `path` |  | ref → path |  |  | Id of a &lt;path&gt; element whose d is used. |
+| `path` |  | ref to path |  |  | Id of a &lt;path&gt; element whose d is used. |
 | `fillRule` |  | `nonzero` \| `evenodd` | `nonzero` |  | How nested contours become holes (SVG fill-rule). |
 | `angle` |  | angle | `360` | > 0, ≤ 360 | Revolution angle in degrees. |
 | `segments` |  | int |  | ≥ 3, ≤ 1024 | Fixed number of radial segments. |
@@ -418,7 +418,7 @@ Accepts the common attributes, plus:
 |---|---|---|---|---|---|
 | `collide` |  | bool | `true` |  | When false the camera may pass through the element and its children (see &lt;controls collide&gt;). |
 | `d` |  | path2d |  |  | SVG path data in the local XY plane (y up): M L H V C S Q T A Z. |
-| `path` |  | ref → path |  |  | Id of a &lt;path&gt; element whose d is used. |
+| `path` |  | ref to path |  |  | Id of a &lt;path&gt; element whose d is used. |
 | `fillRule` |  | `nonzero` \| `evenodd` | `nonzero` |  | How nested contours become holes (SVG fill-rule). |
 | `radius` | `r` | number |  | > 0 | Circular profile radius (alternative to d/path). |
 | `along` **(required)** |  | spine |  |  | Spine: x,y,z points, 3D path data (M L C S Q T Z) or helix(r,pitch,turns). |

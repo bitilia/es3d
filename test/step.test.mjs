@@ -785,7 +785,7 @@ test('a cylindrical solid becomes a cylinder', async () => {
   boundsClose(mesh.scene.bounds, solid.scene.bounds, 1e-3);
 });
 
-test('parcel STEP files from Shapr3D become ES3D shapes, with no mesh and the same surface', async () => {
+test('parcel STEP files become ES3D shapes, with no mesh and the same surface', async () => {
   for (const name of ['box.step', 'box_top.step', 'side_ties.step', 'top_bowtie.step']) {
     const bytes = readFileSync(fileURLToPath(new URL(`../docs/demo/parcel/models/${name}`, import.meta.url)));
     const imported = await importFiles([{ name, bytes }]);

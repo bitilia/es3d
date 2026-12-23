@@ -1,34 +1,20 @@
-// A document compiled somewhere else (a worker), ready to place.
+// A document compiled in a worker, ready to place.
 //
-// compile() makes objects that cannot cross to another thread: the scene
-// graph's geometry entries hold generator closures over the parsed tree. So a
-// worker runs the whole pipeline and also generates the meshes, and sends
-// back only plain data, most of it as transferred buffers (nothing copied):
+// What compile() makes cannot cross threads: its geometry entries hold closures. So the
+// worker also generates the meshes and sends plain data, mostly as transferred buffers:
+// the instance table, a descriptor per geometry, meshes this worker has not sent
+// before, materials, lights, cameras, lod switches, bounds and diagnostics. Equal
+// levels are sent once, and all meshes are packed into four buffers, because every
+// transfer has a cost of its own.
 //
-//   - the instance table (RenderScene rows, exact length),
-//   - each geometry's descriptor fields (key, identity, levels, bounds) as
-//     columns and, for keys this worker has not sent before, its generated
-//     meshes with the diagnostics generation reported. A level identical to
-//     the one before it (a straight-sided extrusion has four) is sent once
-//     and shared, and every mesh of the document is packed into four buffers:
-//     a few transfers, not four per level (thousands for a large tile, each
-//     with a cost of its own when the message arrives).
-//   - material parameters, lights, cameras, lod switches, bounds,
-//   - the diagnostics as plain fields (Diagnostic is rebuilt here, so the
-//     codes, messages and locations are exactly those compile() reports).
+// resultFromPayload() turns that back into a RenderScene in the stage's GeometryCache:
+// known keys are reused, new ones adopt the worker's meshes, and a level that was not
+// sent is generated on first use. The parsed tree is not sent, since unpacking it costs
+// what parsing does; a page that needs it (setTransforms, names for a pick) has the
+// document compiled here then.
 //
-// The main thread turns that back into a RenderScene whose entries live in
-// the stage's GeometryCache (resultFromPayload): an entry whose key the cache
-// has is reused, a new one adopts the worker's meshes the way the persistent
-// store's are adopted, and a level the worker did not send is generated from
-// the document on first use. The parsed tree and the scene graph are never
-// sent: unpacking them would cost the main thread about what parsing does.
-// When a page needs them (setTransforms on that document, or names for a
-// pick), the document is compiled on the main thread then.
-//
-// A document the payload cannot carry (one with <animate>, which updateDynamic
-// rewalks through the graph every frame, or with textures) comes back as
-// `main: true`, and the main thread compiles it as it would without workers.
+// A document the payload cannot carry (<animate>, textures) comes back as `main: true`
+// and is compiled on the main thread.
 
 import { compile, elementDiagnostic } from '../pipeline.js';
 import { Diagnostic, LineIndex } from '../format/errors.js';

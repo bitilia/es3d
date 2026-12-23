@@ -1,11 +1,13 @@
-// Wavefront OBJ export (fully flattened triangles, the format has no
-// instancing) and a reasonably fast OBJ parser used by the benchmark and the
-// importer. The exporter is deliberately generous to OBJ: trimmed numbers,
-// de-duplicated normals and texture coordinates, one usemtl per material run.
+// Wavefront OBJ export (flattened: OBJ has no instancing) and a fast OBJ parser. The
+// exporter is generous to OBJ: trimmed numbers, shared normals and texture coordinates,
+// one usemtl per material run.
 
 import { Mesh, computeNormals } from '../geometry/mesh.js';
 import { linearToSrgb } from '../format/colors.js';
-import { exportableInstances, materialNames, fixed, buildExternalScene, InstanceTable } from './external-scene.js';
+import { exportableInstances, materialNames, buildExternalScene, InstanceTable } from './external-scene.js';
+import { triangulate } from '../path/triangulate.js';
+import { decimal } from './text-scan.js';
+import { PointIndex, TextWriter, fixed, scaled } from './text-writer.js';
 
 /**
  * @param {import('../scene/flatten.js').RenderScene} scene
@@ -16,26 +18,92 @@ import { exportableInstances, materialNames, fixed, buildExternalScene, Instance
  */
 export function exportOBJ(scene, meshOf, { lod = 0, digits = 5, name = 'scene', uvs = 'auto' } = {}) {
   const names = materialNames(scene.materials);
-  const out = [`# ES3D export: ${name}`, `mtllib ${name}.mtl`];
-  const vnIndex = new Map();
-  const vtIndex = new Map();
-  const vnLines = [];
-  const vtLines = [];
-  const vLines = [];
-  const faces = [];
+  const v = new TextWriter(1 << 16);
+  const vt = new TextWriter();
+  const vn = new TextWriter(1 << 14);
+  const faces = new TextWriter(1 << 16);
+  const normals = new PointIndex();
+  const coords = new PointIndex();
   let vCount = 0;
   let triangles = 0;
   let currentMat = -1;
   const m = new Float64Array(16);
+
+  /** The number of a normal or texture coordinate, written when it is new. Four decimals each. */
+  const shared = (index, out, keyword, x, y, z) => {
+    const known = index.size;
+    const i = index.add(scaled(x, 4) || 0, scaled(y, 4) || 0, scaled(z, 4) || 0);
+    if (i === known) {
+      out.ascii(keyword);
+      out.fixed(x, 4);
+      out.code(32);
+      out.fixed(y, 4);
+      if (keyword === 'vn ') {
+        out.code(32);
+        out.fixed(z, 4);
+      }
+      out.code(10);
+    }
+    return i + 1;
+  };
+
+  const writeLines = (idx) => {
+    for (let k = 0; k < idx.length; k += 2) {
+      faces.ascii('l ');
+      faces.int(idx[k] + 1 + vCount);
+      faces.code(32);
+      faces.int(idx[k + 1] + 1 + vCount);
+      faces.code(10);
+    }
+  };
+
+  const writeFaces = (idx, mirrored, texIndex, normalIndex) => {
+    for (let k = 0; k < idx.length; k += 3) {
+      faces.code(102); // f
+      for (let c = 0; c < 3; c++) {
+        // a mirrored copy keeps its front faces with the corners the other way around
+        const at = idx[k + (mirrored && c ? 3 - c : c)];
+        faces.code(32);
+        faces.int(at + 1 + vCount);
+        faces.code(47);
+        if (texIndex) faces.int(texIndex[at]);
+        faces.code(47);
+        faces.int(normalIndex[at]);
+      }
+      faces.code(10);
+    }
+    triangles += idx.length / 3;
+  };
+
+  const writePositions = (p, n) => {
+    for (let k = 0; k < n; k++) {
+      const x = p[k * 3], y = p[k * 3 + 1], z = p[k * 3 + 2];
+      v.ascii('v ');
+      v.fixed(m[0] * x + m[4] * y + m[8] * z + m[12], digits);
+      v.code(32);
+      v.fixed(m[1] * x + m[5] * y + m[9] * z + m[13], digits);
+      v.code(32);
+      v.fixed(m[2] * x + m[6] * y + m[10] * z + m[14], digits);
+      v.code(10);
+    }
+  };
+
   for (const i of exportableInstances(scene)) {
     const entry = scene.geometries[scene.geom[i]];
     const mesh = meshOf(entry, Math.min(lod, entry.lods - 1));
-    if (!mesh.vertexCount) continue;
+    const n = mesh.vertexCount;
+    if (!n) continue;
     for (let k = 0; k < 16; k++) m[k] = scene.matrices[i * 16 + k];
     const mi = scene.mat[i];
     if (mi !== currentMat) {
-      faces.push(`usemtl ${names[mi]}`);
+      faces.text(`usemtl ${names[mi]}\n`);
       currentMat = mi;
+    }
+    writePositions(mesh.positions, n);
+    if (mesh.kind === 'lines') {
+      writeLines(mesh.indices);
+      vCount += n;
+      continue;
     }
     // normal matrix = cofactor (sign-corrected)
     const c00 = m[5] * m[10] - m[6] * m[9], c01 = m[6] * m[8] - m[4] * m[10], c02 = m[4] * m[9] - m[5] * m[8];
@@ -43,66 +111,41 @@ export function exportOBJ(scene, meshOf, { lod = 0, digits = 5, name = 'scene', 
     const c20 = m[1] * m[6] - m[2] * m[5], c21 = m[2] * m[4] - m[0] * m[6], c22 = m[0] * m[5] - m[1] * m[4];
     const det = m[0] * c00 + m[1] * c01 + m[2] * c02;
     const sg = det < 0 ? -1 : 1;
-    const p = mesh.positions, nr = mesh.normals, uv = mesh.uvs;
-    const n = mesh.vertexCount;
-    const material = scene.materials[mi];
-    const withUV = uvs === true || (uvs === 'auto' && !!(material.map || material.normalMap));
-    const vt = new Int32Array(n);
-    const vn = new Int32Array(n);
+    const nr = mesh.normals;
+    const normalIndex = new Int32Array(n);
     for (let k = 0; k < n; k++) {
-      const x = p[k * 3], y = p[k * 3 + 1], z = p[k * 3 + 2];
-      vLines.push(`v ${fixed(m[0] * x + m[4] * y + m[8] * z + m[12], digits)} ${fixed(m[1] * x + m[5] * y + m[9] * z + m[13], digits)} ${fixed(m[2] * x + m[6] * y + m[10] * z + m[14], digits)}`);
-      if (mesh.kind === 'triangles') {
-        const a = nr[k * 3], b = nr[k * 3 + 1], c = nr[k * 3 + 2];
-        let nx = (c00 * a + c10 * b + c20 * c) * sg, ny = (c01 * a + c11 * b + c21 * c) * sg, nz = (c02 * a + c12 * b + c22 * c) * sg;
-        const l = Math.hypot(nx, ny, nz) || 1;
-        const key = `${fixed(nx / l, 4)} ${fixed(ny / l, 4)} ${fixed(nz / l, 4)}`;
-        let ni = vnIndex.get(key);
-        if (ni === undefined) {
-          ni = vnLines.length + 1;
-          vnIndex.set(key, ni);
-          vnLines.push('vn ' + key);
-        }
-        vn[k] = ni;
-        if (!withUV) continue;
-        const tkey = `${fixed(uv[k * 2], 4)} ${fixed(uv[k * 2 + 1], 4)}`;
-        let ti = vtIndex.get(tkey);
-        if (ti === undefined) {
-          ti = vtLines.length + 1;
-          vtIndex.set(tkey, ti);
-          vtLines.push('vt ' + tkey);
-        }
-        vt[k] = ti;
-      }
+      const a = nr[k * 3], b = nr[k * 3 + 1], c = nr[k * 3 + 2];
+      const nx = (c00 * a + c10 * b + c20 * c) * sg, ny = (c01 * a + c11 * b + c21 * c) * sg, nz = (c02 * a + c12 * b + c22 * c) * sg;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      normalIndex[k] = shared(normals, vn, 'vn ', nx / l, ny / l, nz / l);
     }
-    const idx = mesh.indices;
-    if (mesh.kind === 'lines') {
-      for (let k = 0; k < idx.length; k += 2) faces.push(`l ${idx[k] + 1 + vCount} ${idx[k + 1] + 1 + vCount}`);
-    } else {
-      for (let k = 0; k < idx.length; k += 3) {
-        let a = idx[k], b = idx[k + 1], c = idx[k + 2];
-        if (det < 0) [b, c] = [c, b];
-        if (withUV) faces.push(`f ${a + 1 + vCount}/${vt[a]}/${vn[a]} ${b + 1 + vCount}/${vt[b]}/${vn[b]} ${c + 1 + vCount}/${vt[c]}/${vn[c]}`);
-        else faces.push(`f ${a + 1 + vCount}//${vn[a]} ${b + 1 + vCount}//${vn[b]} ${c + 1 + vCount}//${vn[c]}`);
-      }
-      triangles += idx.length / 3;
+    const material = scene.materials[mi];
+    let texIndex = null;
+    if (uvs === true || (uvs === 'auto' && (material.map || material.normalMap))) {
+      texIndex = new Int32Array(n);
+      for (let k = 0; k < n; k++) texIndex[k] = shared(coords, vt, 'vt ', mesh.uvs[k * 2], mesh.uvs[k * 2 + 1], 0);
     }
+    writeFaces(mesh.indices, det < 0, texIndex, normalIndex);
     vCount += n;
   }
-  const parts = [out, vLines, vtLines, vnLines, faces].filter((a) => a.length).map((a) => a.join('\n'));
+  const out = new TextWriter(v.length + vt.length + vn.length + faces.length + 1024);
+  out.text(`# ES3D export: ${name}\nmtllib ${name}.mtl\n`);
+  for (const part of [v, vt, vn, faces]) out.append(part);
+  return { obj: out.toString(), mtl: materialLibrary(scene.materials, names), vertices: vCount, triangles };
+}
+
+function materialLibrary(materials, names) {
   const mtl = [];
-  scene.materials.forEach((mat, i) => {
+  materials.forEach((mat, i) => {
     const kd = mat.baseColor.slice(0, 3).map((c) => fixed(linearToSrgb(c), 4)).join(' ');
     const ke = mat.emissive.map((c) => fixed(Math.min(1, linearToSrgb(c)), 4)).join(' ');
     mtl.push(`newmtl ${names[i]}`, `Kd ${kd}`, `Ke ${ke}`, `d ${fixed(mat.opacity, 4)}`, `Pr ${fixed(mat.roughness, 4)}`, `Pm ${fixed(mat.metallic, 4)}`, '');
   });
-  return { obj: parts.join('\n') + '\n', mtl: mtl.join('\n'), vertices: vCount, triangles };
+  return mtl.join('\n');
 }
 
 // ---------------------------------------------------------------------------
 // parsing
-
-const POW10 = Array.from({ length: 23 }, (_, i) => 10 ** i); // exact doubles
 
 function parseMtl(text) {
   const mats = new Map();
@@ -129,6 +172,46 @@ function parseMtl(text) {
   return mats;
 }
 
+/** The cross product of the edges ab and bc of a corner, written into out. */
+function cornerNormal(p, a, b, c, out) {
+  const ux = p[b * 3] - p[a * 3], uy = p[b * 3 + 1] - p[a * 3 + 1], uz = p[b * 3 + 2] - p[a * 3 + 2];
+  const vx = p[c * 3] - p[b * 3], vy = p[c * 3 + 1] - p[b * 3 + 1], vz = p[c * 3 + 2] - p[b * 3 + 2];
+  out[0] = uy * vz - uz * vy;
+  out[1] = uz * vx - ux * vz;
+  out[2] = ux * vy - uy * vx;
+  return out;
+}
+
+/** The polygon's normal (Newell), or null when it turns the same way at every corner and a fan of triangles is right. */
+function concaveNormal(p, refs) {
+  const count = refs.length;
+  const normal = [0, 0, 0];
+  const corners = refs.map((r, i) => cornerNormal(p, refs[(i + count - 1) % count], r, refs[(i + 1) % count], []));
+  for (let i = 1; i + 1 < count; i++) {
+    const t = cornerNormal(p, refs[0], refs[i], refs[i + 1], []);
+    for (let k = 0; k < 3; k++) normal[k] += t[k];
+  }
+  const size = Math.hypot(...normal);
+  const reflex = corners.some((c) => c[0] * normal[0] + c[1] * normal[1] + c[2] * normal[2] < -1e-9 * size * size);
+  return reflex ? normal : null;
+}
+
+/** Add the triangles of a face: a fan, or cut along its outline when it has a corner that points inwards. */
+function addFace(group, refs) {
+  const normal = refs.length > 3 ? concaveNormal(group.p, refs) : null;
+  if (normal) {
+    // seen along the axis the face looks most towards, counter-clockwise
+    const axis = normal.reduce((best, v, k) => (Math.abs(v) > Math.abs(normal[best]) ? k : best), 0);
+    const [u, v] = normal[axis] > 0 ? [(axis + 1) % 3, (axis + 2) % 3] : [(axis + 2) % 3, (axis + 1) % 3];
+    const cut = triangulate(refs.flatMap((r) => [group.p[r * 3 + u], group.p[r * 3 + v]]));
+    if (cut && cut.length) {
+      for (const i of cut) group.idx.push(refs[i]);
+      return;
+    }
+  }
+  for (let k = 2; k < refs.length; k++) group.idx.push(refs[0], refs[k - 1], refs[k]);
+}
+
 /**
  * Parse OBJ text (and optional MTL text) into meshes grouped by material.
  * Faces are scanned character by character and corners are de-duplicated
@@ -137,6 +220,8 @@ function parseMtl(text) {
  * @returns {{groups: {material: string, mesh: Mesh}[], materials: Map, stats: object}}
  */
 export function parseOBJ(text, mtlText = '') {
+  // a backslash at the end of a line continues it
+  if (text.includes('\\')) text = text.replace(/\\\r?\n/g, ' ');
   const pos = [];
   const nrm = [];
   const tex = [];
@@ -209,39 +294,13 @@ export function parseOBJ(text, mtlText = '') {
   };
   let i = 0;
   const L = text.length;
-  // plain decimals (the common case) are converted with one exact division,
-  // which gives the same correctly rounded double as Number(); anything else
-  // (exponents, very long mantissas) goes through Number()
-  const decimal = (start, end) => {
-    let k = start;
-    let neg = false;
-    const c0 = text.charCodeAt(k);
-    if (c0 === 45 || c0 === 43) {
-      neg = c0 === 45;
-      k++;
-    }
-    let mant = 0, scale = 0, dot = false, digits = 0;
-    for (; k < end; k++) {
-      const c = text.charCodeAt(k);
-      if (c >= 48 && c <= 57) {
-        if (mant > 9e14) return +text.slice(start, end);
-        mant = mant * 10 + (c - 48);
-        digits++;
-        if (dot) scale++;
-      } else if (c === 46 && !dot) dot = true;
-      else return +text.slice(start, end);
-    }
-    if (!digits || scale > 22) return +text.slice(start, end);
-    const v = scale ? mant / POW10[scale] : mant;
-    return neg ? -v : v;
-  };
   const readFloats = (start, end, out, count) => {
     let k = start;
     for (let c = 0; c < count; c++) {
       while (k < end && (text.charCodeAt(k) === 32 || text.charCodeAt(k) === 9)) k++;
       let e = k;
       while (e < end && text.charCodeAt(e) !== 32 && text.charCodeAt(e) !== 9) e++;
-      out.push(k < e ? decimal(k, e) : 0);
+      out.push(k < e ? decimal(text, k, e) : 0);
       k = e;
     }
   };
@@ -300,7 +359,7 @@ export function parseOBJ(text, mtlText = '') {
       else if (c1 === 116) readFloats(s + 3, end, tex, 2);
     } else if (c0 === 102 && (c1 === 32 || c1 === 9)) {
       readRefs(s + 2, end);
-      for (let k = 2; k < refs.length; k++) group.idx.push(refs[0], refs[k - 1], refs[k]);
+      addFace(group, refs);
     } else if (c0 === 108 && (c1 === 32 || c1 === 9)) {
       readRefs(s + 2, end);
       for (let k = 0; k + 1 < refs.length; k++) group.lines.push(refs[k], refs[k + 1]);

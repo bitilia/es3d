@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// One minified ES module with ES3D's whole browser-safe API (src/browser.js):
-// documents, the renderer and the stage, and file conversion in the page.
-// Written to browser/es3d.min.js and published as @es3d/es3d/browser. Built
-// the way the stage file is (build-stage.mjs): one file, no source map, no
-// import of another file, and nothing that only runs in Node.
+// One minified module with ES3D's browser API (src/browser.js): documents, renderer,
+// stage and file conversion. Written to browser/es3d.min.js, published as
+// @es3d/es3d/browser. Like the stage file (build-stage.mjs) it has no source map,
+// imports nothing and needs nothing from Node.
 
 import fs from 'node:fs';
 import path from 'node:path';

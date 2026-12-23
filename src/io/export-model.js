@@ -1,21 +1,14 @@
 // Scene description shared by the X3D, USD, OpenSCAD and three.js exporters.
 //
-// structure 'keep' walks the scene graph. A shape stays a primitive wherever
-// the target has one; the size is the element's own size, taken from the
-// schema defaults and from the canonical unit matrix in registry.js (the unit
-// matrix is not applied a second time). A shape the target cannot say stays
-// one mesh per geometry entry, at the requested tessellation level.
+// structure 'keep' walks the scene graph: a shape stays a primitive where the target
+// has one, with the element's own size (the unit matrix from registry.js is not applied
+// again). Others become one mesh per geometry at the requested level. <repeat> and
+// <scatter> stay rules that each writer expands with the target's own reuse.
 //
-// structure 'flatten' walks the RenderScene, the same triangles as the glTF
-// and OBJ exporters at that level, one mesh per geometry and one instance per
-// drawn copy.
+// structure 'flatten' walks the RenderScene: the same triangles as glTF and OBJ.
 //
-// <lod> keeps its first child, which is the most detailed alternative, matching
-// exportableInstances(). <repeat> and <scatter> stay as placement rules; each
-// writer expands them with the target's own reuse (a loop, a point instancer,
-// or a copy per placement). Scatter placements are computed here, with the
-// same mulberry32 and es3dSin the flattener uses, so a baked copy lands on the
-// same point.
+// <lod> keeps its first, most detailed child. Scatter placements use the flattener's
+// own mulberry32 and es3dSin, so baked copies land on the same points.
 
 import * as mat4 from '../math/mat4.js';
 import { valueOf } from '../format/schema.js';
@@ -95,138 +88,153 @@ function regionsOf(src, lod, curves) {
   }));
 }
 
+/** Outline of a filled <extrude> or <path>, or null. */
+function filledRegions(el, lod, curves) {
+  const src = pathOf(el);
+  return src ? regionsOf(src, lod, curves) : null;
+}
+
+function roundSolid(el, lod) {
+  const radius = valueOf(el, 'radius');
+  const height = valueOf(el, 'height');
+  let top = 0;
+  if (el.name !== 'cone') top = el.values.radiusTop !== undefined ? el.values.radiusTop : radius;
+  const caps = valueOf(el, 'caps');
+  const segments = segs(el, 48, 8, lod);
+  if (!(radius > 0) || !(height > 0)) return null;
+  if (top === 0) return { kind: 'cone', radius, height, caps, segments, key: `cone:${radius}:${height}:${caps}:${segments}` };
+  if (Math.abs(top - radius) < 1e-12) return { kind: 'cylinder', radius, height, caps, segments, key: `cyl:${radius}:${height}:${caps}:${segments}` };
+  return { kind: 'frustum', radius, radiusTop: top, height, caps, segments, key: `frustum:${radius}:${top}:${height}:${caps}:${segments}` };
+}
+
+function revolveSolid(el, lod, curves) {
+  const src = pathOf(el);
+  if (!src) return null;
+  if (hasCurve(src.path.segments)) curves.count++;
+  const contours = flattenPath(src.path.segments, { tolerance: tolerance(src.path.segments, lod) });
+  if (contours.length !== 1) return null;
+  const raw = contours[0].points;
+  for (let i = 0; i < raw.length; i += 2) if (raw[i] < -1e-6) return null;
+  const points = [];
+  for (let i = 0; i < raw.length; i += 2) points.push(Math.max(0, raw[i]), raw[i + 1]);
+  const closed = !!contours[0].closed;
+  const angle = valueOf(el, 'angle');
+  const segments = el.values.segments || Math.max(3, Math.round(lodSegments(48, lod, 1, 8) * Math.min(1, angle / 360) + (angle < 360 ? 1 : 0)));
+  return { kind: 'revolve', points, closed, angle, segments, doubleSided: angle < 360 - 1e-6 || !closed, key: `revolve:${angle}:${segments}:${closed}:${contourKey([{ outer: points, holes: [] }])}` };
+}
+
+/** The bore of a gear: a circle, wound clockwise because it is a hole. */
+function boreHole(bore, module, lod) {
+  const c = circleContour(bore / module, lodSegments(48, lod, 1, 8));
+  const n = c.points.length / 2;
+  const hole = new Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    const j = n - 1 - i;
+    hole[i * 2] = c.points[j * 2] * module;
+    hole[i * 2 + 1] = c.points[j * 2 + 1] * module;
+  }
+  return hole;
+}
+
+function gearSolid(el, lod) {
+  if (valueOf(el, 'bevel') > 0) return null;
+  const teeth = valueOf(el, 'teeth');
+  const module = valueOf(el, 'module');
+  const pa = valueOf(el, 'pressureAngle');
+  const depth = valueOf(el, 'depth');
+  const bore = valueOf(el, 'bore');
+  const center = valueOf(el, 'center');
+  const g = gearOutline(teeth, pa, lodSegments(8, lod, 1, 2), lodSegments(4, lod, 1, 2));
+  const regions = [{ outer: scalePts(g.outline.points, module), holes: bore > 0 ? [boreHole(bore, module, lod)] : [] }];
+  return { kind: 'extrude', depth, center, regions, key: `gear:${teeth}:${module}:${pa}:${depth}:${bore}:${center}:${contourKey(regions)}` };
+}
+
+/** Per element: the primitive that says the same shape, or null when there is none. */
+const SOLIDS = {
+  box(el) {
+    if (valueOf(el, 'radius') > 0) return null;
+    const size = valueOf(el, 'size');
+    return { kind: 'box', size: size.slice(), key: `box:${size.join('x')}` };
+  },
+  sphere(el, lod) {
+    const radius = valueOf(el, 'radius');
+    const segments = segs(el, 48, 8, lod);
+    return { kind: 'sphere', radius, segments, key: `sphere:${radius}:${segments}` };
+  },
+  cylinder: roundSolid,
+  cone: roundSolid,
+  capsule(el, lod) {
+    const radius = valueOf(el, 'radius');
+    const height = valueOf(el, 'height');
+    const segments = segs(el, 32, 8, lod);
+    return { kind: 'capsule', radius, height, segments, key: `capsule:${radius}:${height}:${segments}` };
+  },
+  plane(el) {
+    const size = valueOf(el, 'size');
+    return { kind: 'plane', width: size[0], depth: size[1], key: `plane:${size[0]}x${size[1]}` };
+  },
+  torus(el, lod) {
+    if (valueOf(el, 'arc') < 360 - 1e-6) return null;
+    const radius = valueOf(el, 'radius');
+    const tube = valueOf(el, 'tube');
+    const segments = segs(el, 64, 8, lod);
+    const tubeSegments = el.values.tubeSegments || lodSegments(24, lod, 1, 6);
+    return { kind: 'torus', radius, tube, segments, tubeSegments, key: `torus:${radius}:${tube}:${segments}:${tubeSegments}` };
+  },
+  line(el, lod) {
+    if (!(valueOf(el, 'radius') > 0)) return null;
+    const segments = segs(el, 48, 8, lod);
+    return { kind: 'cylinder', radius: 1, height: 1, caps: true, segments, key: `tube:${segments}` };
+  },
+  extrude(el, lod, curves) {
+    const regions = valueOf(el, 'bevel') > 0 ? null : filledRegions(el, lod, curves);
+    if (!regions) return null;
+    const depth = valueOf(el, 'depth');
+    const center = valueOf(el, 'center');
+    return { kind: 'extrude', depth, center, regions, key: `extrude:${depth}:${center}:${contourKey(regions)}` };
+  },
+  polygon(el) {
+    const points = el.values.points;
+    if (!points || points.length < 6) return null;
+    const regions = [{ outer: pts2(points), holes: [] }];
+    return { kind: 'surface', regions, key: `poly:${contourKey(regions)}` };
+  },
+  path(el, lod, curves) {
+    const regions = filledRegions(el, lod, curves);
+    return regions && { kind: 'surface', regions, key: `path:${contourKey(regions)}` };
+  },
+  revolve: revolveSolid,
+  gear: gearSolid,
+};
+
 /**
  * A primitive in element space, or null when the shape has to be a mesh.
  * `unit` means the mesh (or the unit cylinder of a straight tube) still needs
  * the canonical unit matrix from the registry.
  */
 function parametric(el, lod, curves) {
-  const name = el.name;
-  if (name === 'box') {
-    if (valueOf(el, 'radius') > 0) return null;
-    const size = valueOf(el, 'size');
-    return { solid: { kind: 'box', size: size.slice(), key: `box:${size.join('x')}` } };
-  }
-  if (name === 'sphere') {
-    const radius = valueOf(el, 'radius');
-    const segments = segs(el, 48, 8, lod);
-    return { solid: { kind: 'sphere', radius, segments, key: `sphere:${radius}:${segments}` } };
-  }
-  if (name === 'cylinder' || name === 'cone') {
-    const radius = valueOf(el, 'radius');
-    const height = valueOf(el, 'height');
-    const top = name === 'cone' ? 0 : (el.values.radiusTop !== undefined ? el.values.radiusTop : radius);
-    const caps = valueOf(el, 'caps');
-    const segments = segs(el, 48, 8, lod);
-    if (!(radius > 0) || !(height > 0)) return null;
-    if (top === 0) return { solid: { kind: 'cone', radius, height, caps, segments, key: `cone:${radius}:${height}:${caps}:${segments}` } };
-    if (Math.abs(top - radius) < 1e-12) {
-      return { solid: { kind: 'cylinder', radius, height, caps, segments, key: `cyl:${radius}:${height}:${caps}:${segments}` } };
-    }
-    return { solid: { kind: 'frustum', radius, radiusTop: top, height, caps, segments, key: `frustum:${radius}:${top}:${height}:${caps}:${segments}` } };
-  }
-  if (name === 'capsule') {
-    const radius = valueOf(el, 'radius');
-    const height = valueOf(el, 'height');
-    const segments = segs(el, 32, 8, lod);
-    return { solid: { kind: 'capsule', radius, height, segments, key: `capsule:${radius}:${height}:${segments}` } };
-  }
-  if (name === 'plane') {
-    const size = valueOf(el, 'size');
-    return { solid: { kind: 'plane', width: size[0], depth: size[1], key: `plane:${size[0]}x${size[1]}` } };
-  }
-  if (name === 'torus') {
-    const arc = valueOf(el, 'arc');
-    if (arc < 360 - 1e-6) return null;
-    const radius = valueOf(el, 'radius');
-    const tube = valueOf(el, 'tube');
-    const segments = el.values.segments || lodSegments(64, lod, 1, 8);
-    const tubeSegments = el.values.tubeSegments || lodSegments(24, lod, 1, 6);
-    return { solid: { kind: 'torus', radius, tube, segments, tubeSegments, key: `torus:${radius}:${tube}:${segments}:${tubeSegments}` } };
-  }
-  if (name === 'line' && valueOf(el, 'radius') > 0) {
-    const segments = segs(el, 48, 8, lod);
-    return { solid: { kind: 'cylinder', radius: 1, height: 1, caps: true, segments, key: `tube:${segments}` }, unit: true };
-  }
-  if (name === 'extrude') {
-    if (valueOf(el, 'bevel') > 0) return null;
-    const src = pathOf(el);
-    if (!src) return null;
-    const regions = regionsOf(src, lod, curves);
-    if (!regions) return null;
-    const depth = valueOf(el, 'depth');
-    const center = valueOf(el, 'center');
-    return { solid: { kind: 'extrude', depth, center, regions, key: `extrude:${depth}:${center}:${contourKey(regions)}` } };
-  }
-  if (name === 'polygon') {
-    const points = el.values.points;
-    if (!points || points.length < 6) return null;
-    const regions = [{ outer: pts2(points), holes: [] }];
-    return { solid: { kind: 'surface', regions, key: `poly:${contourKey(regions)}` } };
-  }
-  if (name === 'path') {
-    const src = pathOf(el);
-    if (!src) return null;
-    const regions = regionsOf(src, lod, curves);
-    if (!regions) return null;
-    return { solid: { kind: 'surface', regions, key: `path:${contourKey(regions)}` } };
-  }
-  if (name === 'revolve') {
-    const src = pathOf(el);
-    if (!src) return null;
-    if (hasCurve(src.path.segments)) curves.count++;
-    const contours = flattenPath(src.path.segments, { tolerance: tolerance(src.path.segments, lod) });
-    if (contours.length !== 1) return null;
-    const raw = contours[0].points;
-    for (let i = 0; i < raw.length; i += 2) if (raw[i] < -1e-6) return null;
-    const points = [];
-    for (let i = 0; i < raw.length; i += 2) points.push(Math.max(0, raw[i]), raw[i + 1]);
-    const closed = !!contours[0].closed;
-    const angle = valueOf(el, 'angle');
-    const segments = el.values.segments || Math.max(3, Math.round(lodSegments(48, lod, 1, 8) * Math.min(1, angle / 360) + (angle < 360 ? 1 : 0)));
-    return { solid: { kind: 'revolve', points, closed, angle, segments, doubleSided: angle < 360 - 1e-6 || !closed, key: `revolve:${angle}:${segments}:${closed}:${contourKey([{ outer: points, holes: [] }])}` } };
-  }
-  if (name === 'gear') {
-    if (valueOf(el, 'bevel') > 0) return null;
-    const teeth = valueOf(el, 'teeth');
-    const module = valueOf(el, 'module');
-    const pa = valueOf(el, 'pressureAngle');
-    const depth = valueOf(el, 'depth');
-    const bore = valueOf(el, 'bore');
-    const center = valueOf(el, 'center');
-    const flank = lodSegments(8, lod, 1, 2);
-    const arc = lodSegments(4, lod, 1, 2);
-    const g = gearOutline(teeth, pa, flank, arc);
-    const regions = [{ outer: scalePts(g.outline.points, module), holes: [] }];
-    if (bore > 0) {
-      const c = circleContour(bore / module, lodSegments(48, lod, 1, 8));
-      const n = c.points.length / 2;
-      const hole = new Array(n * 2);
-      for (let i = 0; i < n; i++) {
-        const j = n - 1 - i;
-        hole[i * 2] = c.points[j * 2] * module;
-        hole[i * 2 + 1] = c.points[j * 2 + 1] * module;
-      }
-      regions[0].holes.push(hole);
-    }
-    return { solid: { kind: 'extrude', depth, center, regions, key: `gear:${teeth}:${module}:${pa}:${depth}:${bore}:${center}:${contourKey(regions)}` } };
-  }
-  return null;
+  const solid = Object.hasOwn(SOLIDS, el.name) ? SOLIDS[el.name](el, lod, curves) : null;
+  if (!solid) return null;
+  return el.name === 'line' ? { solid, unit: true } : { solid };
 }
 
-function meshSolid(node, meshOf, lod) {
-  const entry = node.geometry;
+/** Solids a target may only have in round form. */
+const ROUND = new Set(['sphere', 'cylinder', 'cone', 'capsule']);
+/** From this many sides on, a round solid stands for the shape. */
+const ROUND_SIDES = 24;
+
+/** Whether an element asks for few enough sides that they are part of its look, as in a hexagonal nut. */
+const isFaceted = (el) => ROUND.has(el.name) && el.values.segments > 0 && el.values.segments < ROUND_SIDES;
+
+/** The triangles (or lines) of a geometry entry as a solid. */
+function entrySolid(entry, meshOf, lod) {
   const mesh = meshOf(entry, Math.min(lod, entry.lods - 1));
-  const kind = mesh.kind === 'lines' ? 'lines' : 'mesh';
   return {
-    solid: {
-      kind,
-      key: `g${entry.id}`,
-      positions: mesh.positions,
-      normals: mesh.normals,
-      indices: mesh.indices,
-    },
-    unit: true,
+    kind: mesh.kind === 'lines' ? 'lines' : 'mesh',
+    key: `g${entry.id}`,
+    positions: mesh.positions,
+    normals: mesh.normals,
+    indices: mesh.indices,
   };
 }
 
@@ -262,12 +270,152 @@ const FALLBACK = {
   path: 'filled path',
 };
 
+/** Whether a solid has faces that can be seen from behind. */
+function isOpen(solid) {
+  if (solid.doubleSided || solid.kind === 'plane' || solid.kind === 'surface' || solid.kind === 'lines') return true;
+  return (solid.kind === 'cylinder' || solid.kind === 'cone' || solid.kind === 'frustum') && solid.caps === false;
+}
+
+const hasTexture = (m) => !!(m.map || m.normalMap || m.emissiveMap || m.metallicRoughnessMap || m.occlusionMap);
+
+/** The RenderScene as one group: a mesh per geometry, an instance per drawn copy. */
+function flattenedRoot(scene, materials, meshOf, level, addMesh) {
+  const solids = new Map();
+  const children = [];
+  for (const i of exportableInstances(scene)) {
+    const gi = scene.geom[i];
+    let solid = solids.get(gi);
+    if (!solid) {
+      const entry = scene.geometries[gi];
+      solid = { ...entrySolid(entry, meshOf, level), doubleSided: !!entry.doubleSided };
+      solids.set(gi, solid);
+      addMesh(solid);
+    }
+    const mi = scene.mat[i];
+    const matrix = Float64Array.from(scene.matrices.subarray(i * 16, i * 16 + 16));
+    const mp = materials.list[mi];
+    children.push({
+      kind: 'shape',
+      matrix: mat4.isIdentity(matrix, 1e-7) ? null : matrix,
+      solid,
+      material: mi,
+      inherits: false,
+      doubleSided: !!(solid.doubleSided || (mp && mp.doubleSided)),
+    });
+  }
+  return children.length === 1 ? children[0] : { kind: 'group', matrix: null, children };
+}
+
+/**
+ * The scene graph as an export tree.
+ * @param {{materials: object, meshOf: Function, level: number, curves: {count: number}, count: Function, addMesh: Function, reasons: Map, roundOnly: boolean}} ctx
+ */
+function treeOf(rootNode, ctx) {
+  const { materials, meshOf, level, curves, count, addMesh, reasons, roundOnly } = ctx;
+
+  const solidOf = (node) => {
+    const faceted = roundOnly && isFaceted(node.el);
+    const built = faceted ? null : parametric(node.el, level, curves);
+    if (built) return built;
+    const why = faceted ? `${node.el.name} with flat sides` : FALLBACK[node.el.name] || node.el.name;
+    reasons.set(why, (reasons.get(why) || 0) + 1);
+    const solid = entrySolid(node.geometry, meshOf, level);
+    addMesh(solid);
+    return { solid, unit: true };
+  };
+
+  const shape = (node, local, mat, col, own) => {
+    if (!node.geometry) return null;
+    const { solid, unit } = solidOf(node);
+    const mi = materials.resolve(mat, col);
+    const mp = materials.list[mi];
+    if (mp && hasTexture(mp)) count('texture');
+    return {
+      kind: 'shape',
+      matrix: composed(local, unit ? node.unit : null),
+      meshMatrix: composed(local, node.unit),
+      entry: node.geometry,
+      solid,
+      material: mi,
+      own,
+      inherits: own.material === null && own.color === null,
+      doubleSided: !!(isOpen(solid) || node.geometry.doubleSided || (mp && mp.doubleSided)),
+    };
+  };
+
+  const walkAll = (nodes, mat, col) => nodes.map((c) => walk(c, mat, col)).filter(Boolean);
+
+  const walk = (node, inMat, inCol) => {
+    if (!node) return null;
+    if (node.visible === false) {
+      count('hidden');
+      return null;
+    }
+    if (node.anims && node.anims.length) count('animated');
+    if (node.kind === 'light' || node.kind === 'camera') return null;
+    const local = node.scriptLocal || node.local || null;
+    const own = styleOf(node);
+    // an own material replaces the inherited colour too
+    const mat = own.material !== null ? own.material : inMat;
+    let col = own.material !== null ? null : inCol;
+    if (own.color !== null) col = own.color;
+
+    switch (node.kind) {
+      case 'shape':
+        return shape(node, local, mat, col, own);
+      case 'lod':
+        if (node.children.length > 1) count('lod', node.children.length - 1);
+        return group(local, walkAll(node.children.slice(0, 1), mat, col), own);
+      case 'repeat': {
+        const children = walkAll(node.children, mat, col);
+        if (!children.length || !node.count) return null;
+        return group(local, [{ kind: 'repeat', count: node.count, step: new Float64Array(node.step), children, own: NO_STYLE }], own);
+      }
+      case 'scatter': {
+        const children = walkAll(node.children, mat, col);
+        if (!children.length || !node.params || !node.params.count) return null;
+        for (const id of node.params.randomMaterial || []) materials.resolve(id, null);
+        return group(local, [{ kind: 'scatter', params: node.params, children, own: NO_STYLE }], own);
+      }
+      case 'use':
+        return group(local, walkAll([node.target, ...node.children], mat, col), own);
+      default:
+        return group(local, walkAll(node.children, mat, col), own);
+    }
+  };
+  return walk(rootNode, null, null) || { kind: 'group', matrix: null, children: [] };
+}
+
+/** What the export left out or changed, one sentence each. */
+/** Plurals that are not the word with an s. */
+const PLURALS = {
+  'sphere with flat sides': 'spheres with flat sides',
+  'cylinder with flat sides': 'cylinders with flat sides',
+  'cone with flat sides': 'cones with flat sides',
+  'capsule with flat sides': 'capsules with flat sides',
+  'rounded box': 'rounded boxes', 'partial torus': 'partial tori', 'authored mesh': 'authored meshes', 'tube along a path': 'tubes along a path' };
+const pluralOf = (what) => PLURALS[what] || `${what}s`;
+
+function lossNotes(counts) {
+  const notes = [];
+  const say = (key, text) => {
+    const n = counts.get(key);
+    if (n) notes.push(text(n.toLocaleString('en-US'), n === 1 ? '' : 's'));
+  };
+  say('lod', (n, s) => `${n} level-of-detail alternative${s} omitted; the most detailed child is written.`);
+  say('animated', (n, s) => `${n} animated transform${s} written at the rest pose.`);
+  say('hidden', (n, s) => `${n} hidden element${s} omitted.`);
+  say('texture', (n, s) => `${n} material${s} lost texture maps; the base colour is kept.`);
+  return notes;
+}
+
 /**
  * @param {{graph: object, scene: object, doc: object}} compiled
  * @param {(entry: object, lod: number) => object} meshOf
- * @param {{lod?: number, structure?: 'keep'|'flatten'}} [opts]
+ * @param {{lod?: number, structure?: 'keep'|'flatten', roundOnly?: boolean}} [opts]
+ *        roundOnly: the target's solids have no number of sides, so few-sided ones become meshes
  */
-export function buildExportModel(compiled, meshOf, { lod = 0, structure = 'keep' } = {}) {
+export function buildExportModel(compiled, meshOf, { lod = 0, structure = 'keep', roundOnly = false } = {}) {
   const level = Math.max(0, Math.min(3, lod | 0));
   const { graph, scene, doc } = compiled;
   const materials = graph.materials;
@@ -282,138 +430,19 @@ export function buildExportModel(compiled, meshOf, { lod = 0, structure = 'keep'
     else if (solid.kind === 'lines') meshTriangles += solid.indices.length / 2;
   };
 
-  let root = null;
+  let root;
   if (structure === 'flatten') {
-    const solids = new Map();
-    const children = [];
-    for (const i of exportableInstances(scene)) {
-      const gi = scene.geom[i];
-      let solid = solids.get(gi);
-      if (!solid) {
-        const entry = scene.geometries[gi];
-        const mesh = meshOf(entry, Math.min(level, entry.lods - 1));
-        solid = {
-          kind: mesh.kind === 'lines' ? 'lines' : 'mesh',
-          key: `g${entry.id}`,
-          positions: mesh.positions,
-          normals: mesh.normals,
-          indices: mesh.indices,
-          doubleSided: !!entry.doubleSided,
-        };
-        solids.set(gi, solid);
-        addMesh(solid);
-      }
-      const mi = scene.mat[i];
-      const matrix = new Float64Array(16);
-      const src = scene.matrices;
-      const o = i * 16;
-      for (let k = 0; k < 16; k++) matrix[k] = src[o + k];
-      const mp = materials.list[mi];
-      children.push({
-        kind: 'shape',
-        matrix: mat4.isIdentity(matrix, 1e-7) ? null : matrix,
-        solid,
-        material: mi,
-        inherits: false,
-        doubleSided: !!(solid.doubleSided || (mp && mp.doubleSided)),
-      });
-    }
-    root = children.length === 1 ? children[0] : { kind: 'group', matrix: null, children };
+    root = flattenedRoot(scene, materials, meshOf, level, addMesh);
     notes.push('Flattened to the triangles of the glTF and OBJ export at this level of detail, one mesh per geometry.');
   } else {
-    const reasonOf = new Map();
-    const walk = (node, inMat, inCol) => {
-      if (!node || node.visible === false) {
-        if (node && node.visible === false) count('hidden');
-        return null;
-      }
-      if (node.anims && node.anims.length) count('animated');
-      if (node.kind === 'light' || node.kind === 'camera') return null;
-      const local = node.scriptLocal || node.local || null;
-      let mat = inMat;
-      let col = inCol;
-      if (node.material !== null && node.material !== undefined) {
-        mat = node.material;
-        col = null;
-      }
-      if (node.color !== null && node.color !== undefined) col = node.color;
-      const inherits = (node.material === null || node.material === undefined) && (node.color === null || node.color === undefined);
-
-      const own = styleOf(node);
-      if (node.kind === 'lod') {
-        if (node.children.length > 1) count('lod', node.children.length - 1);
-        const chosen = node.children[0] ? walk(node.children[0], mat, col) : null;
-        return group(local, chosen ? [chosen] : [], own);
-      }
-      if (node.kind === 'repeat') {
-        const children = node.children.map((c) => walk(c, mat, col)).filter(Boolean);
-        if (!children.length || !node.count) return null;
-        return group(local, [{ kind: 'repeat', count: node.count, step: new Float64Array(node.step), children, own: NO_STYLE }], own);
-      }
-      if (node.kind === 'scatter') {
-        const children = node.children.map((c) => walk(c, mat, col)).filter(Boolean);
-        if (!children.length || !node.params || !node.params.count) return null;
-        if (node.params.randomMaterial) {
-          for (const id of node.params.randomMaterial) materials.resolve(id, null);
-        }
-        return group(local, [{ kind: 'scatter', params: node.params, children, own: NO_STYLE }], own);
-      }
-      if (node.kind === 'use') {
-        const parts = [];
-        if (node.target) {
-          const t = walk(node.target, mat, col);
-          if (t) parts.push(t);
-        }
-        for (const c of node.children) {
-          const t = walk(c, mat, col);
-          if (t) parts.push(t);
-        }
-        return group(local, parts, own);
-      }
-      if (node.kind === 'shape') {
-        if (!node.geometry) return null;
-        let built = parametric(node.el, level, curves);
-        if (!built) {
-          const why = FALLBACK[node.el.name] || node.el.name;
-          reasonOf.set(why, (reasonOf.get(why) || 0) + 1);
-          built = meshSolid(node, meshOf, level);
-          addMesh(built.solid);
-        }
-        const mi = materials.resolve(mat, col);
-        const mp = materials.list[mi];
-        if (mp && (mp.map || mp.normalMap || mp.emissiveMap || mp.metallicRoughnessMap || mp.occlusionMap)) count('texture');
-        const open = built.solid.kind === 'plane' || built.solid.kind === 'surface' || built.solid.kind === 'lines'
-          || built.solid.doubleSided || ((built.solid.kind === 'cylinder' || built.solid.kind === 'cone' || built.solid.kind === 'frustum') && built.solid.caps === false);
-        return {
-          kind: 'shape',
-          matrix: built.unit ? composed(local, node.unit) : composed(local, null),
-          meshMatrix: composed(local, node.unit),
-          entry: node.geometry,
-          solid: built.solid,
-          material: mi,
-          own,
-          inherits,
-          doubleSided: !!(open || node.geometry.doubleSided || (mp && mp.doubleSided)),
-        };
-      }
-      const children = [];
-      for (const c of node.children) {
-        const t = walk(c, mat, col);
-        if (t) children.push(t);
-      }
-      return group(local, children, own);
-    };
-    root = walk(graph.root, null, null) || { kind: 'group', matrix: null, children: [] };
-    for (const [why, n] of reasonOf) {
-      notes.push(`${n.toLocaleString('en-US')} ${why}${n === 1 ? '' : 's'} tessellated: the target has no primitive for ${n === 1 ? 'it' : 'them'}.`);
+    const reasons = new Map();
+    root = treeOf(graph.root, { materials, meshOf, level, curves, count, addMesh, reasons, roundOnly });
+    for (const [why, n] of reasons) {
+      notes.push(`${n.toLocaleString('en-US')} ${n === 1 ? why : pluralOf(why)} tessellated: the target has no primitive for ${n === 1 ? 'it' : 'them'}.`);
     }
     if (curves.count) notes.push(`${curves.count.toLocaleString('en-US')} curved outline${curves.count === 1 ? '' : 's'} flattened to polygons at this level of detail.`);
   }
-
-  if (counts.get('lod')) notes.push(`${counts.get('lod').toLocaleString('en-US')} level-of-detail alternative${counts.get('lod') === 1 ? '' : 's'} omitted; the most detailed child is written.`);
-  if (counts.get('animated')) notes.push(`${counts.get('animated').toLocaleString('en-US')} animated transform${counts.get('animated') === 1 ? '' : 's'} written at the rest pose.`);
-  if (counts.get('hidden')) notes.push(`${counts.get('hidden').toLocaleString('en-US')} hidden element${counts.get('hidden') === 1 ? '' : 's'} omitted.`);
-  if (counts.get('texture')) notes.push(`${counts.get('texture').toLocaleString('en-US')} material${counts.get('texture') === 1 ? '' : 's'} lost texture maps; the base colour is kept.`);
+  notes.push(...lossNotes(counts));
 
   const unit = (doc && doc.root && valueOf(doc.root, 'unit')) || 'm';
   const baked = new Map();
@@ -429,14 +458,7 @@ export function buildExportModel(compiled, meshOf, { lod = 0, structure = 'keep'
       if (!entry) return null;
       let hit = baked.get(entry);
       if (hit) return hit;
-      const mesh = meshOf(entry, Math.min(level, entry.lods - 1));
-      hit = {
-        kind: mesh.kind === 'lines' ? 'lines' : 'mesh',
-        key: `g${entry.id}`,
-        positions: mesh.positions,
-        normals: mesh.normals,
-        indices: mesh.indices,
-      };
+      hit = entrySolid(entry, meshOf, level);
       baked.set(entry, hit);
       return hit;
     },

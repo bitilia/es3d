@@ -16,6 +16,7 @@ export async function createStage(canvas, opts = {}) {
   let stage;
   try {
     stage = await createLibraryStage(canvas, {
+      shadows: true,
       ...opts,
       onError(message) {
         console.error(message);

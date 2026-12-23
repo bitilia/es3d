@@ -88,14 +88,10 @@ Triangles drawn so far: <span class="counter" id="tri-counter"><b>0</b><b>0</b><
 
 <h2>What can I do here?</h2>
 <ul>
-  <li><a href="convert/"><b>Convert a file</b></a>. SVG, OBJ, STL, STEP, glTF, X3D, USDA or OpenSCAD to ES3D, and ES3D back to glTF, OBJ, STL, STEP, X3D, USDA, OpenSCAD or a three.js module. The work happens in your browser. Nothing is uploaded.</li>
-  <li><a href="studio/"><b>Open ES3D Studio</b></a>. Edit the source with the scene beside it.</li>
-  <li><a href="modeller/"><b>Model something low-poly</b></a>. Type points in 3D, join them into flat planes and paint each one. The ES3D Modeller saves the model as polygons.</li>
-  <li><a href="demo/"><b>See the demos</b></a>. Small sites built with the library, a castle drawn two ways, and thirteen example files to open in Studio.</li>
-  <li><a href="https://chess.es3d.org" rel="noopener"><b>Play the Chess demo</b></a>. A full online chess game with a 3D board drawn from ES3D. Play it at chess.es3d.org.</li>
-  <li><a href="spec/"><b>Read the specification</b></a>, the <a href="reference/">element reference</a> and the <a href="stage/">stage API</a> for putting a scene on a page.</li>
-  <li><a href="media/"><b>Watch and read</b></a>. A short of the castle demo, the white paper, and posts about why ES3D exists.</li>
-  <li><a href="download/"><b>Get it</b></a>. <code>npm install @es3d/es3d</code>: the library, the renderer and the <code>es3d</code> command, under the Apache License 2.0. What changed in each version is in the <a href="history/">release history</a>.</li>
+  <li><a href="convert/"><b>Convert a file</b></a> to ES3D or from it: SVG, OBJ, STL, STEP, glTF and more. Nothing is uploaded.</li>
+  <li><a href="studio/"><b>Make a scene in ES3D Studio</b></a>. Write it as text, or build it from points and shapes.</li>
+  <li><a href="demo/"><b>See the demos</b></a>, or <a href="https://chess.es3d.org" rel="noopener">play chess</a> on an ES3D board.</li>
+  <li><a href="download/"><b>Put a scene on your site</b></a> with <code>npm install @es3d/es3d</code>, or <a href="ask-ai/">have an AI assistant do it</a>.</li>
 </ul>
 
 <h2>A tiny example</h2>
@@ -121,7 +117,7 @@ Triangles drawn so far: <span class="counter" id="tri-counter"><b>0</b><b>0</b><
 <p>That is 2,000 trees. The trunk and the cone are defined once. <code>&lt;scatter&gt;</code> places the copies with a seeded generator, so every viewer puts every tree in the same spot.</p>
 <p>About 400 bytes. The same forest as OBJ is tens of megabytes, because OBJ has to list every triangle of every tree.</p>
 <p>The renderer turns each shape into triangles at four levels of detail, then draws the copies with a handful of instanced calls.</p>
-<p><a class="button" href="studio/?example=forest">Open a forest like this in ES3D Studio</a></p>
+<p><a class="button" href="studio/?file=examples/04-forest.es3d">Open a forest like this in ES3D Studio</a></p>
 </div>
 </div>
 

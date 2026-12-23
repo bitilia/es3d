@@ -1,10 +1,7 @@
 #!/usr/bin/env node
-// Renders the pictures in README.md and the docs (docs/images/*.jpg): ES3D
-// Studio with a few examples, and the demo sites, the castle among them. Each is taken in headless
-// Chromium at a fixed size and pixel ratio with the WebGL2 renderer on
-// SwiftShader, so a rerun after a change gives comparable pictures on any
-// machine. The example gallery thumbnails have their own script
-// (npm run thumbnails).
+// Renders the pictures in README.md and docs/images/: Studio with a few examples, and
+// the demo sites, at a fixed size with WebGL2 on SwiftShader, so reruns are comparable
+// on any machine. (Gallery thumbnails: npm run thumbnails.)
 //
 //   npm run screenshots                 all pictures
 //   npm run screenshots -- studio-forest demo-spoke-tour    some of them

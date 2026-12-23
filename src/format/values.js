@@ -1,9 +1,6 @@
-// Typed attribute value parsers.
-//
-// Attribute values are kept as raw strings in the AST; the validator converts
-// them with the parsers below according to the schema. Every parser either
-// returns a value or throws a ValueError whose offset points into the raw
-// string, which the validator maps back to a document line/column.
+// Typed attribute value parsers. The AST keeps raw strings; the validator converts them
+// here as the schema says. A parser returns a value or throws a ValueError with an
+// offset into the string, which becomes a line and column.
 
 import { ValueError } from './value-error.js';
 import { parseColor, NAMED_COLORS } from './colors.js';

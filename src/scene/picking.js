@@ -1,10 +1,6 @@
-// CPU ray picking against the instance table.
-//
-// Each instance is tested with a world-space bounding-sphere check, then the
-// ray is transformed into the instance's canonical mesh space (inverse world
-// matrix) and tested against the canonical bounds and finally the triangles
-// (Möller–Trumbore). Because instancing keeps one canonical mesh per
-// geometry, picking cost scales with visible instances, not with triangles.
+// CPU ray picking against the instance table: a bounding sphere in world space, then,
+// in the instance's mesh space, its bounds and its triangles (Möller–Trumbore). The
+// cost grows with visible instances, not with triangles.
 
 import * as mat4 from '../math/mat4.js';
 
@@ -75,6 +71,15 @@ function rayTriangles(o, d, mesh, best, facing = 0) {
   return tBest;
 }
 
+/** World-space normal of a triangle, by the inverse of its instance's matrix; not of unit length. */
+function triangleNormal(out, { positions: p, indices }, first, inv) {
+  const [a, b, c] = [indices[first] * 3, indices[first + 1] * 3, indices[first + 2] * 3];
+  const e1 = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]];
+  const e2 = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
+  const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+  for (let k = 0; k < 3; k++) out[k] = inv[k * 4] * n[0] + inv[k * 4 + 1] * n[1] + inv[k * 4 + 2] * n[2];
+}
+
 /**
  * Nearest surface along a ray.
  * @param {import('./flatten.js').RenderScene} scene
@@ -129,13 +134,7 @@ export function raycast(scene, meshOf, origin, dir, opts = {}) {
       best = t;
       bestIndex = i;
       bestTriangle = hitTriangle;
-      // triangle normal to world space with the inverse transpose
-      const p = mesh.positions, idx = mesh.indices;
-      const a = idx[bestTriangle] * 3, b = idx[bestTriangle + 1] * 3, c = idx[bestTriangle + 2] * 3;
-      const e1 = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]];
-      const e2 = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
-      const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
-      for (let k = 0; k < 3; k++) normal[k] = inv[k * 4] * n[0] + inv[k * 4 + 1] * n[1] + inv[k * 4 + 2] * n[2];
+      triangleNormal(normal, mesh, bestTriangle, inv);
     }
   }
   if (bestIndex < 0) return null;

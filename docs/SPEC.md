@@ -42,8 +42,6 @@ A **conforming reader**:
 - must produce, for every `<scatter>`, the instances defined in section 12.3 (procedural placement is part of the format, not a rendering hint);
 - may choose tessellation freely, within the accuracy rules of section 8.1.
 
-The legacy root name `<v3d>` is accepted with a warning (`W_LEGACY_ROOT`).
-
 ## 3. Coordinate system, units and conventions
 
 - Right-handed coordinates, **+Y up**. Cameras look down their local **−Z** axis.
@@ -94,7 +92,7 @@ Grammar (newlines are ordinary whitespace):
 
 ```
 document  := comment* root
-root      := ('es3d' | 'v3d') header ( '{' statement* '}' | statement* )
+root      := 'es3d' header ( '{' statement* '}' | statement* )
 statement := element | comment | ';'
 element   := NAME header ( '{' statement* '}' )?
 header    := ( '#' ID )? ( '@' REF )? STRING? ( NAME '=' VALUE )*
@@ -399,9 +397,9 @@ The title names the phase (`Parse`, `Reference`, `Geometry`, `Render`, `File`) a
 | Attributes | `E_UNKNOWN_ATTRIBUTE`, `E_DUPLICATE_ATTRIBUTE`, `E_MISSING_ATTRIBUTE`, `E_MISSING_VALUE`, `E_INVALID_VALUE`, `E_TYPE`, `E_RANGE`, `E_CONFLICTING_ATTRIBUTES` |
 | References | `E_DUPLICATE_ID`, `E_UNKNOWN_REFERENCE`, `E_REFERENCE_KIND`, `E_CIRCULAR_REFERENCE` |
 | Geometry | `E_GEOMETRY`, `E_MESH`, `E_DEGENERATE`, `E_DEGENERATE_SPINE`, `E_REVOLVE_AXIS`, `E_LOD_CHILDREN`, `E_TOO_MANY_INSTANCES`, `E_TOO_DEEP`, `E_PATH_LIMIT` |
-| Warnings | `W_LEGACY_ROOT`, `W_EXTENSION`, `W_DEF_WITHOUT_ID`, `W_MATERIAL_WITHOUT_ID`, `W_MULTIPLE_ENVIRONMENTS`, `W_MULTIPLE_CONTROLS`, `W_DEGENERATE_CONTOUR`, `W_SELF_INTERSECTION`, `W_EMPTY_FILL`, `W_TEXTURE` |
+| Warnings | `W_EXTENSION`, `W_DEF_WITHOUT_ID`, `W_MATERIAL_WITHOUT_ID`, `W_MULTIPLE_ENVIRONMENTS`, `W_MULTIPLE_CONTROLS`, `W_DEGENERATE_CONTOUR`, `W_SELF_INTERSECTION`, `W_EMPTY_FILL`, `W_TEXTURE` |
 
-Unknown names get a suggestion when a known name is within a small edit distance or shares a prefix (`raduis` → `radius`, `spotlight` → `spot`, `sphear` → `sphere`).
+Unknown names get a suggestion when a known name is within a small edit distance or shares a prefix (`raduis` gives `radius`, `spotlight` → `spot`, `sphear` → `sphere`).
 
 The reference reader's human-readable report (`formatDiagnostics`, and the text from `validate`) shows a repeated warning once. Warnings group when they share a code, the element name written in the message (its first `<name>`), and the same message. The report keeps the first location and then says how many times that warning occurred:
 
