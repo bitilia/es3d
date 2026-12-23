@@ -1,10 +1,6 @@
-// Material system: a deliberately small metallic/roughness model.
-//
-// <material> elements define named parameter sets. Shapes reference them by
-// id, and `material` / `color` are inherited down the tree like SVG's fill.
-// The effective material of a shape is (inherited material, inherited color
-// override); identical parameter sets are deduplicated into one Material, so
-// the renderer binds each distinct material exactly once.
+// Material system: a small metallic/roughness model. Shapes refer to a <material> by
+// id, and `material` and `color` are inherited like SVG's fill. Equal parameter sets
+// become one Material, so each is bound once.
 
 import { colorToLinear, colorToHex } from '../format/colors.js';
 import { valueOf } from '../format/schema.js';

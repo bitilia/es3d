@@ -1,11 +1,7 @@
-// STL (stereolithography) import and export, binary and ASCII.
-//
-// STL stores unconnected triangles with one face normal each: no units, no
-// colors, no shared vertices. Files from CAD and 3D-printing tools are Z-up
-// and usually in millimetres. The importer welds identical corners and
-// computes vertex normals with a crease angle, so flat faces stay flat and
-// curved surfaces look round; the exporter writes world-space triangles of
-// every instance, Z-up by default, as slicers expect.
+// STL import and export, binary and ASCII. STL holds loose triangles with a face normal
+// each: no units, colours or shared vertices, usually Z-up. The importer welds equal
+// corners and uses a crease angle, so flat faces stay flat and curves look round. The
+// exporter writes every instance in world space, Z-up by default, as slicers expect.
 
 import { computeNormals, weldMap } from '../geometry/mesh.js';
 import { buildExternalScene, exportableInstances, InstanceTable } from './external-scene.js';

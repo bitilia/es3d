@@ -1,25 +1,23 @@
 // WebGL2 rendering backend.
 //
-// One VAO, one shared vertex buffer and one shared 32-bit index buffer (from
-// the GeometryPool), one instance buffer per frame. Each batch is a single
-// drawElementsInstanced call; the per-instance attribute pointers are moved to
-// the batch's first instance (WebGL2 has no firstInstance parameter). Mesh
-// programs are specialised per material feature set and light setup
-// (meshFragmentShader) and compiled on first use.
+// One VAO, one vertex and one index buffer (GeometryPool), one instance buffer per
+// frame. Each batch is one drawElementsInstanced call, with the instance attribute
+// pointers moved to its first instance: WebGL2 has no firstInstance. Mesh programs are
+// specialised per material features and lights, and compiled on first use.
 //
-// Frames are drawn with 4x multisampling, as in the WebGPU backend, so edges
-// look the same everywhere. The canvas is asked for antialiasing; when the
-// browser grants at least 4 samples (the usual case) frames go straight into
-// it. The request is only a hint, though: with fewer samples, frames are drawn
-// into our own 4x framebuffer and resolved into the canvas, which costs two
-// full-screen copies per frame.
+// Frames use 4x multisampling like the WebGPU backend. The canvas is asked for it; a
+// browser that grants fewer samples gets our own 4x framebuffer, resolved into the
+// canvas at the cost of two full-screen copies per frame.
 
-import { meshVertexShader, meshFragmentShader, TEXTURE_FLAGS, LINE_VS, NORMAL_VS, LINE_FS, DEPTH_VS, DEPTH_FS } from '../shaders/glsl.js';
-import { FRAME_BYTES, MATERIAL_FLOATS, packMaterial, packOverlay, lightTypes } from '../lighting.js';
+import { meshVertexShader, meshFragmentShader, TEXTURE_FLAGS, LINE_VS, NORMAL_VS, LINE_FS, DEPTH_VS, DEPTH_FS, SHADOW_VS, SHADOW_FS } from '../shaders/glsl.js';
+import { FRAME_BYTES, MATERIAL_FLOATS, MAX_CASCADES, packMaterial, packOverlay, lightTypes } from '../lighting.js';
+import { MATERIAL_TEXTURES, readyTextures } from '../material-textures.js';
 import { VERTEX_BYTES } from '../geometry-pool.js';
 
 export const MSAA_SAMPLES = 4;
 const ANISOTROPY = 8;
+/** Texture unit of the shadow map; the materials' textures come before it. */
+const SHADOW_UNIT = MATERIAL_TEXTURES.length;
 
 function compile(gl, type, src, label) {
   const sh = gl.createShader(type);
@@ -48,13 +46,89 @@ function program(gl, vs, fs, label) {
     const loc = gl.getUniformLocation(p, name);
     if (loc) gl.uniform1i(loc, unit);
   };
-  bindSampler('uMap', 0);
-  bindSampler('uNormalMap', 1);
-  bindSampler('uMrMap', 2);
-  bindSampler('uOcclusionMap', 3);
-  bindSampler('uEmissiveMap', 4);
+  MATERIAL_TEXTURES.forEach((tex, unit) => bindSampler(tex.sampler, unit));
+  bindSampler('uShadowMap', SHADOW_UNIT);
   return p;
 }
+
+/** Ask a lost context back, and wait for it. */
+async function restoreContext(gl, canvas) {
+  const ext = gl.getExtension('WEBGL_lose_context');
+  if (!ext) throw new Error('WebGL2 context is lost.');
+  const settled = new AbortController();
+  try {
+    await new Promise((resolve, reject) => {
+      const lost = () => reject(new Error('WebGL2 context is lost.'));
+      canvas.addEventListener('webglcontextrestored', () => resolve(), { signal: settled.signal });
+      canvas.addEventListener('webglcontextlost', lost, { signal: settled.signal });
+      ext.restoreContext();
+    });
+  } finally {
+    settled.abort();
+  }
+  if (gl.isContextLost()) throw new Error('WebGL2 context is lost.');
+}
+
+/** GL state that carries over from one draw to the next, so it is set only when it changes. */
+class DrawState {
+  constructor(gl) {
+    this.gl = gl;
+    this.program = null;
+    this.blending = false;
+    this.cull = null;
+    this.binding = null;
+    gl.cullFace(gl.BACK);
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+  }
+
+  use(program) {
+    if (this.program === program) return;
+    this.gl.useProgram(program);
+    this.program = program;
+  }
+
+  /** @param {'none'|'ccw'|'cw'} cull winding of the front faces, or no culling */
+  setCull(cull) {
+    if (this.cull === cull) return;
+    const gl = this.gl;
+    if (cull === 'none') gl.disable(gl.CULL_FACE);
+    else {
+      gl.enable(gl.CULL_FACE);
+      gl.frontFace(cull === 'cw' ? gl.CW : gl.CCW);
+    }
+    this.cull = cull;
+  }
+
+  /** Blended surfaces do not write depth. */
+  blend(on) {
+    if (this.blending === on) return;
+    const gl = this.gl;
+    if (on) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    } else gl.disable(gl.BLEND);
+    gl.depthMask(!on);
+    this.blending = on;
+  }
+
+  material(binding) {
+    if (this.binding === binding) return;
+    const gl = this.gl;
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 1, binding.ubo);
+    binding.textures.forEach((texture, unit) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+    });
+    this.binding = binding;
+  }
+}
+
+/** Culling of a batch: none for double-sided surfaces, else by its winding. */
+const cullOf = (batch) => {
+  if (batch.doubleSided) return 'none';
+  return batch.mirrored ? 'cw' : 'ccw';
+};
 
 export class WebGL2Backend {
   constructor(canvas) {
@@ -85,28 +159,7 @@ export class WebGL2Backend {
     });
     if (!gl) throw new Error('WebGL2 is not available in this browser.');
     this.gl = gl;
-    if (gl.isContextLost()) {
-      const ext = gl.getExtension('WEBGL_lose_context');
-      if (!ext) throw new Error('WebGL2 context is lost.');
-      await new Promise((resolve, reject) => {
-        const done = (err) => {
-          this.canvas.removeEventListener('webglcontextrestored', ok);
-          this.canvas.removeEventListener('webglcontextlost', fail);
-          if (err) reject(err);
-          else resolve();
-        };
-        const ok = () => done();
-        const fail = () => done(new Error('WebGL2 context is lost.'));
-        this.canvas.addEventListener('webglcontextrestored', ok);
-        this.canvas.addEventListener('webglcontextlost', fail);
-        try {
-          ext.restoreContext();
-        } catch (e) {
-          done(e);
-        }
-      });
-      if (gl.isContextLost()) throw new Error('WebGL2 context is lost.');
-    }
+    if (gl.isContextLost()) await restoreContext(gl, this.canvas);
     this._onLost = (e) => {
       e.preventDefault();
       this.lost = true;
@@ -135,16 +188,16 @@ export class WebGL2Backend {
       this.fbo = gl.createFramebuffer();
       this.colorRb = gl.createRenderbuffer();
       this.depthRb = gl.createRenderbuffer();
-      // A multisample resolve must blit between identical formats, and the
-      // canvas of an opaque context is RGB8, RGBA8 or BGRA8 depending on the
-      // driver. So samples are resolved into a single-sample RGBA8 buffer, and
-      // that is copied to the canvas (a single-sample copy may convert formats).
+      // A multisample resolve needs identical formats, and an opaque canvas is RGB8,
+      // RGBA8 or BGRA8 depending on the driver. So samples are resolved into an RGBA8
+      // buffer, and that is copied to the canvas.
       this.resolveFbo = gl.createFramebuffer();
       this.resolveRb = gl.createRenderbuffer();
     } else {
       this.fbo = this.colorRb = this.depthRb = this.resolveFbo = this.resolveRb = null;
     }
     this.targetSize = [0, 0];
+    this.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     this.info = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
     this.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
@@ -156,15 +209,19 @@ export class WebGL2Backend {
     this.materialUbos = new Map();
     this.overlayUbos = new Map();
     this.meshPrograms = new Map();
+    this.shadowMap = null;
     this.gpuBytes = 0;
 
     this.lineProgram = program(gl, LINE_VS, LINE_FS, 'line');
     this.normalProgram = program(gl, NORMAL_VS, LINE_FS, 'normals');
     this.depthProgram = program(gl, DEPTH_VS, DEPTH_FS, 'depth');
+    this.shadowProgram = program(gl, SHADOW_VS, SHADOW_FS, 'shadow');
+    this.lightLocation = gl.getUniformLocation(this.shadowProgram, 'uLightViewProj');
 
     this.vertexBuffer = gl.createBuffer();
     this.indexBuffer = gl.createBuffer();
     this.instanceBuffer = gl.createBuffer();
+    this.shadowInstances = gl.createBuffer();
     this.frameUbo = gl.createBuffer();
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.frameUbo);
     gl.bufferData(gl.UNIFORM_BUFFER, FRAME_BYTES, gl.DYNAMIC_DRAW);
@@ -174,10 +231,8 @@ export class WebGL2Backend {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
     for (let k = 0; k < 3; k++) gl.enableVertexAttribArray(k);
     this.bindVertexAttributes();
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
     for (let k = 0; k < 4; k++) {
       gl.enableVertexAttribArray(3 + k);
-      gl.vertexAttribPointer(3 + k, 4, gl.FLOAT, false, 64, k * 16);
       gl.vertexAttribDivisor(3 + k, 1);
     }
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.indexBuffer);
@@ -221,12 +276,9 @@ export class WebGL2Backend {
   }
 
   /**
-   * Upload geometry appended to the pool since the last sync.
-   *
-   * A new pool generation (reset, repack, rebuilt context) reallocates both
-   * buffers and uploads everything. A pool that only grew keeps its content:
-   * the buffer that ran out of room is replaced by a larger one, the bytes
-   * already uploaded are copied on the GPU, and only new data is sent.
+   * Upload geometry appended to the pool since the last sync. A new generation (reset, repack,
+   * rebuilt context) uploads everything. A pool that only grew gets a larger buffer, a copy on the
+   * GPU, and only the new data.
    */
   syncPool(pool) {
     const gl = this.gl;
@@ -246,33 +298,8 @@ export class WebGL2Backend {
       pool.uploadedVertices = 0;
       pool.uploadedIndices = 0;
     } else {
-      if (vBytes > this.vertexCapacity) {
-        const old = this.vertexBuffer;
-        const next = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, next);
-        gl.bufferData(gl.ARRAY_BUFFER, vBytes, gl.STATIC_DRAW);
-        gl.bindVertexArray(this.vao);
-        this.bindVertexAttributes();
-        gl.bindVertexArray(null);
-        this.copyBuffer(old, next, pool.uploadedVertices * VERTEX_BYTES);
-        gl.deleteBuffer(old);
-        this.vertexBuffer = next;
-        this.vertexCapacity = vBytes;
-      }
-      if (iBytes > this.indexCapacity) {
-        // An index buffer must first be bound as ELEMENT_ARRAY_BUFFER (WebGL2
-        // types buffers on first bind); bind it through the VAO, which keeps it.
-        const old = this.indexBuffer;
-        const next = gl.createBuffer();
-        gl.bindVertexArray(this.vao);
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, next);
-        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, iBytes, gl.STATIC_DRAW);
-        gl.bindVertexArray(null);
-        this.copyBuffer(old, next, pool.uploadedIndices * 4);
-        gl.deleteBuffer(old);
-        this.indexBuffer = next;
-        this.indexCapacity = iBytes;
-      }
+      if (vBytes > this.vertexCapacity) this.growVertices(vBytes, pool.uploadedVertices * VERTEX_BYTES);
+      if (iBytes > this.indexCapacity) this.growIndices(iBytes, pool.uploadedIndices * 4);
     }
     const p = pool.pending();
     if (p.vertexEnd > p.vertexStart) {
@@ -293,6 +320,35 @@ export class WebGL2Backend {
     }
     pool.markUploaded();
     return uploaded;
+  }
+
+  /** A larger vertex buffer that starts with the first `keep` bytes of the old one. */
+  growVertices(bytes, keep) {
+    const gl = this.gl;
+    const old = this.vertexBuffer;
+    this.vertexBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STATIC_DRAW);
+    gl.bindVertexArray(this.vao);
+    this.bindVertexAttributes();
+    gl.bindVertexArray(null);
+    this.copyBuffer(old, this.vertexBuffer, keep);
+    gl.deleteBuffer(old);
+    this.vertexCapacity = bytes;
+  }
+
+  /** The same for indices. WebGL2 types a buffer on its first bind, so it goes through the VAO. */
+  growIndices(bytes, keep) {
+    const gl = this.gl;
+    const old = this.indexBuffer;
+    this.indexBuffer = gl.createBuffer();
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.indexBuffer);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, bytes, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    this.copyBuffer(old, this.indexBuffer, keep);
+    gl.deleteBuffer(old);
+    this.indexCapacity = bytes;
   }
 
   /** Copy the first `bytes` of one buffer into another, on the GPU. */
@@ -320,73 +376,26 @@ export class WebGL2Backend {
     return bytes;
   }
 
-  readyTexture(entry, srgb) {
-    if (entry && entry.status === 'ready' && !entry.gpu) entry.gpu = this.createTexture(entry.pixels, srgb);
-    return entry && entry.gpu ? entry.gpu : null;
-  }
-
-  materialBinding(material, textures) {
+  /**
+   * Uniform buffer and textures of a material. A double-sided geometry with a single-sided
+   * material has a second one. One object per combination, so DrawState sees what stays bound.
+   */
+  materialBinding(material, textures, doubleSided) {
+    let record = this.materialUbos.get(material);
+    if (!record) this.materialUbos.set(material, (record = {}));
+    const side = doubleSided || material.doubleSided ? 'double' : 'single';
+    const ready = readyTextures(material, textures, (pixels, srgb) => this.createTexture(pixels, srgb));
+    let binding = record[side];
+    if (binding && binding.key === ready.key) return binding;
     const gl = this.gl;
-    let b = this.materialUbos.get(material);
-    if (!b) {
-      b = { ubo: gl.createBuffer(), map: null, normalMap: null, mrMap: null, occlusionMap: null, emissiveMap: null, key: '' };
-      this.materialUbos.set(material, b);
-    }
-    // texture state may change asynchronously (downloads)
-    const mapGpu = this.readyTexture(material.map ? textures.get(material.map, 'color') : null, true);
-    const nrmGpu = this.readyTexture(material.normalMap ? textures.get(material.normalMap, 'normal') : null, false);
-    const mrGpu = this.readyTexture(material.metallicRoughnessMap ? textures.get(material.metallicRoughnessMap, 'linear') : null, false);
-    const occGpu = this.readyTexture(material.occlusionMap ? textures.get(material.occlusionMap, 'linear') : null, false);
-    const emGpu = this.readyTexture(material.emissiveMap ? textures.get(material.emissiveMap, 'color') : null, true);
-    const hasMap = !!mapGpu;
-    const hasNormalMap = !!nrmGpu;
-    const hasMrMap = !!mrGpu;
-    const hasOcclusionMap = !!occGpu;
-    const hasEmissiveMap = !!emGpu;
-    const key = `${hasMap}|${hasNormalMap}|${hasMrMap}|${hasOcclusionMap}|${hasEmissiveMap}`;
-    if (b.key !== key) {
-      packMaterial(this.matData, material, { hasMap, hasNormalMap, hasMrMap, hasOcclusionMap, hasEmissiveMap, doubleSided: material.doubleSided });
-      gl.bindBuffer(gl.UNIFORM_BUFFER, b.ubo);
-      gl.bufferData(gl.UNIFORM_BUFFER, this.matData, gl.STATIC_DRAW);
-      b.key = key;
-      b.flags = this.matData[10];
-    }
-    b.map = mapGpu || this.whiteTex;
-    b.normalMap = nrmGpu || this.flatNormalTex;
-    b.mrMap = mrGpu || this.whiteTex;
-    b.occlusionMap = occGpu || this.whiteTex;
-    b.emissiveMap = emGpu || this.whiteTex;
-    return b;
-  }
-
-  /** Per-batch uniform buffer for double-sided geometry that uses a single-sided material. */
-  doubleSidedBinding(material, textures) {
-    const base = this.materialBinding(material, textures);
-    let ds = base.doubleSidedUbo;
-    const key = base.key;
-    if (!ds || base.dsKey !== key) {
-      if (!ds) ds = base.doubleSidedUbo = this.gl.createBuffer();
-      const hasMap = base.map !== this.whiteTex;
-      const hasNormalMap = base.normalMap !== this.flatNormalTex;
-      const hasMrMap = base.mrMap !== this.whiteTex;
-      const hasOcclusionMap = base.occlusionMap !== this.whiteTex;
-      const hasEmissiveMap = base.emissiveMap !== this.whiteTex;
-      packMaterial(this.matData, material, { hasMap, hasNormalMap, hasMrMap, hasOcclusionMap, hasEmissiveMap, doubleSided: true });
-      this.gl.bindBuffer(this.gl.UNIFORM_BUFFER, ds);
-      this.gl.bufferData(this.gl.UNIFORM_BUFFER, this.matData, this.gl.STATIC_DRAW);
-      base.dsKey = key;
-      base.dsFlags = this.matData[10];
-    }
-    // one object per material, so the draw loop can tell when nothing needs rebinding
-    const out = base.dsBinding || (base.dsBinding = {});
-    out.ubo = ds;
-    out.flags = base.dsFlags;
-    out.map = base.map;
-    out.normalMap = base.normalMap;
-    out.mrMap = base.mrMap;
-    out.occlusionMap = base.occlusionMap;
-    out.emissiveMap = base.emissiveMap;
-    return out;
+    packMaterial(this.matData, material, { ...ready.has, doubleSided: side === 'double' });
+    const ubo = binding ? binding.ubo : gl.createBuffer();
+    gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
+    gl.bufferData(gl.UNIFORM_BUFFER, this.matData, gl.STATIC_DRAW);
+    const stand = (t) => (t.flat ? this.flatNormalTex : this.whiteTex);
+    binding = { key: ready.key, ubo, flags: this.matData[10], textures: MATERIAL_TEXTURES.map((t, i) => ready.list[i] || stand(t)) };
+    record[side] = binding;
+    return binding;
   }
 
   overlayUbo(name, rgba) {
@@ -403,17 +412,17 @@ export class WebGL2Backend {
 
   /** Free uniform buffers of materials that are no longer used. */
   releaseMaterials(keep) {
-    for (const [m, b] of this.materialUbos) {
+    for (const [m, record] of this.materialUbos) {
       if (keep.has(m)) continue;
-      this.gl.deleteBuffer(b.ubo);
-      if (b.doubleSidedUbo) this.gl.deleteBuffer(b.doubleSidedUbo);
+      for (const b of Object.values(record)) this.gl.deleteBuffer(b.ubo);
       this.materialUbos.delete(m);
     }
   }
 
-  setInstanceOffset(first) {
+  /** Point the instance attributes at row `first` of a buffer of matrices. */
+  setInstanceOffset(first, buffer = this.instanceBuffer) {
     const gl = this.gl;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     const base = first * 64;
     for (let k = 0; k < 4; k++) gl.vertexAttribPointer(3 + k, 4, gl.FLOAT, false, 64, base + k * 16);
   }
@@ -431,7 +440,7 @@ export class WebGL2Backend {
     return {
       msaaSamples: this.samples,
       anisotropy: this.aniso ? Math.min(ANISOTROPY, gl.getParameter(this.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1,
-      maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+      maxTextureSize: this.maxTextureSize,
       colorSpace: gl.drawingBufferColorSpace || 'srgb',
     };
   }
@@ -485,132 +494,161 @@ export class WebGL2Backend {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
+  /** The depth texture array with one layer per cascade, and the framebuffer that draws into it. */
+  ensureShadowMap(size) {
+    if (this.shadowMap && this.shadowMap.size === size) return;
+    this.releaseShadowMap();
+    const gl = this.gl;
+    const texture = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + SHADOW_UNIT);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.DEPTH_COMPONENT24, size, size, MAX_CASCADES);
+    for (const [name, value] of [
+      [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE],
+      [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL],
+      [gl.TEXTURE_MIN_FILTER, gl.LINEAR],
+      [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+      [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+    ]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, name, value);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.drawBuffers([gl.NONE]);
+    gl.readBuffer(gl.NONE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.shadowMap = { size, texture, fbo };
+  }
+
+  releaseShadowMap() {
+    if (!this.shadowMap) return;
+    this.gl.deleteTexture(this.shadowMap.texture);
+    this.gl.deleteFramebuffer(this.shadowMap.fbo);
+    this.shadowMap = null;
+  }
+
+  /** Draw the cascades that changed (shadows.js). */
+  renderShadows({ size, cascades }) {
+    this.ensureShadowMap(size);
+    if (!cascades.some((c) => c.draw)) return;
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowMap.fbo);
+    gl.viewport(0, 0, size, size);
+    gl.bindVertexArray(this.vao);
+    const state = new DrawState(gl);
+    state.use(this.shadowProgram);
+    state.setCull('none');
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1.5, 2);
+    cascades.forEach(({ draw, viewProj }, layer) => {
+      if (!draw) return;
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, this.shadowMap.texture, 0, layer);
+      gl.clearDepth(1);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.uniformMatrix4fv(this.lightLocation, false, viewProj);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.shadowInstances);
+      gl.bufferData(gl.ARRAY_BUFFER, draw.instanceData.subarray(0, draw.instanceCount * 16), gl.DYNAMIC_DRAW);
+      for (const b of draw.batches) this.drawBatch(b, this.shadowInstances);
+    });
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /** One instanced draw. */
+  drawBatch({ kind, range, firstInstance, count }, instances) {
+    const gl = this.gl;
+    this.setInstanceOffset(firstInstance, instances);
+    gl.drawElementsInstanced(kind === 'triangles' ? gl.TRIANGLES : gl.LINES, range.indexCount, gl.UNSIGNED_INT, range.firstIndex * 4, count);
+  }
+
   /**
    * @param {object} draw result of FrameBuilder.build
    * @param {Float32Array} frameData packed frame uniforms
-   * @param {object} ctx {background:[r,g,b], textures, overlayColors, cubeRange}
+   * @param {object} ctx {background:[r,g,b], textures, overlayColors, cubeRange, shadows}
    */
   render(draw, frameData, ctx) {
-    const gl = this.gl;
     if (this.lost) return;
-    const w = this.canvas.width, h = this.canvas.height;
+    if (ctx.shadows) this.renderShadows(ctx.shadows);
+    this.beginFrame(frameData, ctx.background);
+    this.uploadInstances(draw.instanceData, draw.instanceCount);
+    const gl = this.gl;
+    gl.bindVertexArray(this.vao);
+    const state = new DrawState(gl);
+    if (draw.depthPrepass) this.drawDepth(draw.batches, state);
+    this.drawSurfaces(draw.batches, lightTypes(frameData), ctx.textures, state);
+    this.drawOverlays(draw.overlays, ctx, state);
+    state.blend(false);
+    gl.bindVertexArray(null);
+    this.present(this.canvas.width, this.canvas.height);
+  }
+
+  /** Clear the target and upload the frame's uniforms. */
+  beginFrame(frameData, background) {
+    const gl = this.gl;
     this.ensureTarget();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.direct ? null : this.fbo);
-    gl.viewport(0, 0, w, h);
-    gl.clearColor(ctx.background[0], ctx.background[1], ctx.background[2], 1);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clearColor(background[0], background[1], background[2], 1);
     gl.clearDepth(1);
     gl.depthMask(true);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
-    gl.disable(gl.BLEND);
-
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.frameUbo);
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, frameData);
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, this.frameUbo);
+  }
 
-    this.uploadInstances(draw.instanceData, draw.instanceCount);
-    gl.bindVertexArray(this.vao);
-    const lights = lightTypes(frameData);
-
-    let current = null;
-    const use = (p) => {
-      if (current !== p) {
-        gl.useProgram(p);
-        current = p;
-      }
-    };
-    let blending = false;
-    // Batches arrive sorted by pipeline state, then material, so most of
-    // this state carries over from the previous batch and is not set again.
-    let cull = -1; // 0 none, 1 back faces of CCW triangles, 2 of CW (mirrored)
-    let bound = null;
-    gl.cullFace(gl.BACK);
-    const setCull = (c) => {
-      if (c === cull) return;
-      if (c === 0) gl.disable(gl.CULL_FACE);
-      else {
-        if (cull <= 0) gl.enable(gl.CULL_FACE);
-        gl.frontFace(c === 2 ? gl.CW : gl.CCW);
-      }
-      cull = c;
-    };
-    // depth pre-pass (frame-builder.js depthPrepass): the opaque surfaces'
-    // depth with the colour pass's culling, so the colour pass shades each
-    // pixel once and draws the same picture
-    if (draw.depthPrepass) {
-      gl.colorMask(false, false, false, false);
-      use(this.depthProgram);
-      for (const b of draw.batches) {
-        if (!b.prepass) continue;
-        setCull(b.doubleSided ? 0 : b.mirrored ? 2 : 1);
-        this.setInstanceOffset(b.firstInstance);
-        gl.drawElementsInstanced(gl.TRIANGLES, b.range.indexCount, gl.UNSIGNED_INT, b.range.firstIndex * 4, b.count);
-      }
-      gl.colorMask(true, true, true, true);
+  /**
+   * Depth pre-pass (frame-builder.js depthPrepass): the opaque surfaces' depth with the colour
+   * pass's culling, so the colour pass shades each pixel once and draws the same picture.
+   */
+  drawDepth(batches, state) {
+    const gl = this.gl;
+    gl.colorMask(false, false, false, false);
+    state.use(this.depthProgram);
+    for (const b of batches) {
+      if (!b.prepass) continue;
+      state.setCull(cullOf(b));
+      this.drawBatch(b);
     }
-    for (const b of draw.batches) {
+    gl.colorMask(true, true, true, true);
+  }
+
+  /** The colour pass. Batches arrive sorted by pipeline state, then material. */
+  drawSurfaces(batches, lights, textures, state) {
+    for (const b of batches) {
       const lines = b.kind === 'lines';
-      const binding = b.doubleSided && !b.material.doubleSided ? this.doubleSidedBinding(b.material, ctx.textures) : this.materialBinding(b.material, ctx.textures);
-      use(lines ? this.lineProgram : this.meshProgram(binding.flags, lights));
-      setCull(b.doubleSided || lines ? 0 : b.mirrored ? 2 : 1);
-      if (b.transparent !== blending) {
-        blending = b.transparent;
-        if (blending) {
-          gl.enable(gl.BLEND);
-          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-          gl.depthMask(false);
-        } else {
-          gl.disable(gl.BLEND);
-          gl.depthMask(true);
-        }
-      }
-      if (binding !== bound) {
-        bound = binding;
-        gl.bindBufferBase(gl.UNIFORM_BUFFER, 1, binding.ubo);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, binding.map);
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, binding.normalMap);
-        gl.activeTexture(gl.TEXTURE2);
-        gl.bindTexture(gl.TEXTURE_2D, binding.mrMap);
-        gl.activeTexture(gl.TEXTURE3);
-        gl.bindTexture(gl.TEXTURE_2D, binding.occlusionMap);
-        gl.activeTexture(gl.TEXTURE4);
-        gl.bindTexture(gl.TEXTURE_2D, binding.emissiveMap);
-      }
-      this.setInstanceOffset(b.firstInstance);
-      gl.drawElementsInstanced(lines ? gl.LINES : gl.TRIANGLES, b.range.indexCount, gl.UNSIGNED_INT, b.range.firstIndex * 4, b.count);
+      const binding = this.materialBinding(b.material, textures, b.doubleSided);
+      state.use(lines ? this.lineProgram : this.meshProgram(binding.flags, lights));
+      state.setCull(lines ? 'none' : cullOf(b));
+      state.blend(b.transparent);
+      state.material(binding);
+      this.drawBatch(b);
     }
+  }
 
-    // overlays
-    const ov = draw.overlays;
-    gl.disable(gl.CULL_FACE);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.depthMask(false);
-    const drawLines = (prog, uboName, color, list) => {
+  /** Wireframe, normals, bounding boxes and the selection, on top of the scene. */
+  drawOverlays({ wireframe, normals, bbox, selection }, { overlayColors, cubeRange }, state) {
+    const gl = this.gl;
+    const boxes = (overlay) => (overlay && overlay.count ? [{ ...overlay, range: cubeRange }] : []);
+    const lines = (program, name, list) => {
       if (!list.length) return;
-      use(prog);
-      gl.bindBufferBase(gl.UNIFORM_BUFFER, 1, this.overlayUbo(uboName, color));
-      for (const o of list) {
-        this.setInstanceOffset(o.firstInstance);
-        gl.drawElementsInstanced(gl.LINES, o.range.indexCount, gl.UNSIGNED_INT, o.range.firstIndex * 4, o.count);
-      }
+      state.setCull('none');
+      state.blend(true);
+      state.use(program);
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 1, this.overlayUbo(name, overlayColors[name]));
+      state.binding = null;
+      for (const o of list) this.drawBatch(o);
     };
-    drawLines(this.lineProgram, 'wireframe', ctx.overlayColors.wireframe, ov.wireframe);
-    drawLines(this.normalProgram, 'normals', ctx.overlayColors.normals, ov.normals);
-    if (ov.bbox && ov.bbox.count) drawLines(this.lineProgram, 'bbox', ctx.overlayColors.bbox, [{ ...ov.bbox, range: ctx.cubeRange }]);
-    if (ov.selection && ov.selection.count) {
-      gl.disable(gl.DEPTH_TEST);
-      drawLines(this.lineProgram, 'selection', ctx.overlayColors.selection, [{ ...ov.selection, range: ctx.cubeRange }]);
-      gl.enable(gl.DEPTH_TEST);
-    }
-    gl.depthMask(true);
-    gl.disable(gl.BLEND);
-    gl.bindVertexArray(null);
-
-    this.present(w, h);
+    lines(this.lineProgram, 'wireframe', wireframe);
+    lines(this.normalProgram, 'normals', normals);
+    lines(this.lineProgram, 'bbox', boxes(bbox));
+    gl.disable(gl.DEPTH_TEST);
+    lines(this.lineProgram, 'selection', boxes(selection));
+    gl.enable(gl.DEPTH_TEST);
   }
 
   /** Block until the GPU has finished (benchmarks). */
@@ -632,15 +670,12 @@ export class WebGL2Backend {
     gl.deleteBuffer(this.indexBuffer);
     gl.deleteBuffer(this.instanceBuffer);
     gl.deleteBuffer(this.frameUbo);
-    for (const b of this.materialUbos.values()) {
-      gl.deleteBuffer(b.ubo);
-      if (b.doubleSidedUbo) gl.deleteBuffer(b.doubleSidedUbo);
-    }
+    this.releaseMaterials(new Set());
+    this.releaseShadowMap();
+    gl.deleteBuffer(this.shadowInstances);
     for (const u of this.overlayUbos.values()) gl.deleteBuffer(u);
     for (const p of this.meshPrograms.values()) gl.deleteProgram(p);
-    if (this.lineProgram) gl.deleteProgram(this.lineProgram);
-    if (this.normalProgram) gl.deleteProgram(this.normalProgram);
-    if (this.depthProgram) gl.deleteProgram(this.depthProgram);
+    for (const p of [this.lineProgram, this.normalProgram, this.depthProgram, this.shadowProgram]) gl.deleteProgram(p);
     if (this.whiteTex) gl.deleteTexture(this.whiteTex);
     if (this.flatNormalTex) gl.deleteTexture(this.flatNormalTex);
     gl.deleteVertexArray(this.vao);

@@ -12,6 +12,7 @@ let follow = false;
 let goal = lamps[0];
 
 const stage = await createStage(document.querySelector('#view'), {
+  shadows: false, // the bulbs light this room, and they cast none
   playing: true,
   autoOrbit: false,
   onInteract() {

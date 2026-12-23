@@ -1,7 +1,6 @@
-// Per-vertex data for 2D contours shared by the extrusion, sweep and revolve
-// generators: edge normals, smoothed vertex normals, miter (inset) vectors and
-// cumulative arc length. Contours are oriented with the filled side on the
-// left, so the right-hand perpendicular of an edge is its outward normal.
+// Per-vertex data for 2D contours, shared by extrusion, sweep and revolve: edge
+// normals, smoothed normals, miter vectors and arc length. The filled side is on the
+// left, so an edge's right-hand perpendicular points outward.
 
 const MAX_MITER = 4;
 

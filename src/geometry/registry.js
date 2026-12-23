@@ -1,25 +1,21 @@
 // Geometry registry: turns shape elements into geometry descriptors.
 //
-// A descriptor captures everything needed to (lazily) produce triangles:
-//   key         cache key built only from shape-defining parameters; elements
-//               that differ only in size share the same mesh (see `unit`)
-//   unit        matrix from the canonical mesh space into element space
-//   lods        number of tessellation levels (1 = no level of detail)
-//   lodDeviation chordal error of each level, in canonical units
-//   finerDeviation (optional) chordal error of level 0 generated at 2, 4 and
-//               8 times the quality: the levels a close-up asks for when
-//               level 0 is still more than a pixel off (FINER_FACTORS)
-//   kind        'triangles' | 'lines'
-//   doubleSided render back faces (flat or open surfaces)
-//   bounds      conservative canonical bounds, known without tessellating
+//   key           cache key from the shape-defining parameters only; elements
+//                 that differ in size share a mesh (see `unit`)
+//   unit          matrix from the canonical mesh space into element space
+//   lods          number of tessellation levels (1 = no level of detail)
+//   lodDeviation  chordal error of each level, in canonical units
+//   finerDeviation  (optional) error of level 0 at 2, 4 and 8 times the
+//                 quality, for close-ups (FINER_FACTORS)
+//   kind          'triangles' | 'lines'
+//   doubleSided   render back faces (flat or open surfaces)
+//   bounds        conservative canonical bounds, known without tessellating
 //   generate(lod, quality, report) -> Mesh
-//   identity    (set here, built-in shapes only) the key with the full text of
-//               every input it hashes: what the persistent geometry cache
-//               names its records by, so that two shapes whose short keys
-//               collide can never share a cached mesh
+//   identity      (set here, built-in shapes only) the key with its inputs in
+//                 full, so colliding short keys never share a cached mesh
 //
-// New element types can be added with registerGeometry(); this is the
-// extension point that keeps the core format small.
+// registerGeometry() adds element types: the extension point that keeps the core format
+// small.
 
 import * as mat4 from '../math/mat4.js';
 import { valueOf } from '../format/schema.js';

@@ -1,26 +1,15 @@
-// STEP solids to procedural ES3D, from their exact geometry (step-brep.js).
+// STEP solids to procedural ES3D, from their exact geometry (step-brep.js). Each shell
+// is written as the most direct ES3D it can be:
 //
-// A CAD part is a boundary of faces. Each shell is written as the most
-// direct ES3D it can be:
+// 1. one shape: a box, an <extrude> (a prism), a <cylinder>, <cone>, <sphere>,
+//    <torus> or a <revolve> (a turned part);
+// 2. else face by face: a flat face is a <path>; a round face bounded by its own
+//    circles and meridians (a fillet, a hole wall) is a <revolve>;
+// 3. a face ES3D v1 cannot describe (NURBS, or a round face cut along another
+//    curve) is tessellated into a <mesh> and counted in the note.
 //
-//   1. one shape when the whole shell is one: a box or an <extrude> (a prism:
-//      two matching flat caps and straight walls, with holes, arcs, ellipses
-//      and splines in the outline), a <cylinder>, <cone>, <sphere>, <torus>
-//      or a <revolve> (a turned part: every face a surface of revolution
-//      about one axis, or a flat ring across it);
-//   2. otherwise face by face: a flat face is a <path> (lines, circular and
-//      elliptical arcs, Bézier curves, holes as subpaths); a cylindrical,
-//      conical, spherical or toroidal face bounded along its own circles and
-//      meridians (a fillet, a hole wall, a rounded corner) is a <revolve> of
-//      its meridian through the angle it spans;
-//   3. a face that ES3D v1 cannot describe exactly (a free-form NURBS
-//      surface, or a curved face cut along a curve that is not one of its
-//      circles or meridians, such as the rim of a cross hole) is tessellated
-//      from its exact surface into a <mesh>, and counted in the note.
-//
-// Coordinates stay in the file's unit and frame. A Z-up file is turned Y-up
-// by a rotation on the group that holds it, so every number is the CAD
-// tool's own.
+// Coordinates stay in the file's unit and frame; a rotation on the outer group turns a
+// Z-up file Y-up.
 
 import { parseSTEP, colourMap, ownerIndex, inheritedColour, productName } from './step.js';
 import { readBrep, evalSpline, evalSplineSurface } from './step-brep.js';
@@ -250,105 +239,113 @@ function intervalHolding(a, b, probe) {
   return turn(probe - a) < s1 ? [a, s1] : [b, turn(a - b)];
 }
 
+const sameAzimuth = (a, b) => Math.abs(Math.sin(a - b)) < 1e-7 && Math.cos(a - b) > 0;
+/** The different values of a list, to nine decimals. */
+const distinct = (values) => [...new Set(values.map((v) => Number(v.toFixed(9))))];
+
+/** Whether an edge runs along a circle about the axis of the face's surface. */
+function isParallel(c, f, at, tol) {
+  return c.kind === 'circle' && Math.abs(Math.abs(dot(c.frame.z, f.z)) - 1) < 1e-7 && at(c.frame.origin).rho <= tol * 10;
+}
+
+/** Whether an edge from a to b through m stays at one azimuth, on a curve the surface has there. */
+function isMeridian(c, s, a, b, m, onAxis) {
+  const line = c.kind === 'line' && (s.kind === 'cylinder' || s.kind === 'cone');
+  const arc = c.kind === 'circle' && (s.kind === 'sphere' || s.kind === 'torus') && Math.abs(dot(c.frame.z, s.frame.z)) < 1e-7;
+  if (!line && !arc) return false;
+  return (onAxis(a) || onAxis(b) || sameAzimuth(a.u, b.u)) && (onAxis(m) || sameAzimuth(m.u, (onAxis(a) ? b : a).u));
+}
+
+/**
+ * The bounds of a face sorted into parallels, meridians and poles, with
+ * whether it closes on itself around the axis (seamU) and across it (seamV).
+ * Null when an edge runs any other way.
+ */
+function revolutionBounds(face, at, tol) {
+  const s = face.surface;
+  const f = s.frame;
+  const bounds = { parallels: [], meridians: [], poles: [], seamU: false, seamV: false };
+  const { parallels, meridians, poles } = bounds;
+  const circles = new Set();
+  const onAxis = (p) => p.rho <= tol * 10;
+  for (const loop of face.loops) {
+    if (loop.vertex) poles.push(at(loop.vertex));
+    for (const e of loop.edges) {
+      const c = e.curve;
+      const closed = len(sub(e.start, e.end)) <= tol;
+      if (closed && c.kind === 'line') continue;
+      if (isParallel(c, f, at, tol)) {
+        const ccw = e.forward === dot(c.frame.z, f.z) > 0;
+        const u0 = at(e.start).u;
+        const u1 = at(e.end).u;
+        const open = ccw ? [u0, turn(u1 - u0)] : [u1, turn(u0 - u1)];
+        parallels.push({ e, v: at(edgeAt(e, 0.5)).v, closed, interval: closed ? null : open });
+        const key = `${c.frame.origin.map((x) => x.toFixed(9))}:${c.radius.toFixed(9)}`;
+        if (c.seam || (circles.has(key) && closed)) bounds.seamV = true;
+        circles.add(key);
+        continue;
+      }
+      const a = at(e.start);
+      const b = at(e.end);
+      const m = at(edgeAt(e, 0.5));
+      if (!isMeridian(c, s, a, b, m, onAxis)) return null;
+      meridians.push({ e, u: onAxis(a) ? b.u : a.u, a, b, m });
+      if (c.seam) bounds.seamU = true;
+    }
+  }
+  // two meridians at one azimuth walked both ways are the seam of a whole turn
+  if (meridians.some((m, i) => meridians.slice(i + 1).some((o) => sameAzimuth(m.u, o.u)))) bounds.seamU = true;
+  return bounds;
+}
+
+/** The azimuths a face covers as [start, span], or null when its bounds do not say. */
+function azimuthRange(face, { parallels, meridians, seamU }, at) {
+  const whole = [0, TAU];
+  if (seamU || parallels.some((p) => p.closed)) return whole;
+  if (parallels.length) return parallels.reduce((best, p) => (p.interval[1] > best[1] ? p.interval : best), parallels[0].interval);
+  if (meridians.length < 2) return whole;
+  const us = distinct(meridians.map((m) => m.u));
+  const probe = us.length === 2 ? interiorProbe(face, meridians[0].e, at) : null;
+  return probe && intervalHolding(us[0], us[1], probe.u);
+}
+
+/** The latitudes a face of a torus covers as [start, span], or null. */
+function torusLatitudes(face, { parallels, meridians, seamV }, at) {
+  const arcs = meridians.filter((m) => !m.e.curve.seam);
+  if (seamV || (!arcs.length && parallels.length < 2)) return [-Math.PI, TAU];
+  if (arcs.length) return intervalHolding(arcs[0].a.v, arcs[0].b.v, arcs[0].m.v);
+  const vs = distinct(parallels.map((p) => p.v));
+  const probe = vs.length === 2 ? interiorProbe(face, parallels[0].e, at) : null;
+  return probe && intervalHolding(vs[0], vs[1], probe.v);
+}
+
+/** The lowest and highest v among the bounds: heights on cylinders and cones, latitudes on spheres. */
+function heightRange(kind, { parallels, meridians, poles }, tol) {
+  const vs = [...parallels.map((p) => p.v), ...meridians.flatMap((m) => [m.a.v, m.b.v]), ...poles.map((p) => p.v)];
+  if (kind === 'sphere' && !vs.length) vs.push(-Math.PI / 2, Math.PI / 2);
+  if (kind === 'sphere' && poles.length === 1 && !parallels.length && !meridians.length) vs.push(-poles[0].v);
+  if (vs.length < 2) return null;
+  const range = [Math.min(...vs), Math.max(...vs)];
+  return range[1] - range[0] <= tol ? null : range;
+}
+
 /**
  * A face of a cylinder, cone, sphere or torus bounded only along its own
  * circles (parallels) and meridians: the ranges of u and v it covers.
  * Null when an edge runs any other way.
  */
 function revolutionPatch(face, tol) {
-  const s = face.surface;
-  const f = s.frame;
-  const at = revolutionCoords(s);
-  const parallels = [];
-  const meridians = [];
-  let seamU = false;
-  let seamV = false;
-  const poles = [];
-  const curves = new Map();
-  for (const loop of face.loops) {
-    if (loop.vertex) poles.push(at(loop.vertex));
-    for (const e of loop.edges) {
-      const c = e.curve;
-      const key = c.kind === 'circle' ? `${c.frame.origin.map((x) => x.toFixed(9))}:${c.radius.toFixed(9)}` : null;
-      if (len(sub(e.start, e.end)) <= tol && c.kind === 'line') continue;
-      if (c.kind === 'circle' && Math.abs(Math.abs(dot(c.frame.z, f.z)) - 1) < 1e-7 && at(c.frame.origin).rho <= tol * 10) {
-        const closed = len(sub(e.start, e.end)) <= tol;
-        const ccw = e.forward === dot(c.frame.z, f.z) > 0;
-        const u0 = at(e.start).u;
-        const u1 = at(e.end).u;
-        parallels.push({ e, v: at(edgeAt(e, 0.5)).v, closed, interval: closed ? null : ccw ? [u0, turn(u1 - u0)] : [u1, turn(u0 - u1)] });
-        if (c.seam || (key && curves.has(key) && closed)) seamV = true;
-        if (key) curves.set(key, true);
-        continue;
-      }
-      const a = at(e.start);
-      const b = at(e.end);
-      const m = at(edgeAt(e, 0.5));
-      const sameU = (p, q) => Math.abs(Math.sin(p.u - q.u)) < 1e-7 && Math.cos(p.u - q.u) > 0;
-      const onAxis = (p) => p.rho <= tol * 10;
-      const meridianLine = c.kind === 'line' && (s.kind === 'cylinder' || s.kind === 'cone') && (sameU(a, b) || onAxis(a) || onAxis(b)) && (onAxis(m) || sameU(m, onAxis(a) ? b : a));
-      const meridianArc = c.kind === 'circle' && (s.kind === 'sphere' || s.kind === 'torus') && Math.abs(dot(c.frame.z, f.z)) < 1e-7 && (onAxis(a) || onAxis(b) || sameU(a, b)) && (onAxis(m) || sameU(m, onAxis(a) ? b : a));
-      if (meridianLine || meridianArc) {
-        meridians.push({ e, u: onAxis(a) ? b.u : a.u, a, b, m });
-        if (c.seam) seamU = true;
-        continue;
-      }
-      return null;
-    }
+  const at = revolutionCoords(face.surface);
+  const bounds = revolutionBounds(face, at, tol);
+  const around = bounds && azimuthRange(face, bounds, at);
+  if (!around) return null;
+  const [u0, uSpan] = around;
+  if (face.surface.kind === 'torus') {
+    const across = torusLatitudes(face, bounds, at);
+    return across && { u0, uSpan, v0: across[0], v1: across[0] + across[1] };
   }
-  // two meridians at one azimuth walked both ways are the seam of a whole turn
-  for (let i = 0; i < meridians.length; i++) {
-    for (let j = i + 1; j < meridians.length; j++) {
-      if (Math.abs(Math.sin(meridians[i].u - meridians[j].u)) < 1e-7 && Math.cos(meridians[i].u - meridians[j].u) > 0) seamU = true;
-    }
-  }
-
-  // azimuth range
-  let u0 = 0;
-  let uSpan = TAU;
-  if (!seamU && !parallels.some((p) => p.closed)) {
-    const open = parallels.filter((p) => p.interval);
-    if (open.length) [u0, uSpan] = open.reduce((best, p) => (p.interval[1] > best[1] ? p.interval : best), open[0].interval);
-    else if (meridians.length >= 2) {
-      const us = [...new Set(meridians.map((m) => Number(m.u.toFixed(9))))];
-      if (us.length !== 2) return null;
-      const probe = interiorProbe(face, meridians[0].e, at);
-      if (probe === null) return null;
-      [u0, uSpan] = intervalHolding(us[0], us[1], probe.u);
-    }
-  }
-
-  // range across: heights on cylinders and cones, latitudes on spheres and tori
-  let v0;
-  let v1;
-  if (s.kind === 'torus') {
-    const arcs = meridians.filter((m) => !m.e.curve.seam);
-    if (seamV || (!arcs.length && parallels.length < 2)) [v0, v1] = [-Math.PI, Math.PI];
-    else if (arcs.length) {
-      const m = arcs[0];
-      const [start, span] = intervalHolding(m.a.v, m.b.v, m.m.v);
-      [v0, v1] = [start, start + span];
-    } else {
-      const vs = [...new Set(parallels.map((p) => Number(p.v.toFixed(9))))];
-      if (vs.length !== 2) return null;
-      const probe = interiorProbe(face, parallels[0].e, at);
-      if (probe === null) return null;
-      const [start, span] = intervalHolding(vs[0], vs[1], probe.v);
-      [v0, v1] = [start, start + span];
-    }
-  } else {
-    const vs = [];
-    for (const p of parallels) vs.push(p.v);
-    for (const m of meridians) vs.push(m.a.v, m.b.v);
-    for (const p of poles) vs.push(p.v);
-    if (s.kind === 'sphere' && !vs.length) vs.push(-Math.PI / 2, Math.PI / 2);
-    if (s.kind === 'sphere' && poles.length === 1 && !parallels.length && !meridians.length) vs.push(-poles[0].v);
-    if (vs.length < 2) return null;
-    v0 = Math.min(...vs);
-    v1 = Math.max(...vs);
-    if (v1 - v0 <= tol) return null;
-  }
-  return { u0, uSpan, v0, v1 };
+  const range = heightRange(face.surface.kind, bounds, tol);
+  return range && { u0, uSpan, v0: range[0], v1: range[1] };
 }
 
 /** Coordinates of a point just inside the face, beside the middle of edge e. */
@@ -436,191 +433,218 @@ function primitiveSolid(shell, fmt, tol) {
   return h('torus', { ...attrs, radius: fmt(s.major), tube: fmt(s.minor) });
 }
 
-/**
- * A turned part: every face a whole turn of a surface of revolution about one
- * axis, or a flat ring or disc across it. Written as a cylinder, a cone or a
- * <revolve> of the profile the faces make in (radius, height).
- */
-function revolvedSolid(shell, fmt, tol) {
-  const axisFace = shell.faces.find((fc) => REVOLUTION.has(fc.surface.kind));
-  if (!axisFace) return null;
-  const O = axisFace.surface.frame.origin;
-  // the axis points up (or along the first axis it has a part of), so the profile reads bottom to top
-  let Z = axisFace.surface.frame.z;
-  const lead = Math.abs(Z[2]) > 1e-9 ? Z[2] : Math.abs(Z[1]) > 1e-9 ? Z[1] : Z[0];
+/** The axis of a turned part, pointing up (or along the first axis it has a part of), so the profile reads bottom to top. */
+function turningAxis(face, tol) {
+  const O = face.surface.frame.origin;
+  let Z = face.surface.frame.z;
+  const lead = [Z[2], Z[1]].find((v) => Math.abs(v) > 1e-9) ?? Z[0];
   if (lead < 0) Z = neg(Z);
-  const onAxis = (p) => len(cross(sub(p, O), Z)) <= tol * 10;
-  const H = (p) => dot(sub(p, O), Z);
-  const segments = [];
-  for (const face of shell.faces) {
-    const s = face.surface;
-    if (REVOLUTION.has(s.kind)) {
-      if (!parallelDir(s.frame.z, Z) || !onAxis(s.frame.origin)) return null;
-      const patch = revolutionPatch(face, tol);
-      if (!patch || patch.uSpan < TAU - 1e-9) return null;
-      const p = patchProfile(s, patch.v0, patch.v1);
-      // the face's own axis may point the other way or start elsewhere
-      const flip = dot(s.frame.z, Z) < 0 ? -1 : 1;
-      const shift = H(s.frame.origin);
-      const map = (q) => [q[0], shift + flip * q[1]];
-      if (p.kind === 'line') segments.push({ kind: 'line', a: map(p.a), b: map(p.b) });
-      else segments.push({ kind: 'arc', centre: map(p.centre), radius: p.radius, a: map(p.a), b: map(p.b), ccw: flip > 0, span: p.span });
-    } else if (s.kind === 'plane') {
-      if (!parallelDir(s.frame.z, Z)) return null;
-      const radii = [];
-      for (const loop of face.loops) {
-        for (const e of loop.edges) {
-          if (e.curve.kind !== 'circle' || !parallelDir(e.curve.frame.z, Z) || !onAxis(e.curve.frame.origin)) return null;
-          radii.push(e.curve.radius);
-        }
-      }
-      if (!radii.length) return null;
-      const hgt = H(s.frame.origin);
-      segments.push({ kind: 'line', a: [radii.length > 1 ? Math.min(...radii) : 0, hgt], b: [Math.max(...radii), hgt] });
-    } else return null;
-  }
-  // chain the pieces into one profile
+  return {
+    O,
+    Z,
+    holds: (p) => len(cross(sub(p, O), Z)) <= tol * 10,
+    height: (p) => dot(sub(p, O), Z),
+  };
+}
+
+/** The profile in (radius, height) of a face that is a whole turn about the axis, or null. */
+function turnedSegment(face, axis, tol) {
+  const s = face.surface;
+  if (!parallelDir(s.frame.z, axis.Z) || !axis.holds(s.frame.origin)) return null;
+  const patch = revolutionPatch(face, tol);
+  if (!patch || patch.uSpan < TAU - 1e-9) return null;
+  const p = patchProfile(s, patch.v0, patch.v1);
+  // the face's own axis may point the other way or start elsewhere
+  const flip = dot(s.frame.z, axis.Z) < 0 ? -1 : 1;
+  const shift = axis.height(s.frame.origin);
+  const map = (q) => [q[0], shift + flip * q[1]];
+  if (p.kind === 'line') return { kind: 'line', a: map(p.a), b: map(p.b) };
+  return { kind: 'arc', centre: map(p.centre), radius: p.radius, a: map(p.a), b: map(p.b), ccw: flip > 0, span: p.span };
+}
+
+/** The profile of a flat disc or ring across the axis, or null. */
+function flatSegment(face, axis) {
+  if (!parallelDir(face.surface.frame.z, axis.Z)) return null;
+  const curves = face.loops.flatMap((loop) => loop.edges.map((e) => e.curve));
+  if (!curves.length || !curves.every((c) => c.kind === 'circle' && parallelDir(c.frame.z, axis.Z) && axis.holds(c.frame.origin))) return null;
+  const radii = curves.map((c) => c.radius);
+  const hgt = axis.height(face.surface.frame.origin);
+  return { kind: 'line', a: [radii.length > 1 ? Math.min(...radii) : 0, hgt], b: [Math.max(...radii), hgt] };
+}
+
+/** The segments end to end as one profile, starting at the axis when one touches it; null when they do not join up. */
+function chainSegments(segments, tol) {
   const same = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol * 10;
+  const atAxis = (p) => p[0] <= tol * 10;
   const left = segments.slice();
-  const start = left.findIndex((sg) => sg.a[0] <= tol * 10 || sg.b[0] <= tol * 10);
-  const chain = [];
-  let cur = left.splice(start >= 0 ? start : 0, 1)[0];
-  if (cur.b[0] <= tol * 10 && !(cur.a[0] <= tol * 10)) cur = reverseSegment(cur);
-  chain.push(cur);
+  const start = left.findIndex((sg) => atAxis(sg.a) || atAxis(sg.b));
+  let cur = left.splice(Math.max(0, start), 1)[0];
+  if (atAxis(cur.b) && !atAxis(cur.a)) cur = reverseSegment(cur);
+  const chain = [cur];
   while (left.length) {
     const end = chain[chain.length - 1].b;
     const i = left.findIndex((sg) => same(sg.a, end) || same(sg.b, end));
     if (i < 0) return null;
-    let next = left.splice(i, 1)[0];
-    if (!same(next.a, end)) next = reverseSegment(next);
-    chain.push(next);
+    const next = left.splice(i, 1)[0];
+    chain.push(same(next.a, end) ? next : reverseSegment(next));
   }
   const first = chain[0].a;
   const last = chain[chain.length - 1].b;
-  const touchesAxis = first[0] <= tol * 10 && last[0] <= tol * 10;
-  if (!touchesAxis && !same(first, last)) return null;
-  // a frame on the axis at the lowest height
-  const hs = chain.flatMap((sg) => [sg.a[1], sg.b[1]]);
-  const base = Math.min(...hs);
-  const origin = add(O, mul(Z, base));
-  const X = unit(Math.abs(Z[0]) < 0.9 ? cross([0, 1, 0], Z) : cross(Z, [0, 0, 1]));
-  const lines = chain.every((sg) => sg.kind === 'line');
-  const rs = chain.map((sg) => [sg.a, sg.b]).flat();
-  // cylinder: disc, wall, disc; cone and frustum likewise
-  if (lines && touchesAxis && chain.length === 3) {
-    const [d0, wall, d1] = chain;
-    if (Math.abs(d0.a[1] - d0.b[1]) <= tol && Math.abs(d1.a[1] - d1.b[1]) <= tol) {
-      const r0 = wall.a[0];
-      const r1 = wall.b[0];
-      const lowFirst = wall.a[1] < wall.b[1];
-      const height = Math.abs(wall.b[1] - wall.a[1]);
-      const centre = add(origin, mul(Z, height / 2));
-      const { attrs } = placement(centre, X, Z, cross(X, Z), fmt);
-      const [bottom, top] = lowFirst ? [r0, r1] : [r1, r0];
-      if (Math.abs(bottom - top) <= tol) return { el: h('cylinder', { ...attrs, radius: fmt(bottom), height: fmt(height) }), kind: 'cylinder' };
-      return { el: h('cylinder', { ...attrs, radius: fmt(bottom), radiusTop: fmt(top), height: fmt(height) }), kind: 'cylinder' };
-    }
-  }
-  if (lines && touchesAxis && chain.length === 2) {
-    const flat = chain.find((sg) => Math.abs(sg.a[1] - sg.b[1]) <= tol);
-    const slope = chain.find((sg) => sg !== flat);
-    if (flat && slope) {
-      const height = Math.abs(slope.a[1] - slope.b[1]);
-      const apexUp = Math.max(slope.a[1], slope.b[1]) > flat.a[1];
-      const centre = add(origin, mul(Z, height / 2));
-      const Y = apexUp ? Z : neg(Z);
-      const { attrs } = placement(centre, X, Y, cross(X, Y), fmt);
-      return { el: h('cone', { ...attrs, radius: fmt(Math.max(...rs.map((p) => p[0]))), height: fmt(height) }), kind: 'cone' };
-    }
-  }
-  const { attrs } = placement(origin, X, Z, cross(X, Z), fmt);
-  const shifted = chain.map((sg) => ({ ...sg, a: [sg.a[0], sg.a[1] - base], b: [sg.b[0], sg.b[1] - base], centre: sg.centre && [sg.centre[0], sg.centre[1] - base] }));
-  let d = '';
-  shifted.forEach((sg, i) => {
-    d += i === 0 ? `M${fmt(Math.max(0, sg.a[0]))},${fmt(sg.a[1])}` : '';
-    if (sg.kind === 'line') d += `L${fmt(Math.max(0, sg.b[0]))},${fmt(sg.b[1])}`;
-    else d += `A${fmt(sg.radius)},${fmt(sg.radius)} 0 ${Math.abs(sg.span) > Math.PI + 1e-12 ? 1 : 0},${sg.ccw ? 1 : 0} ${fmt(Math.max(0, sg.b[0]))},${fmt(sg.b[1])}`;
+  const touchesAxis = atAxis(first) && atAxis(last);
+  return touchesAxis || same(first, last) ? { chain, touchesAxis } : null;
+}
+
+/** A profile of disc, wall, disc as a cylinder or frustum, or null. */
+function turnedCylinder([d0, wall, d1], { origin, X, Z }, fmt, tol) {
+  if (Math.abs(d0.a[1] - d0.b[1]) > tol || Math.abs(d1.a[1] - d1.b[1]) > tol) return null;
+  const height = Math.abs(wall.b[1] - wall.a[1]);
+  const { attrs } = placement(add(origin, mul(Z, height / 2)), X, Z, cross(X, Z), fmt);
+  const [bottom, top] = wall.a[1] < wall.b[1] ? [wall.a[0], wall.b[0]] : [wall.b[0], wall.a[0]];
+  const taper = Math.abs(bottom - top) <= tol ? {} : { radiusTop: fmt(top) };
+  return { el: h('cylinder', { ...attrs, radius: fmt(bottom), ...taper, height: fmt(height) }), kind: 'cylinder' };
+}
+
+/** A profile of a disc and a slope as a cone, or null. */
+function turnedCone(chain, { origin, X, Z }, fmt, tol) {
+  const flat = chain.find((sg) => Math.abs(sg.a[1] - sg.b[1]) <= tol);
+  const slope = chain.find((sg) => sg !== flat);
+  if (!flat || !slope) return null;
+  const height = Math.abs(slope.a[1] - slope.b[1]);
+  const apexUp = Math.max(slope.a[1], slope.b[1]) > flat.a[1];
+  const Y = apexUp ? Z : neg(Z);
+  const { attrs } = placement(add(origin, mul(Z, height / 2)), X, Y, cross(X, Y), fmt);
+  const radius = Math.max(...chain.flatMap((sg) => [sg.a[0], sg.b[0]]));
+  return { el: h('cone', { ...attrs, radius: fmt(radius), height: fmt(height) }), kind: 'cone' };
+}
+
+/** Path data of a chained profile, with heights measured from `base`. */
+function chainData(chain, base, fmt) {
+  const P = (q) => `${fmt(Math.max(0, q[0]))},${fmt(q[1] - base)}`;
+  const pieces = chain.map((sg) => {
+    if (sg.kind === 'line') return `L${P(sg.b)}`;
+    return `A${fmt(sg.radius)},${fmt(sg.radius)} 0 ${Math.abs(sg.span) > Math.PI + 1e-12 ? 1 : 0},${sg.ccw ? 1 : 0} ${P(sg.b)}`;
   });
-  if (!touchesAxis) d += 'Z';
-  return { el: h('revolve', { ...attrs, d }), kind: 'revolve' };
+  return `M${P(chain[0].a)}${pieces.join('')}`;
+}
+
+/**
+ * A turned part: every face a whole turn about one axis, or a flat ring or disc across it. Written
+ * as a cylinder, a cone or a <revolve> of the profile in (radius, height).
+ */
+function revolvedSolid(shell, fmt, tol) {
+  const axisFace = shell.faces.find((fc) => REVOLUTION.has(fc.surface.kind));
+  if (!axisFace) return null;
+  const axis = turningAxis(axisFace, tol);
+  const { O, Z } = axis;
+  const segments = [];
+  for (const face of shell.faces) {
+    let segment = null;
+    if (REVOLUTION.has(face.surface.kind)) segment = turnedSegment(face, axis, tol);
+    else if (face.surface.kind === 'plane') segment = flatSegment(face, axis);
+    if (!segment) return null;
+    segments.push(segment);
+  }
+  const profile = chainSegments(segments, tol);
+  if (!profile) return null;
+  const { chain, touchesAxis } = profile;
+  // a frame on the axis at the lowest height
+  const base = Math.min(...chain.flatMap((sg) => [sg.a[1], sg.b[1]]));
+  const frame = { origin: add(O, mul(Z, base)), X: unit(Math.abs(Z[0]) < 0.9 ? cross([0, 1, 0], Z) : cross(Z, [0, 0, 1])), Z };
+  if (touchesAxis && chain.every((sg) => sg.kind === 'line')) {
+    let simple = null;
+    if (chain.length === 3) simple = turnedCylinder(chain, frame, fmt, tol);
+    else if (chain.length === 2) simple = turnedCone(chain, frame, fmt, tol);
+    if (simple) return simple;
+  }
+  const { attrs } = placement(frame.origin, frame.X, Z, cross(frame.X, Z), fmt);
+  return { el: h('revolve', { ...attrs, d: chainData(chain, base, fmt) + (touchesAxis ? '' : 'Z') }), kind: 'revolve' };
 }
 
 function reverseSegment(sg) {
   return sg.kind === 'line' ? { ...sg, a: sg.b, b: sg.a } : { ...sg, a: sg.b, b: sg.a, ccw: !sg.ccw };
 }
 
+/** Whether a face runs straight along direction d. */
+function isWall(s, d) {
+  if (s.kind === 'plane') return Math.abs(dot(s.frame.z, d)) < 1e-7;
+  if (s.kind === 'cylinder') return parallelDir(s.frame.z, d);
+  return s.kind === 'extrusion' && parallelDir(s.dir, d);
+}
+
+/** Whether the faces other than the caps are walls whose edges lie in a cap or cross straight between them. */
+function wallsJoinCaps(shell, cap, other, d, depth, tol) {
+  const H = (p) => dot(sub(p, cap.surface.frame.origin), d);
+  const joins = (e) => {
+    if (e.curve.kind === 'line' && parallelDir(e.curve.dir, d)) return true;
+    const h0 = H(e.start);
+    const h1 = H(e.end);
+    return (Math.abs(h0) <= tol && Math.abs(h1) <= tol) || (Math.abs(h0 - depth) <= tol && Math.abs(h1 - depth) <= tol);
+  };
+  return shell.faces.every((fc) => fc === cap || fc === other || (isWall(fc.surface, d) && fc.loops.every((loop) => loop.edges.every(joins))));
+}
+
+/** Whether the far cap is the near one moved by the depth. */
+function sameOutline(cap, other, offset, tol) {
+  const corners = (fc) => fc.loops.flatMap((l) => l.edges.map((e) => e.start));
+  const near = corners(cap);
+  const far = corners(other);
+  return near.length === far.length && far.every((p) => near.some((q) => len(sub(add(q, offset), p)) <= tol * 10));
+}
+
+function isRectangle(edges) {
+  if (edges.length !== 4 || !edges.every((e) => e.curve.kind === 'line')) return false;
+  const dirs = edges.map((e) => unit(sub(e.end, e.start)));
+  return dirs.every((dir, i) => Math.abs(dot(dir, dirs[(i + 1) % 4])) < 1e-7);
+}
+
+function boxOf(edges, d, depth, fmt) {
+  const p = edges.map((e) => e.start);
+  const ex = unit(sub(p[1], p[0]));
+  const centre = add(mul(add(p[0], p[2]), 0.5), mul(d, depth / 2));
+  const { attrs } = placement(centre, ex, cross(d, ex), d, fmt);
+  return { el: h('box', { ...attrs, size: [len(sub(p[1], p[0])), len(sub(p[3], p[0])), depth].map(fmt).join(',') }), kind: 'box' };
+}
+
+/** The outline of a cap extruded by the depth, in a frame on the cap whose +Z points into the solid. */
+function extrusionOf(cap, loops, d, depth, fmt, tol) {
+  const s = cap.surface.frame;
+  const { attrs, frame } = placement(s.origin, s.x, cross(d, s.x), d, fmt);
+  const L = localOf(frame);
+  const subpaths = [];
+  let exact = true;
+  for (const loop of loops) {
+    const start = L(loop.edges[0].start);
+    let data = `M${fmt(start[0])},${fmt(start[1])}`;
+    for (const e of loop.edges) {
+      const seg = edgeData(e, frame, L, fmt, tol);
+      if (!seg) return null;
+      data += seg.d;
+      exact = exact && seg.exact;
+    }
+    subpaths.push(`${data}Z`);
+  }
+  const out = { ...attrs, d: subpaths.join(' '), depth: fmt(depth) };
+  if (subpaths.length > 1) out.fillRule = 'evenodd';
+  return { el: h('extrude', out), kind: 'extrude', exact };
+}
+
 /**
- * A prism: two flat caps with the same outline, the second the first moved
- * along their normal, and walls that run straight between them. Written as
- * a box when the outline is a rectangle, else an <extrude> of the outline.
+ * A prism: two flat caps with the same outline, one moved along their normal, and straight walls
+ * between them. A box when the outline is a rectangle, else an <extrude>.
  */
 function prismSolid(shell, fmt, tol) {
   const planes = shell.faces.filter((fc) => fc.surface.kind === 'plane');
   for (const cap of planes) {
-    const n = cap.sense ? cap.surface.frame.z : neg(cap.surface.frame.z);
-    const d = neg(n);
+    // into the solid
+    const d = cap.sense ? neg(cap.surface.frame.z) : cap.surface.frame.z;
     const caps = planes.filter((fc) => parallelDir(fc.surface.frame.z, d));
     if (caps.length !== 2) continue;
     const other = caps.find((fc) => fc !== cap);
     const depth = dot(sub(other.surface.frame.origin, cap.surface.frame.origin), d);
-    if (depth <= tol) continue;
-    const H = (p) => dot(sub(p, cap.surface.frame.origin), d);
-    let ok = true;
-    for (const fc of shell.faces) {
-      if (fc === cap || fc === other) continue;
-      const s = fc.surface;
-      const wall = (s.kind === 'plane' && Math.abs(dot(s.frame.z, d)) < 1e-7) || ((s.kind === 'cylinder') && parallelDir(s.frame.z, d)) || (s.kind === 'extrusion' && parallelDir(s.dir, d));
-      if (!wall) {
-        ok = false;
-        break;
-      }
-      for (const loop of fc.loops) {
-        for (const e of loop.edges) {
-          const h0 = H(e.start);
-          const h1 = H(e.end);
-          const across = e.curve.kind === 'line' && parallelDir(e.curve.dir, d);
-          const inCap = (Math.abs(h0) <= tol && Math.abs(h1) <= tol) || (Math.abs(h0 - depth) <= tol && Math.abs(h1 - depth) <= tol);
-          if (!across && !inCap) ok = false;
-        }
-      }
-      if (!ok) break;
-    }
-    if (!ok) continue;
-    // the far cap is the near one moved by the depth
-    const corners = (fc) => fc.loops.flatMap((l) => l.edges.map((e) => e.start));
-    const near = corners(cap);
-    const far = corners(other);
-    if (near.length !== far.length || !far.every((p) => near.some((q) => len(sub(add(q, mul(d, depth)), p)) <= tol * 10))) continue;
-    // the outline in a frame on the near cap whose +Z points into the solid
-    const s = cap.surface.frame;
-    const xAxis = s.x;
-    const { attrs, frame } = placement(s.origin, xAxis, cross(d, xAxis), d, fmt);
-    const L = localOf(frame);
+    if (depth <= tol || !wallsJoinCaps(shell, cap, other, d, depth, tol) || !sameOutline(cap, other, mul(d, depth), tol)) continue;
     const loops = cap.loops.filter((l) => l.edges.length);
-    const rect = loops.length === 1 && loops[0].edges.length === 4 && loops[0].edges.every((e) => e.curve.kind === 'line') && loops[0].edges.every((e, i, a) => Math.abs(dot(unit(sub(e.end, e.start)), unit(sub(a[(i + 1) % 4].end, a[(i + 1) % 4].start)))) < 1e-7);
-    if (rect) {
-      const p = loops[0].edges.map((e) => e.start);
-      const ex = unit(sub(p[1], p[0]));
-      const ey = cross(d, ex);
-      const centre = add(mul(add(p[0], p[2]), 0.5), mul(d, depth / 2));
-      const pl = placement(centre, ex, ey, d, fmt);
-      return { el: h('box', { ...pl.attrs, size: [len(sub(p[1], p[0])), len(sub(p[3], p[0])), depth].map(fmt).join(',') }), kind: 'box' };
-    }
-    const subpaths = [];
-    let exact = true;
-    for (const loop of loops) {
-      let dd = `M${fmt(L(loop.edges[0].start)[0])},${fmt(L(loop.edges[0].start)[1])}`;
-      for (const e of loop.edges) {
-        const seg = edgeData(e, frame, L, fmt, tol);
-        if (!seg) return null;
-        dd += seg.d;
-        exact = exact && seg.exact;
-      }
-      subpaths.push(`${dd}Z`);
-    }
-    const out = { ...attrs, d: subpaths.join(' '), depth: fmt(depth) };
-    if (subpaths.length > 1) out.fillRule = 'evenodd';
-    return { el: h('extrude', out), kind: 'extrude', exact };
+    if (loops.length === 1 && isRectangle(loops[0].edges)) return boxOf(loops[0].edges, d, depth, fmt);
+    return extrusionOf(cap, loops, d, depth, fmt, tol);
   }
   return null;
 }
@@ -828,11 +852,9 @@ function clipToCell(poly, u0, u1, v0, v1) {
 }
 
 /**
- * The simple regions of a clipped cell. Clipping an outline with bridged
- * holes can leave pieces joined by zero-width corridors and holes joined to
- * their outline; the outline is cut where it touches itself, the loops
- * without area dropped, and each hole bridged again into the loop around it.
- * Returns rings of {uv, p} ready for ear clipping.
+ * The simple regions of a clipped cell. Clipping an outline with bridged holes can leave zero-width
+ * corridors, so the outline is cut where it touches itself, empty loops are dropped and each hole
+ * is bridged again. Returns rings of {uv, p} ready for ear clipping.
  */
 function cellRegions(cell, su, sv) {
   const key = (q) => `${Math.round(q[0] / su)},${Math.round(q[1] / sv)}`;
@@ -872,56 +894,77 @@ function cellRegions(cell, su, sv) {
   });
 }
 
-/**
- * Triangles of a face from its exact surface: its loops are sampled and
- * mapped to the surface's parameters, the region they bound is cut along a
- * grid fine enough for the surface's curvature, and each cell is
- * triangulated there and mapped back onto the surface.
- */
-function tessellateFace(face, chord) {
-  const par = parametrisation(face.surface);
-  if (!par) return null;
-  const rings = [];
-  for (const loop of face.loops) {
-    if (!loop.edges.length) continue;
-    const ring = [];
-    let prev = null;
-    for (const e of loop.edges) {
-      const pts = sampleEdge(e, 16);
-      if (!pts) return null;
-      for (let i = 0; i < pts.length - 1; i++) {
-        const uv = par.uv(pts[i]);
-        if (prev) {
-          // stay on the side of the seam the loop is on
-          for (let k = 0; k < 2; k++) {
-            if (!par.periodic[k]) continue;
-            while (uv[k] - prev[k] > Math.PI) uv[k] -= TAU;
-            while (uv[k] - prev[k] < -Math.PI) uv[k] += TAU;
-          }
-        }
-        ring.push({ uv, p: pts[i] });
-        prev = uv;
-      }
-    }
-    if (ring.length >= 3) rings.push(ring);
-  }
-  if (!rings.length) return null;
-  rings.sort((a, b) => Math.abs(area2(b.map((q) => q.uv))) - Math.abs(area2(a.map((q) => q.uv))));
-  const outer = rings[0];
-  if (area2(outer.map((q) => q.uv)) < 0) outer.reverse();
-  const holes = rings.slice(1).map((r) => (area2(r.map((q) => q.uv)) > 0 ? r.slice().reverse() : r));
-  // a hole unwrapped a whole turn away from the outline is moved inside it
+/** Keep uv within half a turn of the point before it, on the side of the seam the loop is on. */
+function unwrap(uv, prev, periodic) {
   for (let k = 0; k < 2; k++) {
-    if (!par.periodic[k]) continue;
+    if (!periodic[k]) continue;
+    while (uv[k] - prev[k] > Math.PI) uv[k] -= TAU;
+    while (uv[k] - prev[k] < -Math.PI) uv[k] += TAU;
+  }
+}
+
+/** A loop's sampled points with their parameters on the surface, or null when an edge cannot be sampled. */
+function loopRing(loop, par) {
+  const ring = [];
+  let prev = null;
+  for (const e of loop.edges) {
+    const pts = sampleEdge(e, 16);
+    if (!pts) return null;
+    for (const p of pts.slice(0, -1)) {
+      const uv = par.uv(p);
+      if (prev) unwrap(uv, prev, par.periodic);
+      ring.push({ uv, p });
+      prev = uv;
+    }
+  }
+  return ring;
+}
+
+const ringArea = (ring) => area2(ring.map((q) => q.uv));
+
+/** Move a hole that was unwrapped a whole turn away from the outline inside it. */
+function alignHoles(outer, holes, periodic) {
+  for (let k = 0; k < 2; k++) {
+    if (!periodic[k]) continue;
     const lo = Math.min(...outer.map((q) => q.uv[k]));
     const hi = Math.max(...outer.map((q) => q.uv[k]));
     for (const hole of holes) {
       const mid = hole.reduce((sum, q) => sum + q.uv[k], 0) / hole.length;
-      const shift = mid < lo ? Math.ceil((lo - mid) / TAU) * TAU : mid > hi ? -Math.ceil((mid - hi) / TAU) * TAU : 0;
+      let shift = 0;
+      if (mid < lo) shift = Math.ceil((lo - mid) / TAU) * TAU;
+      else if (mid > hi) shift = -Math.ceil((mid - hi) / TAU) * TAU;
       if (shift) for (const q of hole) q.uv = k === 0 ? [q.uv[0] + shift, q.uv[1]] : [q.uv[0], q.uv[1] + shift];
     }
   }
-  const poly = (holes.length ? bridgeHoles(outer, holes) : outer).map((q) => q.uv);
+}
+
+/** The region a face's loops bound in its surface's parameters, as one polygon with its holes bridged; null when there is none. */
+function parameterRegion(face, par) {
+  const rings = [];
+  for (const loop of face.loops) {
+    if (!loop.edges.length) continue;
+    const ring = loopRing(loop, par);
+    if (!ring) return null;
+    if (ring.length >= 3) rings.push(ring);
+  }
+  if (!rings.length) return null;
+  rings.sort((a, b) => Math.abs(ringArea(b)) - Math.abs(ringArea(a)));
+  const outer = rings[0];
+  if (ringArea(outer) < 0) outer.reverse();
+  const holes = rings.slice(1).map((r) => (ringArea(r) > 0 ? r.slice().reverse() : r));
+  alignHoles(outer, holes, par.periodic);
+  return (holes.length ? bridgeHoles(outer, holes) : outer).map((q) => q.uv);
+}
+
+/**
+ * Triangles of a face from its exact surface: its loops are mapped to the surface's parameters, the
+ * region is cut along a grid fine enough for the curvature, and each cell is triangulated there and
+ * mapped back.
+ */
+function tessellateFace(face, chord) {
+  const par = parametrisation(face.surface);
+  const poly = par && parameterRegion(face, par);
+  if (!poly) return null;
   const box = { min: [Infinity, Infinity], max: [-Infinity, -Infinity] };
   for (const q of poly) {
     for (let k = 0; k < 2; k++) {
@@ -944,24 +987,22 @@ function tessellateFace(face, chord) {
     }
     return ids.get(key);
   };
+  const addRing = (ring) => {
+    for (const q of ring) q.p = par.xyz(q.uv);
+    for (const corners of clipEars(ring)) {
+      const [a, b, c] = corners.map((k) => vert(ring[k].uv));
+      if (a === b || b === c || a === c) continue;
+      // counter-clockwise in (u, v) faces along the surface normal; the face may face the other way
+      if (face.sense) indices.push(a, b, c);
+      else indices.push(a, c, b);
+    }
+  };
+  const line = (k, i, n) => box.min[k] + ((box.max[k] - box.min[k]) * i) / n;
   for (let i = 0; i < nu; i++) {
-    const u0 = box.min[0] + ((box.max[0] - box.min[0]) * i) / nu;
-    const u1 = box.min[0] + ((box.max[0] - box.min[0]) * (i + 1)) / nu;
     for (let j = 0; j < nv; j++) {
-      const v0 = box.min[1] + ((box.max[1] - box.min[1]) * j) / nv;
-      const v1 = box.min[1] + ((box.max[1] - box.min[1]) * (j + 1)) / nv;
-      const cell = clipToCell(poly, u0, u1, v0, v1);
+      const cell = clipToCell(poly, line(0, i, nu), line(0, i + 1, nu), line(1, j, nv), line(1, j + 1, nv));
       if (cell.length < 3 || Math.abs(area2(cell)) <= su * sv) continue;
-      for (const ring of cellRegions(cell, su, sv)) {
-        for (const q of ring) q.p = par.xyz(q.uv);
-        for (const [a, b, c] of clipEars(ring)) {
-          const t = [vert(ring[a].uv), vert(ring[b].uv), vert(ring[c].uv)];
-          if (t[0] === t[1] || t[1] === t[2] || t[0] === t[2]) continue;
-          // counter-clockwise in (u, v) faces along the surface normal; the face may face the other way
-          if (face.sense) indices.push(t[0], t[1], t[2]);
-          else indices.push(t[0], t[2], t[1]);
-        }
-      }
+      for (const ring of cellRegions(cell, su, sv)) addRing(ring);
     }
   }
   if (!indices.length) return null;
@@ -1040,6 +1081,48 @@ function digitsFor(extent) {
   return Math.min(12, Math.max(0, Math.ceil(-Math.log10(Math.max(extent, 1e-9) * 1e-7))));
 }
 
+/** Largest distance of a vertex from the origin. */
+function extentOf(shells) {
+  const edges = shells.flatMap((sh) => sh.faces.flatMap((fc) => fc.loops.flatMap((l) => l.edges)));
+  return edges.reduce((extent, e) => Math.max(extent, len(e.start), len(e.end)), 0);
+}
+
+/** A closed shell as one shape {el, kind, exact?}, or null when it has to be written face by face. */
+function wholeSolid(shell, fmt, tol) {
+  const primitive = primitiveSolid(shell, fmt, tol);
+  if (primitive) return { el: primitive, kind: primitive.name };
+  return shell.closed ? revolvedSolid(shell, fmt, tol) || prismSolid(shell, fmt, tol) : null;
+}
+
+/** A face as one ES3D shape {el, exact}, or null. */
+function exactFace(face, fmt, tol) {
+  if (face.surface.kind === 'plane') return planarFace(face, fmt, tol);
+  return REVOLUTION.has(face.surface.kind) ? revolveFace(face, fmt, tol) : null;
+}
+
+const SHAPE_NAMES = { box: ['box', 'boxes'], extrude: ['extrusion', 'extrusions'], revolve: ['revolve', 'revolves'], path: ['flat face', 'flat faces'], mesh: ['mesh', 'meshes'], torus: ['torus', 'tori'] };
+
+/** What the shapes are, and how much of the file they say exactly. */
+function describeStats(stats) {
+  const summary = Object.entries(stats.shapes)
+    .map(([k, n]) => `${n} ${(SHAPE_NAMES[k] || [k, `${k}s`])[n === 1 ? 0 : 1]}`)
+    .join(', ');
+  const { faces, tessellated, approximate, skipped } = stats;
+  let coverage = `All ${faces} faces are ES3D shapes${approximate ? ` (${approximate} with edges sampled: rational splines)` : ''}; nothing is a mesh.`;
+  if (tessellated) {
+    const what = tessellated === 1 ? ' is a free-form or cross-cut surface ES3D cannot describe, so it is' : 's are free-form or cross-cut surfaces ES3D cannot describe, so they are';
+    coverage = `${stats.exact + approximate} of ${faces} faces are ES3D shapes; ${tessellated} face${what} tessellated from the exact surface into a mesh.`;
+  }
+  const left = skipped ? ` ${skipped} face${skipped === 1 ? ' has' : 's have'} no surface or bounds that can be read and ${skipped === 1 ? 'was' : 'were'} left out.` : '';
+  return { summary, coverage: coverage + left };
+}
+
+/** CAD kernels name an unnamed part after its kind; the file name says more. */
+function titleOf(product, name) {
+  if (product && !/^(compound|solid|shell|body|part|unnamed)\s*\d*$/i.test(product.trim())) return product;
+  return String(name).replace(/\.(step|stp|p21)$/i, '') || product || 'step';
+}
+
 /**
  * Convert a STEP file with a boundary representation to procedural ES3D.
  * @param {string|Uint8Array} input
@@ -1048,11 +1131,10 @@ function digitsFor(extent) {
  *   null when the file has no B-rep faces (a tessellated STEP file)
  */
 export function stepToExact(input, { up = 'z', name = '' } = {}) {
-  const doc = parseSTEP(input);
+  const doc = input.entities ? input : parseSTEP(input);
   const { shells, tol } = readBrep(doc.entities);
   if (!shells.length || shells.every((s) => !s.faces.length)) return null;
-  let extent = 0;
-  for (const sh of shells) for (const fc of sh.faces) for (const l of fc.loops) for (const e of l.edges) for (const p of [e.start, e.end]) extent = Math.max(extent, len(p));
+  const extent = extentOf(shells);
   const digits = digitsFor(Math.max(extent * 2, 1e-6));
   const fmt = (v) => formatNumber(v, digits);
 
@@ -1067,35 +1149,22 @@ export function stepToExact(input, { up = 'z', name = '' } = {}) {
 
   const stats = { shells: shells.length, faces: 0, exact: 0, tessellated: 0, approximate: 0, skipped: 0, shapes: {} };
   const count = (k) => (stats.shapes[k] = (stats.shapes[k] || 0) + 1);
-  const groups = [];
-  for (const shell of shells) {
-    const shellMat = materialFor(inheritedColour(colours, owners, [shell.id]));
-    const g = h('group', { material: shellMat });
-    if (shell.name) g.setAttr('name', shell.name);
-    stats.faces += shell.faces.length;
-    const whole = primitiveSolid(shell, fmt, tol);
-    const solid = whole ? { el: whole, kind: whole.name } : shell.closed ? revolvedSolid(shell, fmt, tol) || prismSolid(shell, fmt, tol) : null;
-    if (solid) {
-      g.appendChild(solid.el);
-      count(solid.kind);
-      if (solid.exact === false) stats.approximate += shell.faces.length;
-      else stats.exact += shell.faces.length;
-      groups.push(g);
-      continue;
-    }
+  const tally = (exact, faces) => {
+    if (exact === false) stats.approximate += faces;
+    else stats.exact += faces;
+  };
+
+  /** Write a shell face by face: shapes where ES3D has one, and one mesh for the rest. */
+  const addFaces = (g, shell) => {
     const mesh = { positions: [], indices: [] };
     for (const face of shell.faces) {
-      const faceColour = colours.get(face.id);
-      const k = face.surface.kind;
-      let out = null;
-      if (k === 'plane') out = planarFace(face, fmt, tol);
-      else if (REVOLUTION.has(k)) out = revolveFace(face, fmt, tol);
+      const out = exactFace(face, fmt, tol);
       if (out) {
-        if (faceColour) out.el.setAttr('material', materialFor(faceColour));
+        const colour = colours.get(face.id);
+        if (colour) out.el.setAttr('material', materialFor(colour));
         g.appendChild(out.el);
         count(out.el.name);
-        if (out.exact) stats.exact++;
-        else stats.approximate++;
+        tally(!!out.exact, 1);
         continue;
       }
       const t = tessellateFace(face, extent * 5e-4);
@@ -1108,42 +1177,38 @@ export function stepToExact(input, { up = 'z', name = '' } = {}) {
       for (const i of t.indices) mesh.indices.push(base + i);
       stats.tessellated++;
     }
-    if (mesh.indices.length) {
-      g.appendChild(
-        h('mesh', {
-          positions: mesh.positions.map((p) => p.map(fmt).join(' ')).join(' '),
-          indices: mesh.indices.join(' '),
-          smooth: '30',
-        }),
-      );
-      count('mesh');
-    }
-    groups.push(g);
-  }
+    if (!mesh.indices.length) return;
+    g.appendChild(h('mesh', { positions: mesh.positions.map((p) => p.map(fmt).join(' ')).join(' '), indices: mesh.indices.join(' '), smooth: '30' }));
+    count('mesh');
+  };
+
+  const groups = shells.map((shell) => {
+    const g = h('group', { material: materialFor(inheritedColour(colours, owners, [shell.id])) });
+    if (shell.name) g.setAttr('name', shell.name);
+    stats.faces += shell.faces.length;
+    const solid = wholeSolid(shell, fmt, tol);
+    if (solid) {
+      g.appendChild(solid.el);
+      count(solid.kind);
+      tally(solid.exact, shell.faces.length);
+    } else addFaces(g, shell);
+    return g;
+  });
 
   // nothing in the file could be read as a surface (unbounded faces): the triangle path says why
   if (stats.skipped === stats.faces) return null;
-  // CAD kernels name an unnamed part after its kind; the file name says more
-  const product = productName(doc.entities);
-  const title = (product && !/^(compound|solid|shell|body|part|unnamed)\s*\d*$/i.test(product.trim()) ? product : '') || String(name).replace(/\.(step|stp|p21)$/i, '') || product || 'step';
+  const title = titleOf(productName(doc.entities), name);
   const rootAttrs = { version: '1' };
   if (UNIT[doc.unit]) rootAttrs.unit = UNIT[doc.unit];
   const root = h('es3d', rootAttrs, h('title', {}, title));
   for (const [hex, id] of materials) root.appendChild(h('material', { id, color: hex }));
   const holder = up === 'z' ? root.appendChild(h('group', { name: 'z-up', rotation: '-90,0,0' })) : root;
   for (const g of groups) holder.appendChild(g);
-  const label = { box: ['box', 'boxes'], extrude: ['extrusion', 'extrusions'], revolve: ['revolve', 'revolves'], path: ['flat face', 'flat faces'], mesh: ['mesh', 'meshes'], torus: ['torus', 'tori'] };
-  const summary = Object.entries(stats.shapes)
-    .map(([k, n]) => `${n} ${(label[k] || [k, `${k}s`])[n === 1 ? 0 : 1]}`)
-    .join(', ');
-  const exactNote = stats.tessellated
-    ? `${stats.exact + stats.approximate} of ${stats.faces} faces are ES3D shapes; ${stats.tessellated} face${stats.tessellated === 1 ? ' is a free-form or cross-cut surface ES3D cannot describe, so it is' : 's are free-form or cross-cut surfaces ES3D cannot describe, so they are'} tessellated from the exact surface into a mesh.`
-    : `All ${stats.faces} faces are ES3D shapes${stats.approximate ? ` (${stats.approximate} with edges sampled: rational splines)` : ''}; nothing is a mesh.`;
+  const { summary, coverage } = describeStats(stats);
   const comment = new Comment(` Converted from STEP: ${summary}. `);
   const text = serialize(new Document({ root, syntax: 'xml', leading: [comment] }), { pretty: true, comments: true });
-  const skippedNote = stats.skipped ? ` ${stats.skipped} face${stats.skipped === 1 ? ' has' : 's have'} no surface or bounds that can be read and ${stats.skipped === 1 ? 'was' : 'were'} left out.` : '';
   const unitNote = doc.unit ? ` Coordinates are in ${doc.unit} and were not rescaled.` : ' The file does not name a length unit; coordinates were used as written.';
-  return { text, note: `STEP B-rep: ${summary}. ${exactNote}${skippedNote}${unitNote}${up === 'z' ? ' Turned from Z-up to Y-up by the outer group.' : ''}`, stats };
+  return { text, note: `STEP B-rep: ${summary}. ${coverage}${unitNote}${up === 'z' ? ' Turned from Z-up to Y-up by the outer group.' : ''}`, stats };
 }
 
 

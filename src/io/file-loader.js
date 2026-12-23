@@ -1,7 +1,6 @@
-// File loading for ES3D Studio: detects the content type from magic bytes and
-// extension, transparently decompresses gzip, and converts foreign formats
-// (SVG, OBJ, STL, STEP, glTF, X3D, USDA, OpenSCAD) into ES3D text with the same importers as the
-// converter page, so they can be inspected and edited like any other document.
+// File loading for ES3D Studio: detects the type from magic bytes and extension,
+// unpacks gzip, and converts foreign formats with the converter page's importers, so
+// they can be edited like any other document.
 
 import { isGzip, gunzip } from './compression.js';
 import { detectKind, importFiles, INPUT_KINDS } from './convert.js';

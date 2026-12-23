@@ -158,11 +158,9 @@ export function earClip(p2, p3, eps) {
 }
 
 /**
- * The frame of a flat outline: rotation="pitch,yaw,0" keeps its local x axis
- * level and turns its local z axis to the normal, and the outline is listed
- * counter-clockwise from its lowest corner (leftmost of the lowest), in that
- * frame. The angles are rounded first and the outline measured in the frame
- * of the rounded angles, which is the frame a reader builds.
+ * The frame of a flat outline: rotation="pitch,yaw,0" keeps its x axis level and turns its z axis
+ * to the normal. The outline runs counter-clockwise from its lowest, then leftmost corner. The
+ * angles are rounded before the outline is measured, because a reader builds the rounded frame.
  * @param {number[][]} xyz corners in order
  * @param {number[]|null} centre the normal points away from it; null: the normal
  *   the corners go counter-clockwise around

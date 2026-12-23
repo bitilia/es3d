@@ -1,15 +1,14 @@
 #!/usr/bin/env node
-// Compiles the reader's WebAssembly kernels and writes them into
-// src/wasm/kernels-binary.js as base64, so the modules need no separate file
-// in Node, in Vite builds or in the published package: wasm/*.c into one
-// module, and the instance kernel (wasm/simd/*.c) into a second one that
-// uses 128-bit SIMD, so a browser without SIMD loses only that kernel.
+// Compiles the reader's WebAssembly kernels into src/wasm/kernels-binary.js as base64,
+// so no separate file is needed: wasm/*.c into one module, and the instance kernel
+// (wasm/simd/*.c) into another with 128-bit SIMD, so a browser without SIMD loses only
+// that one.
 //
 //   npm run wasm            build (needs clang with the wasm32 target and wasm-ld)
-//   npm run wasm -- --check exit 1 when the committed module differs from a fresh build
+//   npm run wasm -- --check exit 1 when the committed module is out of date
 //
-// The JavaScript implementations stay the reference: the kernels must give
-// the same bits (test/wasm.test.mjs compares them on every example scene).
+// JavaScript stays the reference: the kernels must give the same bits
+// (test/wasm.test.mjs).
 
 import fs from 'node:fs';
 import os from 'node:os';

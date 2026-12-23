@@ -153,7 +153,7 @@ test('every element is read and written back as it was', () => {
   const b = parse(out);
   assert.ok(b.ok, b.diagnostics.map((d) => d.message).join('\n'));
   // the colour #aab is written in full; otherwise the tree is the same
-  const same = parse(text.replace('color="#aab"', 'color="#aaaabb"').replace(' unit="cm"', ''));
+  const same = parse(text.replace('color="#aab"', 'color="#aaaabb"'));
   assert.ok(treesEqual(same.root, b.root), out);
   assert.ok(a.ok);
   // and it survives the browser copy

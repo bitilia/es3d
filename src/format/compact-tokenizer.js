@@ -6,8 +6,8 @@
 //   group p=0,2,0 { sphere r=1 }
 //   use @tree p=10,0,5
 //
-// Newlines are insignificant: an element header ends where the next token is
-// not an attribute (NAME '='), so the grammar is LL(2) and needs no schema.
+// Newlines mean nothing: a header ends where the next token is not an attribute (NAME
+// '='), so the grammar is LL(2) and needs no schema.
 
 import { Diagnostic, ES3DError } from './errors.js';
 

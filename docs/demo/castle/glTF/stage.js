@@ -1,25 +1,18 @@
-// The glTF stage: src/scene/castle.glb drawn with three.js.
+// The glTF stage: src/scene/castle.glb (castle.es3d, exported with es3d glb --pack)
+// drawn with three.js. This adds what glTF or three.js lacks, so the page looks and
+// behaves like the ES3D one:
 //
-// castle.glb is the world of castle.es3d, exported with es3d glb --pack.
-// The file carries the geometry, materials, lights, cameras and animations.
-// This module adds what glTF has no place for, and what three.js does not do
-// by itself, so that the page looks and behaves like the ES3D one:
-//
-// - Shading: ES3D's lighting model (render/shaders/glsl.js in @es3d/es3d) in
-//   place of three.js's lighting chunks, with its sky-and-ground environment
-//   light and its tone curve. Materials, maps, instancing and morphing stay
-//   three.js's own.
-// - Scroll: page scroll drives the "Scroll" animation (the camera flight, the
-//   portcullis, the seal) the way ES3D's ScrollTimeline does, and the camera
-//   is fitted to the screen like ES3D's <camera fit="cover">.
-// - Instances: levels of detail (the trees' <lod>, and ES3D's tessellation
-//   levels of curved shapes, stored with MSFT_lod), culling and the phone
-//   forest thinning per instance, and transparent instances back to front.
+// - Shading: ES3D's lighting model and tone curve instead of three.js's.
+// - Scroll: ES3D's ScrollTimeline drives the "Scroll" animation, and the camera
+//   is fitted like <camera fit="cover">.
+// - Instances: levels of detail (MSFT_lod and the trees' <lod>), culling, the
+//   thinner forest on phones, and transparent instances back to front.
 // - Explore: orbiting with ES3D's limits and collision, and picking by name.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { ScrollTimeline } from '../../../../src/render/scroll-timeline.js';
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const now = () => performance.now();
@@ -147,80 +140,6 @@ function lineBias(material) {
   material.customProgramCacheKey = () => 'es3d-line-bias';
 }
 
-// ---------------------------------------------------------------------------
-// Scroll timeline: page scroll -> 0..1, pinned to [data-es3d-stop] markers
-// (the same rules as ES3D's ScrollTimeline, so both pages fly alike)
-
-class ScrollTimeline {
-  constructor(section, smoothing = 0.12) {
-    this.section = section;
-    this.smoothing = smoothing;
-    this.reducedMotion = reducedMotion();
-    this.value = NaN;
-    this.target = 0;
-    this.stale = true;
-    this.markStale = () => (this.stale = true);
-    addEventListener('scroll', this.markStale, { passive: true, capture: true });
-    addEventListener('resize', this.markStale, { passive: true });
-  }
-
-  stops() {
-    const els = [...this.section.querySelectorAll('[data-es3d-stop]')];
-    return els.map((el, i) => {
-      const raw = el.getAttribute('data-es3d-stop');
-      const v = raw === null || raw.trim() === '' ? (els.length > 1 ? i / (els.length - 1) : 0) : Number(raw);
-      return { el, value: Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0 };
-    });
-  }
-
-  measure() {
-    const vh = innerHeight || 1;
-    const stops = this.stops();
-    if (!stops.length) {
-      const r = this.section.getBoundingClientRect();
-      const range = r.height - vh;
-      if (range <= 0) return r.top <= 0 ? 1 : 0;
-      return Math.min(1, Math.max(0, -r.top / range));
-    }
-    const d = stops.map((s) => {
-      const r = s.el.getBoundingClientRect();
-      return r.top + r.height / 2 - vh / 2;
-    });
-    if (d[0] >= 0) return stops[0].value;
-    const last = stops.length - 1;
-    if (d[last] <= 0) return stops[last].value;
-    let i = 0;
-    while (i < last - 1 && d[i + 1] <= 0) i++;
-    const u = d[i] === d[i + 1] ? 0 : -d[i] / (d[i + 1] - d[i]);
-    if (this.reducedMotion) return u < 0.5 ? stops[i].value : stops[i + 1].value;
-    return stops[i].value + (stops[i + 1].value - stops[i].value) * u;
-  }
-
-  dispose() {
-    this.disposed = true;
-    removeEventListener('scroll', this.markStale, { capture: true });
-    removeEventListener('resize', this.markStale);
-  }
-
-  update(dt) {
-    if (this.disposed) return false;
-    if (this.stale) {
-      this.stale = false;
-      this.target = this.measure();
-    }
-    if (Number.isNaN(this.value) || this.reducedMotion || !(this.smoothing > 0)) {
-      if (this.value === this.target) return false;
-      this.value = this.target;
-      return true;
-    }
-    const diff = this.target - this.value;
-    if (diff === 0) return false;
-    if (Math.abs(diff) < 1e-4) this.value = this.target;
-    else this.value += diff * (1 - Math.exp(-Math.max(dt, 0) / this.smoothing));
-    return true;
-  }
-}
-
 /** Linear interpolation in a sampled track. */
 function sampleTrack(times, values, t) {
   let lo = 0, hi = times.length - 1;
@@ -247,12 +166,10 @@ const _cam = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 
 /**
- * The instances of one instanced glTF node, chosen every frame: culled one by
- * one against the view (as ES3D does), within their level of detail's
- * distances, ordered back to front when transparent. The tests run in the
- * node's own space, so a node that moves costs no more than one that does
- * not. The meshes of one node (a body of several materials) share one
- * instance buffer, which is uploaded only when the chosen instances change.
+ * The instances of one instanced glTF node, chosen every frame: culled one by one, within their
+ * level's distances, back to front when transparent. Tests run in the node's own space, so a moving
+ * node costs no more. The node's meshes share one instance buffer, uploaded only when the choice
+ * changes.
  */
 class InstanceSet {
   constructor(node, meshes, detailFactor, givenIds = null) {
@@ -481,9 +398,9 @@ class TessGroup {
   }
 
   /**
-   * Same rule as ES3D's instancePixelsPerUnit: F * d / z^2 (F = pixelsAtUnitDistance),
-   * with d^2/z^2 limited to its value at the view's corners (cornerStretch), which is
-   * also used when the centre is at or behind the eye plane.
+   * ES3D's instancePixelsPerUnit: F * d / z^2 (F = pixelsAtUnitDistance), with d^2/z^2 limited to
+   * its value at the view's corners (cornerStretch), also used when the centre is at or behind the
+   * eye.
    */
   update(camera, frustum, pixelsAtUnitDistance, cornerStretch) {
     const base = this.levels[0];
@@ -513,11 +430,9 @@ class TessGroup {
 }
 
 /**
- * MSFT_lod: the lower tessellation levels of a curved shape are nodes outside
- * the scene graph, without instances of their own. Each becomes an instanced
- * mesh beside the full-detail one, with its instances: the full detail's,
- * with its dequantization swapped for the level's (the level node's matrix).
- * Returns the levels of every shape: [[full, level 1, ...], ...].
+ * MSFT_lod: the lower levels of a curved shape are nodes outside the scene graph, without
+ * instances. Each becomes an instanced mesh beside the full-detail one, with its instances and the
+ * level's own dequantization. Returns [[full, level 1, ...], ...].
  */
 async function expandLevels(gltf) {
   const json = gltf.parser.json;
@@ -548,10 +463,9 @@ async function expandLevels(gltf) {
 }
 
 /**
- * Twinkling stars, motes and foam are instanced meshes with a morph target
- * whose weight is animated. three.js morphs an InstancedMesh only per instance
- * (morphTexture), so GLTFLoader gives these no influences and skips their
- * weight tracks. All instances pulse together: one shared influence does it.
+ * Stars, motes and foam are instanced meshes with an animated morph weight. three.js morphs an
+ * InstancedMesh only per instance, so GLTFLoader skips their weight tracks. All pulse together: one
+ * shared influence does it.
  */
 async function restorePulses(gltf) {
   const json = gltf.parser.json;
@@ -754,6 +668,7 @@ export async function createGltfStage(canvas, opts) {
     time: 0,
     progress: 0,
     playing: !reducedMotion(),
+    scrollDriven: true, // until progress is set by hand
     width: 0,
     height: 0,
     onScreen: true,
@@ -1051,6 +966,7 @@ export async function createGltfStage(canvas, opts) {
     },
     set progress(v) {
       timeline.dispose();
+      state.scrollDriven = false;
       state.progress = Math.min(1, Math.max(0, v));
       applyScroll();
     },
@@ -1119,7 +1035,7 @@ export async function createGltfStage(canvas, opts) {
       state.time += dt;
       mixer.update(dt);
     }
-    if (timeline.update(dt)) {
+    if (state.scrollDriven && timeline.update(dt)) {
       state.progress = timeline.value;
       applyScroll();
     }

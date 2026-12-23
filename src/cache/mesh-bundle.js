@@ -1,27 +1,21 @@
-// Mesh bundle: the binary record the persistent geometry cache stores, one
-// per document. ES3D's own layout, little-endian:
+// Mesh bundle: the binary record of the persistent geometry cache, one per document.
+// Little-endian:
 //
 //   0   "ES3G"                         magic
 //   4   u32 layout version (1)
 //   8   u32 byte length of the description
 //   12  description, UTF-8 JSON, padded with spaces to a multiple of 4 bytes
-//   ..  data: per stored level, at the offset its description gives from the
-//       start of the data (a multiple of 4): positions f32[3v], normals
-//       f32[3v], uvs f32[2v], then indices, u16[i] when every index fits in
-//       16 bits (`w` 2) else u32[i] (`w` 4)
+//   ..  data: per stored level, at the offset its description gives (a multiple
+//       of 4): positions f32[3v], normals f32[3v], uvs f32[2v], then indices,
+//       u16[i] when they fit (`w` 2) else u32[i] (`w` 4)
 //
-// The description:
-//   { key, entries: [[{ lod, kind, v, i, w, at, reports }, ...], ...] }
-// with one list of levels per cached shape, in the order of the shapes'
-// identities (the record's key covers that order). `reports` lists the
-// diagnostics generation reported, as [severity, code, message].
+// The description is { key, entries: [[{ lod, kind, v, i, w, at, reports }, ...], ...]
+// }, one list of levels per shape in the order the key covers. `reports` holds the
+// diagnostics of generation as [severity, code, message].
 //
-// Decoding returns views into the stored buffer (only 16-bit indices are
-// widened, by a native copy) and checks the structure it relies on: magic,
-// layout, lengths, offsets and primitive counts. It does not check that every
-// index names a vertex: only code of the same origin can write the store, and
-// an index out of range cannot reach memory outside the arrays, in
-// JavaScript or on the GPU.
+// Decoding returns views into the buffer and checks magic, layout, lengths, offsets and
+// counts, not every index: only code of the same origin can write the store, and a bad
+// index cannot reach outside the arrays.
 
 import { Mesh } from '../geometry/mesh.js';
 

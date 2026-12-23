@@ -1,14 +1,9 @@
-// SVG-style path data parser.
+// SVG-style path data parser. 2D paths take SVG's full grammar, with implicit
+// repetition, optional separators ("M10-5") and compact arc flags ("a1,1 0 00 1,1"). 3D
+// paths (sweep spines) use M L C S Q T Z with three coordinates per point.
 //
-// 2D paths accept the full SVG grammar: M L H V C S Q T A Z (absolute and
-// relative), implicit command repetition, optional separators ("M10-5"),
-// compact arc flags ("a1,1 0 00 1,1") and closepath semantics.
-//
-// 3D paths (sweep spines) use the same letters with three coordinates per
-// point: M L C S Q T Z (H, V and A have no unambiguous 3D meaning).
-//
-// The result is a list of absolute segments; H/V become L, S becomes C and
-// T becomes Q. Each segment remembers its source offset for error reporting.
+// The result is a list of absolute segments: H/V become L, S becomes C and T becomes Q.
+// Each remembers its source offset for error reporting.
 
 import { MAX_PATH_COMMANDS } from '../format/limits.js';
 
@@ -40,13 +35,10 @@ const POW10 = Array.from({ length: 23 }, (_, k) => Number(`1e${k}`));
 export let numberValue = 0;
 
 /**
- * Read the number at i: returns its end index (or -1 when no number starts
- * there) and leaves its value in `numberValue`, exactly as Number() would give
- * it for s.slice(i, end). When the digits form an integer of at most 2^53 and
- * the decimal exponent is within ±22, both are exact in binary64, so one IEEE
- * multiply or divide is correctly rounded (Clinger's fast path) and no
- * substring is made; anything else goes through Number(). Mesh data is
- * hundreds of thousands of such numbers, so this is one pass over the digits.
+ * Read the number at i: returns its end index (-1 when there is none) and leaves its value in
+ * `numberValue`, as Number() would give it. With at most 2^53 in the digits and an exponent within
+ * ±22 both are exact, so one multiply or divide is correctly rounded (Clinger's fast path) without
+ * a substring. Anything else goes through Number().
  */
 export function readNumber(s, i) {
   const start = i;

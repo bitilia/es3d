@@ -1,11 +1,7 @@
-// WebAssembly versions of the reader's hottest loops: number lists, normals,
-// sweeps, extrusions, triangulation, primitives and the instance rows of
-// <repeat> and <scatter>. They are built from wasm/ by `npm run wasm` and
-// compute exactly what the JavaScript versions compute (the same IEEE
-// operations in the same order; sin, cos, atan2 and hypot come from this
-// page's Math). Where WebAssembly is missing or blocked, for example by a
-// content security policy without 'wasm-unsafe-eval', every caller keeps
-// using its JavaScript version.
+// WebAssembly versions of the reader's hottest loops, built from wasm/ by `npm run
+// wasm`. They compute exactly what the JavaScript versions do, operation by operation,
+// with this page's own sin, cos, atan2 and hypot. Where WebAssembly is missing or
+// blocked (a policy without 'wasm-unsafe-eval'), callers use JavaScript.
 
 import BINARY, { INSTANCES } from './kernels-binary.js';
 
@@ -51,11 +47,9 @@ const [wasm, simd] = await Promise.all([instantiate(BINARY), instantiate(INSTANC
 let enabled = wasm !== null;
 
 /**
- * Whether the module's hypot (V8's algorithm) gives this engine's Math.hypot
- * results. The special cases (infinities, NaN, zeros) are fixed by the
- * language; the rounding of finite values is the engine's, so values over
- * many magnitudes are compared. Where they differ the kernels keep calling
- * Math.hypot, which is slower (every call leaves WebAssembly and allocates).
+ * Whether the module's hypot (V8's algorithm) gives this engine's results. The language fixes the
+ * special cases; the rounding of finite values is the engine's, so many magnitudes are compared.
+ * Where they differ, the kernels call the slower Math.hypot.
  */
 function hypotMatches() {
   const edge = [0, -0, 3, -4, 5e-324, 1e308, Infinity, NaN];
@@ -101,9 +95,8 @@ const encoder = new TextEncoder();
 const AS = { f64: [0, Float64Array], f32: [1, Float32Array], index: [2, Uint32Array] };
 
 /**
- * A number list read into a typed array (`as`: 'f64', 'f32' or 'index'), or
- * null when the JavaScript reader must handle it (the kernels are off, the
- * text is not ASCII, or it has an error, which JavaScript then reports).
+ * A number list read into a typed array (`as`: 'f64', 'f32' or 'index'), or null when JavaScript
+ * must read it: the kernels are off, the text is not ASCII, or it has an error to report.
  */
 export function readNumbersWasm(raw, as) {
   if (!enabled) return null;
@@ -192,11 +185,9 @@ const meshOut = (res, extra) => {
 };
 
 /**
- * sweepMesh after its profile is known: spines [{points, closed}], the
- * profile contours, the circle's points (circle profiles) or the regions to
- * cap (shaped profiles). Returns {positions, normals, uvs, indices, open,
- * degenerate: one flag per spine, errors: triangulation error per cap
- * region}, or null to use the JavaScript version.
+ * sweepMesh once its profile is known: spines [{points, closed}], the contours, the circle's points
+ * or the regions to cap. Returns {positions, normals, uvs, indices, open, degenerate: a flag per
+ * spine, errors: one per cap region}, or null to use JavaScript.
  */
 export function sweepWasm(spines, contours, circle, regions, twist, taper, caps) {
   if (!enabled) return null;
@@ -330,14 +321,11 @@ export const INSTANCE_HEADER = {
 export const INSTANCE_PARAMS = { WORLD: 0, ACC: 16, STEP: 32, SPACING: 48, JITTER: 50, RADIUS: 51, AREA: 52, ROTATION: 54, SCALE: 60, BOUNDS: 66, SIZE: 72 };
 
 /**
- * Instance rows of placements [FIRST, FIRST + COUNT) of a <repeat> or
- * <scatter> whose subtree was recorded as `template` ({ops, mats, table,
- * bounds}, see recordTemplate in src/scene/flatten.js). The headers `h`
- * (Int32Array) and `f` (Float64Array) and the table `materials` (material
- * index per material code, -1 until resolveMaterial(code) has given it)
- * carry the generator state, the accumulated repeat step, the scene bounds
- * and the materials from one call to the next. Returns views of kernel
- * memory, valid until the next kernel call, or null.
+ * Instance rows of placements [FIRST, FIRST + COUNT) of a <repeat> or <scatter> recorded as
+ * `template` (recordTemplate in src/scene/flatten.js). The headers `h` and `f` and the table
+ * `materials` (-1 until resolveMaterial(code) has filled it) carry the generator state, the repeat
+ * step, the bounds and the materials between calls. Returns views of kernel memory, valid until the
+ * next call, or null.
  */
 export function instancesWasm(h, f, template, materials, resolveMaterial) {
   if (!enabled || !simd) return null;

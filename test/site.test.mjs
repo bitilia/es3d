@@ -92,12 +92,14 @@ test('every page in docs/ is in the page list, and the sitemap has every public 
   for (const file of Object.keys(PREVIEW_IMAGES)) assert.ok(fs.existsSync(path.join(docs, 'images', file)), `docs/images/${file} is missing`);
   const xml = sitemapXml();
   assert.match(xml, /<loc>https:\/\/es3d.org\/<\/loc>/);
-  assert.match(xml, /<loc>https:\/\/es3d.org\/modeller\/<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/es3d.org\/ns\/1\/<\/loc>/);
+  assert.doesNotMatch(xml, /modeller/);
   assert.match(xml, /<loc>https:\/\/es3d.org\/demo\/ashby\/<\/loc>/);
   assert.match(xml, /<loc>https:\/\/es3d.org\/media\/why-es3d-came-to-be\/<\/loc>\s*<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
   assert.doesNotMatch(xml, /404/);
-  assert.equal(xml.match(/<url>/g).length, PAGES.length - 1);
-  assert.equal(xml.match(/<lastmod>/g).length, PAGES.length - 1);
+  const listed = PAGES.filter((p) => p.sitemap !== false).length;
+  assert.equal(xml.match(/<url>/g).length, listed);
+  assert.equal(xml.match(/<lastmod>/g).length, listed);
 });
 
 test('link previews: canonical, Open Graph and Twitter tags, without replacing the page\'s own', () => {
@@ -146,7 +148,8 @@ test('site navigation: a menu button for phones, and no New badges', () => {
   assert.match(nav, /<button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">/);
   assert.match(nav, /<div class="nav-links" id="nav-links">/);
   assert.match(nav, />File converter<\/a>/);
-  assert.match(nav, />ES3D Modeller<\/a>/);
+  assert.match(nav, />ES3D Studio<\/a>/);
+  assert.match(nav, />Ask AI<\/a>/);
   assert.doesNotMatch(nav, /class="new"|>New</);
 });
 

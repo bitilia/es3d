@@ -1,8 +1,6 @@
-// The Shapr3D gift box: body, lid, side ribbon and bow. The STEP converter
-// wrote its solids as ES3D shapes (an extrusion, flat faces and revolves) in
-// models/parcel.es3d (npm run parcel); the scene uses them as definitions.
-// Millimetres are scaled to the shop. The lid and bow hinge on the back edge.
-// Each wrap pairs paper, ribbon and room so the three stay distinct.
+// The gift box: body, lid, side ribbon and bow, from models/parcel.es3d (npm run
+// parcel), scaled from millimetres to the shop. The lid and bow hinge on the back edge.
+// Each wrap pairs its own paper, ribbon and room.
 
 import parts from './models/parcel.es3d?raw';
 

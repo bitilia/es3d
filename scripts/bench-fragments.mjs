@@ -1,22 +1,16 @@
 #!/usr/bin/env node
-// Stage fragments: what adding, replacing, hiding and removing a tile costs
-// the main thread, and what a frame costs while 50 tiles stream in under the
-// default change budget. Not part of `npm test`.
+// Stage fragments: what adding, replacing, hiding and removing a tile costs the main
+// thread, and what a frame costs while 50 tiles stream in. Not part of `npm test`.
 //
 //   node --expose-gc scripts/bench-fragments.mjs            both tile sizes
 //   node scripts/bench-fragments.mjs --extrusions 150        one size
 //
-// Tiles are generated like map tiles: building footprints (4 to 10 corners)
-// extruded to random heights, eight shared materials, a few road segments.
-// Two sizes: about 150 extrusions (an OpenStreetMap tile of central London:
-// 2,374 extrusions in 16 tiles) and about 1,000.
+// Tiles are like map tiles: extruded building footprints, eight shared materials and a
+// few roads, with about 150 extrusions (central London) or about 1,000.
 //
-// What runs here is what runs on the page's main thread, without the GPU:
-// compile (immediate), the payload a worker would send unpacked into the
-// stage (prepared: preparePayload, then a structured clone with transfer, as
-// postMessage does), placing, and the frame builder with its tessellation
-// budget (renderer.js PROGRESSIVE_BUDGET_MS). Drawing itself (about 1 ms a
-// frame for the full scene, measured in Chrome) is not included.
+// Measured is what a page's main thread does without the GPU: compiling (immediate),
+// unpacking what a worker sends (prepared), placing, and building frames within the
+// tessellation budget. Drawing adds about 1 ms a frame.
 
 import { compile, GeometryCache } from '../src/pipeline.js';
 import { mulberry32 } from '../src/math/random.js';

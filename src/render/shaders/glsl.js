@@ -1,13 +1,10 @@
-// GLSL ES 3.00 shaders for the WebGL2 backend. They mirror shaders/wgsl.js.
-//
-// Instancing: the per-instance world matrix arrives as four vec4 attributes.
-// Normals are transformed with the cofactor matrix of the instance matrix
-// (proportional to the inverse transpose), so no normal matrix is uploaded and
-// non-uniform and mirrored scales are handled correctly.
+// GLSL ES 3.00 shaders for the WebGL2 backend, mirroring shaders/wgsl.js. The instance
+// matrix arrives as four vec4 attributes. Normals use its cofactor matrix, which is
+// right for non-uniform and mirrored scales, so no normal matrix is uploaded.
 
 import {
   MAT_FLAG_MAP, MAT_FLAG_NORMAL_MAP, MAT_FLAG_UNLIT, MAT_FLAG_DOUBLE_SIDED, MAT_FLAG_MR_MAP,
-  MAT_FLAG_OCCLUSION, MAT_FLAG_EMISSIVE_MAP, MAT_FLAG_ALPHA_MASK,
+  MAT_FLAG_OCCLUSION, MAT_FLAG_EMISSIVE_MAP, MAT_FLAG_ALPHA_MASK, LIGHT_SHADOWED, MAX_CASCADES,
 } from '../lighting.js';
 
 const FRAME_BLOCK = /* glsl */ `
@@ -22,6 +19,9 @@ layout(std140) uniform Frame {
   vec4 uLightDir[16];
   vec4 uLightColor[16];
   vec4 uLightExtra[16];
+  mat4 uShadowMatrix[${MAX_CASCADES}];
+  vec4 uShadowInfo;
+  vec4 uShadowTexel;
 };
 `;
 
@@ -98,6 +98,21 @@ void main() {
 }
 `;
 
+/** Depth of the surfaces that cast shadows, seen from the light. */
+export const SHADOW_VS = /* glsl */ `#version 300 es
+precision highp float;
+uniform mat4 uLightViewProj;
+${INSTANCE_INPUTS}
+void main() {
+  gl_Position = uLightViewProj * (mat4(iM0, iM1, iM2, iM3) * vec4(aPosition, 1.0));
+}
+`;
+
+export const SHADOW_FS = /* glsl */ `#version 300 es
+precision highp float;
+void main() {}
+`;
+
 export const DEPTH_FS = /* glsl */ `#version 300 es
 precision highp float;
 out vec4 outColor;
@@ -110,12 +125,10 @@ void main() {
 export const TEXTURE_FLAGS = MAT_FLAG_MAP | MAT_FLAG_NORMAL_MAP | MAT_FLAG_MR_MAP | MAT_FLAG_OCCLUSION | MAT_FLAG_EMISSIVE_MAP;
 
 /**
- * Fragment shader for one material feature set (MAT_FLAG_* bits) and one
- * light setup (lightTypes() of the frame: its light types, in order). Everything else is
- * compiled out, as a renderer that specialises its programs does: textures
- * are sampled only when the material has them, `discard` exists only for
- * alpha-masked materials (its mere presence disables early depth testing on
- * many GPUs), and the light loop is unrolled with each light's type known.
+ * Fragment shader for one set of material features (MAT_FLAG_* bits) and one light setup
+ * (lightTypes() of the frame). The rest is compiled out: textures are sampled only when used,
+ * `discard` exists only for alpha masks (it disables early depth testing on many GPUs), and the
+ * light loop is unrolled.
  */
 export function meshFragmentShader(flags, lights) {
   const has = (f) => (flags & f) !== 0;
@@ -141,7 +154,8 @@ in vec3 vNormal;
 ${textured ? 'in vec2 vUv;' : ''}
 out vec4 outColor;
 ${COMMON_FS}`);
-  if (!has(MAT_FLAG_UNLIT)) L.push(BRDF);
+  const shadowed = lights.includes(LIGHT_SHADOWED);
+  if (!has(MAT_FLAG_UNLIT)) L.push(BRDF, shadowed ? SHADOW : '');
   L.push('void main() {');
   if (textured) L.push('  vec2 uv = vUv * mUv.xy;');
   // derivatives before any discard, so every lookup after it still has them
@@ -157,6 +171,7 @@ ${COMMON_FS}`);
   }
   L.push('  vec3 N = normalize(vNormal);');
   if (has(MAT_FLAG_DOUBLE_SIDED)) L.push('  N = gl_FrontFacing ? N : -N;');
+  if (shadowed) L.push('  vec3 surface = N;');
   if (normalMap) {
     L.push(`  vec3 dp1 = dFdx(vWorld);
   vec3 dp2 = dFdy(vWorld);
@@ -239,10 +254,50 @@ vec3 shade(vec3 N, vec3 V, vec3 L, vec3 radiance, float NdotV, vec3 f0, vec3 dif
 }
 `;
 
-/** GLSL for light i of a known type (lighting.js: 0 directional, 1 point, 2 spot, 3 ambient, 4 hemisphere). */
+/**
+ * How much of the key light reaches a point, 0..1: the nearest cascade that holds it, through a
+ * 5x5 tent filter made of nine bilinear lookups. So that a surface does not shadow itself, the
+ * point is moved off it by about a texel, more at grazing angles, and by a pixel: the most the
+ * drawn level of detail lies below the true shape.
+ */
+const SHADOW = /* glsl */ `
+uniform highp sampler2DArrayShadow uShadowMap;
+float shadowFilter(vec2 at, float layer, float depth) {
+  vec2 uv = at * uShadowInfo.y;
+  vec2 base = floor(uv + 0.5);
+  vec2 f = uv + 0.5 - base;
+  vec3 wu = vec3(4.0 - 3.0 * f.x, 7.0, 1.0 + 3.0 * f.x);
+  vec3 wv = vec3(4.0 - 3.0 * f.y, 7.0, 1.0 + 3.0 * f.y);
+  vec3 du = vec3((3.0 - 2.0 * f.x) / wu.x - 2.0, (3.0 + f.x) / 7.0, f.x / wu.z + 2.0);
+  vec3 dv = vec3((3.0 - 2.0 * f.y) / wv.x - 2.0, (3.0 + f.y) / 7.0, f.y / wv.z + 2.0);
+  float sum = 0.0;
+  for (int j = 0; j < 3; j++) {
+    for (int i = 0; i < 3; i++) {
+      vec2 p = (base - 0.5 + vec2(du[i], dv[j])) / uShadowInfo.y;
+      sum += wu[i] * wv[j] * texture(uShadowMap, vec4(p, layer, depth));
+    }
+  }
+  return sum / 144.0;
+}
+float shadow(vec3 surface, vec3 L) {
+  float slope = 1.0 - max(dot(surface, L), 0.0);
+  float pixel = distance(uCameraPos.xyz, vWorld) * uShadowInfo.z + uShadowInfo.w;
+  int count = int(uShadowInfo.x);
+  for (int i = 0; i < count; i++) {
+    vec3 at = vWorld + surface * (uShadowTexel[i] * (1.0 + 2.0 * slope) + pixel);
+    vec3 p = (uShadowMatrix[i] * vec4(at, 1.0)).xyz;
+    vec2 edge = abs(p.xy - 0.5);
+    if (max(edge.x, edge.y) < 0.5 - 3.0 / uShadowInfo.y) return shadowFilter(p.xy, float(i), min(p.z, 1.0));
+  }
+  return 1.0;
+}
+`;
+
+/** GLSL for light i of a known type (lighting.js: 0 directional, 1 point, 2 spot, 3 ambient, 4 hemisphere, 5 shadowed). */
 function lightTerm(type, i) {
   if (type === 3) return `  ambient += uLightColor[${i}].rgb;`;
   if (type === 4) return `  ambient += mix(uLightExtra[${i}].yzw, uLightColor[${i}].rgb, N.y * 0.5 + 0.5);`;
+  if (type === LIGHT_SHADOWED) return `  color += shade(N, V, -uLightDir[${i}].xyz, uLightColor[${i}].rgb * PI, NdotV, f0, diffuse, a) * shadow(surface, -uLightDir[${i}].xyz);`;
   if (type === 0) return `  color += shade(N, V, -uLightDir[${i}].xyz, uLightColor[${i}].rgb * PI, NdotV, f0, diffuse, a);`;
   return `  {
     vec3 Lv = uLightPos[${i}].xyz - vWorld;

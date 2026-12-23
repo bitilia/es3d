@@ -1,8 +1,6 @@
-// A small Markdown renderer for this project's own documents.
-// Headings, paragraphs, emphasis, inline code, fenced code, tables,
-// nested lists, block quotes, links, images, rules, HTML comments.
-// The site build uses it to turn docs/*.md into static pages, so the
-// page and the file in the repository say the same thing. No dependencies.
+// A small Markdown renderer for this project's own documents, without dependencies. The
+// site build turns docs/*.md into pages with it, so the page and the file say the same
+// thing.
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 

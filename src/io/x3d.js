@@ -1,48 +1,30 @@
-// X3D 4, Classic VRML encoding.
+// X3D 4, Classic VRML encoding (ISO/IEC 19775-1:2023 and 19776-2). Files start with
+// `#X3D V4.0 utf8`. The XML encoding holds the same graph and is read too.
 //
-// Specification: ISO/IEC 19775-1:2023 (X3D Architecture, version 4) and the
-// Classic VRML encoding of ISO/IEC 19776-2. The header is `#X3D V4.0 utf8`,
-// the form X_ITE and the other current browsers accept. XML (19776-1) is a
-// larger encoding of the same graph. Binary (19776-3) is not read by the
-// usual web viewers, so it is not a fair size baseline. JSON (19776-5) is
-// not yet an International Standard.
+// Geometry (clause 13): Box size is full edge lengths, default 2 2 2. Sphere radius 1.
+// Cylinder radius 1 and height 2 along Y; Cone the same, apex up. An Extrusion's
+// crossSection is (x, z) in the Y=0 plane; a straight spine along +Y uses the identity
+// frame, and a closed spine repeats its first point (§13.3.5). Faces are
+// counter-clockwise from outside unless ccw is FALSE, and a face list need not end in
+// −1. An Extrusion is imported as a mesh in the node's own coordinates, a line set as
+// polylines.
 //
-// Geometry (clause 13):
-//   Box size is the full edge lengths, default 2 2 2, centred (§13.3.1).
-//   Sphere radius defaults to 1 (§13.3.7).
-//   Cylinder radius 1, height 2, along Y, caps at ±height/2 (§13.3.3).
-//   Cone bottomRadius 1, height 2, apex at +height/2, bottom at −height/2 (§13.3.2).
-//   Extrusion (§13.3.5): crossSection is in the Y=0 plane as (x, z). A straight
-//   spine along +Y is collinear, so the spine-aligned plane is the rotation of
-//   +Y onto that spine, which is the identity (§13.3.5.4.3). A closed spine
-//   repeats its first point; the first and last planes match (§13.3.5.3 b, e).
-//   IndexedFaceSet is counter-clockwise from the outside when ccw is TRUE
-//   (§13.3.6, §11.2.3). ccw FALSE reverses each face. A face list that does
-//   not end in −1 still keeps its last face.
-//   Import tessellates an Extrusion in the node's coordinates and writes a
-//   mesh, so a parent rotation is applied once. A spine along Y uses the
-//   identity frame; a closed spine uses the frame above. IndexedFaceSet and
-//   IndexedLineSet are read from Classic and from XML. A line set becomes
-//   polylines. XML lights and viewpoints use the same mapping as Classic.
-// Fields that equal those defaults (size 2 2 2, radius 1, height 2, solid TRUE,
-// ccw TRUE, caps TRUE) are left out. creaseAngle 0.8 is written because the
-// default is 0, which would facet every edge.
-// There is no capsule, torus, plane or repeat. A capsule is an open cylinder
-// plus two spheres. A full torus and a revolve are Extrusion nodes. A plane is
-// two triangles. Repeat and scatter are expanded; geometry is still DEF/USE.
+// Fields equal to their default are left out, except creaseAngle 0.8: its default 0
+// would facet every edge. X3D has no capsule (open cylinder and two spheres), plane
+// (two triangles), full torus or revolve (Extrusion), repeat or scatter (expanded, with
+// DEF/USE).
 //
-// Materials (clause 12): PhysicalMaterial is the glTF model. Its defaults are
-// baseColor 1 1 1, metallic 1, roughness 1 and transparency 0, so baseColor,
-// metallic and roughness are written (an ES3D material does not use those
-// defaults). transparency is written only when it is not 0. baseColor is
-// linear. transparency is 1 − opacity.
-// UnlitMaterial carries the colour as emissiveColor. emissiveColor is limited
-// to 0..1; a brighter colour is clamped and counted in the notes.
+// Materials (clause 12): PhysicalMaterial is glTF's model with a linear baseColor.
+// metallic and roughness are always written, because their default is 1. transparency
+// is 1 − opacity. UnlitMaterial carries the colour as emissiveColor, clamped to 0..1
+// and counted in the notes.
 
 import * as mat4 from '../math/mat4.js';
 import { linearToSrgb, colorToShortHex } from '../format/colors.js';
 import { matrixToTransformString } from '../transform/transform.js';
-import { n, numList, trsOf, axisAngle, metresPerUnit } from './text-encode.js';
+import { DIGITS, n, numList, trsOf, axisAngle, metresPerUnit } from './text-encode.js';
+import { decimal, numberEnd } from './text-scan.js';
+import { fixedList, intList } from './text-writer.js';
 import { repeatCopies, scatterCopies, paint } from './export-model.js';
 
 const NO_OWN = { material: null, color: null };
@@ -573,30 +555,93 @@ export function importX3D(text) {
   if (/^\s*<\?xml|^\s*<X3D[\s>]/i.test(trimmed)) return importX3DXml(trimmed, notes);
   const body = trimmed.replace(HEADER, '');
   const tokens = tokenize(body);
-  const defs = new Map();
+  const ctx = newContext(notes);
   let i = 0;
   const nodes = [];
   while (i < tokens.length) {
-    if (tokens[i].t === 'word' && (tokens[i].v === 'PROFILE' || tokens[i].v === 'COMPONENT' || tokens[i].v === 'UNIT' || tokens[i].v === 'META')) {
+    if (tokens[i].t === 'word' && STATEMENTS.has(tokens[i].v)) {
+      if (tokens[i].v === 'ROUTE') notes.push('A ROUTE was ignored.');
       i = skipStatement(tokens, i);
       continue;
     }
-    if (tokens[i].t === 'word' && tokens[i].v === 'ROUTE') {
-      notes.push('A ROUTE was ignored.');
-      i = skipStatement(tokens, i);
-      continue;
-    }
-    const step = parseNode(tokens, i, defs);
+    const step = parseNode(tokens, i, ctx.defs);
     if (!step) break;
     nodes.push(step.node);
     i = step.i;
   }
-  materialAttrs.materials = [];
-  const parts = nodes.map((node) => emitEs3d(node, notes, defs)).filter(Boolean);
-  const mats = materialAttrs.materials;
-  materialAttrs.materials = [];
-  const markup = `<es3d version="1">\n${mats.join('\n')}${mats.length ? '\n' : ''}${parts.join('\n')}\n</es3d>\n`;
-  return { text: markup, notes };
+  return { text: documentOf(nodes, ctx), notes };
+}
+
+/** Statements that are not nodes. */
+const STATEMENTS = new Set(['PROFILE', 'COMPONENT', 'UNIT', 'META', 'ROUTE']);
+
+/** What the writers share: notes, nodes by DEF name, and the materials and ids written so far. */
+function newContext(notes) {
+  return { notes, defs: new Map(), materials: [], materialIds: new Map(), ids: new Set() };
+}
+
+function documentOf(nodes, ctx) {
+  const parts = nodes.map((node) => emitEs3d(node, ctx)).filter(Boolean);
+  return `<es3d version="1">\n${[...ctx.materials, ...parts].join('\n')}\n</es3d>\n`;
+}
+
+/** The node itself, or the one it names with USE; null when there is none. */
+function resolved(node, ctx) {
+  if (!node) return null;
+  if (node.use) return ctx.defs.get(node.use) || null;
+  return node.name ? node : null;
+}
+
+/** An ES3D id for a DEF name: X3D allows characters that ES3D ids do not. */
+function idFor(name) {
+  const id = String(name).replace(/[^A-Za-z0-9_.:-]/g, '_');
+  return /^[A-Za-z_]/.test(id) ? id : `_${id}`;
+}
+
+/** The id attribute of a node with a DEF; only the first node of a name gets it. */
+function idAttr(node, ctx) {
+  if (!node.def) return '';
+  const id = idFor(node.def);
+  if (ctx.ids.has(id)) return '';
+  ctx.ids.add(id);
+  return ` id="${id}"`;
+}
+
+const isSpace = (c) => c === 32 || c === 44 || (c >= 9 && c <= 13);
+
+/** The characters that end a word: spaces, commas, brackets, quotes and comments. */
+function endsWord(text, i) {
+  const c = text.charCodeAt(i);
+  if (c > 125) return /\s/.test(text[i]);
+  return isSpace(c) || c === 123 || c === 125 || c === 91 || c === 93 || c === 34 || c === 35;
+}
+
+/** The quoted string that starts at i, with its escapes resolved. */
+function quoted(text, i) {
+  let v = '';
+  let j = i + 1;
+  while (j < text.length && text[j] !== '"') {
+    if (text[j] === '\\') j++;
+    v += text[j++] || '';
+  }
+  return { v, end: j + 1 };
+}
+
+/**
+ * The numbers between the bracket at i and its end as one token, or null when
+ * the list holds anything else. Coordinates and indices are most of a file.
+ */
+function numericList(text, i) {
+  const v = [];
+  let at = i + 1;
+  for (;;) {
+    while (isSpace(text.charCodeAt(at))) at++;
+    if (text.charCodeAt(at) === 93) return v.length ? { v, end: at + 1 } : null;
+    const end = numberEnd(text, at);
+    if (end === at || end >= text.length || !endsWord(text, end)) return null;
+    v.push(decimal(text, at, end));
+    at = end;
+  }
 }
 
 function tokenize(text) {
@@ -604,39 +649,33 @@ function tokenize(text) {
   let i = 0;
   while (i < text.length) {
     const c = text[i];
-    if (c === '#') { while (i < text.length && text[i] !== '\n') i++; continue; }
-    if (c === ' ' || c === '\n' || c === '\r' || c === '\t' || c === ',') { i++; continue; }
-    if (c === '{' || c === '}' || c === '[' || c === ']') { out.push({ t: c, v: c }); i++; continue; }
-    if (c === '"') {
-      let j = i + 1, s = '';
-      while (j < text.length && text[j] !== '"') {
-        if (text[j] === '\\') { s += text[j + 1] || ''; j += 2; continue; }
-        s += text[j++];
-      }
-      out.push({ t: 'string', v: s });
-      i = j + 1;
-      continue;
+    if (c === '#') {
+      const end = text.indexOf('\n', i);
+      i = end < 0 ? text.length : end;
+    } else if (c === '"') {
+      const { v, end } = quoted(text, i);
+      out.push({ t: 'string', v });
+      i = end;
+    } else if (c === '{' || c === '}' || c === '[' || c === ']') {
+      const list = c === '[' ? numericList(text, i) : null;
+      out.push(list ? { t: 'list', v: list.v } : { t: c, v: c });
+      i = list ? list.end : i + 1;
+    } else if (endsWord(text, i)) i++;
+    else {
+      let end = i + 1;
+      while (end < text.length && !endsWord(text, end)) end++;
+      out.push(numberEnd(text, i) === end ? { t: 'num', v: decimal(text, i, end) } : { t: 'word', v: text.slice(i, end) });
+      i = end;
     }
-    let j = i;
-    while (j < text.length && !/[\s,{}[\]"#]/.test(text[j])) j++;
-    const word = text.slice(i, j);
-    if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(word)) out.push({ t: 'num', v: Number(word) });
-    else out.push({ t: 'word', v: word });
-    i = j;
   }
   return out;
 }
 
+/** The index after a statement: the next statement or node. */
 function skipStatement(tokens, i) {
-  const word = tokens[i] && tokens[i].v;
-  i++;
-  if (word === 'PROFILE' || word === 'COMPONENT' || word === 'META' || word === 'UNIT' || word === 'ROUTE') {
-    while (i < tokens.length) {
-      const t = tokens[i];
-      const next = tokens[i + 1];
-      if (t.t === 'word' && (t.v === 'PROFILE' || t.v === 'COMPONENT' || t.v === 'UNIT' || t.v === 'META' || t.v === 'DEF' || t.v === 'ROUTE' || (next && next.t === '{'))) break;
-      i++;
-    }
+  for (i++; i < tokens.length; i++) {
+    const next = tokens[i + 1];
+    if (tokens[i].t === 'word' && (STATEMENTS.has(tokens[i].v) || tokens[i].v === 'DEF' || (next && next.t === '{'))) break;
   }
   return i;
 }
@@ -679,7 +718,8 @@ function parseNode(tokens, i, defs) {
 function parseValue(tokens, i, defs) {
   const tok = tokens[i];
   if (!tok) return { v: null, i };
-  if (tok.t === '{' ) return { v: null, i };
+  if (tok.t === '{') return { v: null, i };
+  if (tok.t === 'list') return { v: tok.v, i: i + 1 };
   if (tok.t === '[') {
     i++;
     const list = [];
@@ -734,38 +774,44 @@ function numAttr(list, count) {
   return nums.slice(0, count);
 }
 
-function emitEs3d(node, notes, defs) {
+const GROUPS = new Set(['Transform', 'Group', 'Anchor', 'Collision', 'Switch', 'Billboard']);
+const LIGHTS = new Set(['DirectionalLight', 'PointLight', 'SpotLight']);
+const SETTINGS = new Set(['WorldInfo', 'Background', 'NavigationInfo']);
+
+function emitEs3d(node, ctx) {
   if (!node) return '';
-  if (node.use) return `<use ref="${esc(node.use)}"/>`;
-  const f = node.fields || {};
-  const id = node.def ? ` id="${esc(node.def)}"` : '';
-  const kids = listNodes(f.children);
-  if (node.name === 'Transform' || node.name === 'Group' || node.name === 'Anchor' || node.name === 'Collision' || node.name === 'Switch' || node.name === 'Billboard') {
-    if (node.name !== 'Transform' && node.name !== 'Group') notes.push(`<${node.name}> was written as a group.`);
-    const tr = x3dTransform(f);
-    const body = kids.map((c) => emitEs3d(c, notes, defs)).filter(Boolean).join('\n');
-    return `<group${id}${tr}>\n${body}\n</group>`;
+  if (node.use) {
+    const id = idFor(node.use);
+    if (ctx.ids.has(id)) return `<use ref="${id}"/>`;
+    ctx.notes.push(`USE ${node.use} was omitted: nothing of that name was imported.`);
+    return '';
   }
+  if (GROUPS.has(node.name)) return emitGroup(node, ctx);
   if (node.name === 'Shape') {
-    // geometry USE G names a node defined earlier; draw that geometry here too.
-    const used = f.geometry && f.geometry.use && defs ? defs.get(f.geometry.use) : null;
-    const geom = f.geometry && f.geometry.name ? f.geometry : (used && used.name ? used : null);
-    const style = materialAttrs(f.appearance, notes);
-    if (!geom) return '';
-    return emitGeom(geom, id, style, notes);
+    const { geometry, appearance } = node.fields || {};
+    // geometry USE G names a node defined earlier; draw that geometry here too
+    const geom = resolved(geometry, ctx);
+    return geom ? emitGeom(geom, idAttr(node, ctx), materialAttrs(appearance, ctx), ctx) : '';
   }
-  if (isGeom(node.name)) return emitGeom(node, id, '', notes);
-  if (node.name === 'DirectionalLight' || node.name === 'PointLight' || node.name === 'SpotLight') return emitLight(node, id);
-  if (node.name === 'Viewpoint' || node.name === 'OrthoViewpoint') return emitCamera(node, id, notes);
-  if (node.name === 'WorldInfo' || node.name === 'Background' || node.name === 'NavigationInfo') return '';
-  notes.push(`${node.name} was omitted.`);
+  if (isGeom(node.name)) return emitGeom(node, idAttr(node, ctx), '', ctx);
+  if (LIGHTS.has(node.name)) return emitLight(node, idAttr(node, ctx));
+  if (node.name === 'Viewpoint' || node.name === 'OrthoViewpoint') return emitCamera(node, idAttr(node, ctx), ctx);
+  if (!SETTINGS.has(node.name)) ctx.notes.push(`${node.name} was omitted.`);
   return '';
+}
+
+function emitGroup(node, ctx) {
+  const f = node.fields || {};
+  if (node.name !== 'Transform' && node.name !== 'Group') ctx.notes.push(`<${node.name}> was written as a group.`);
+  const id = idAttr(node, ctx);
+  const body = listNodes(f.children).map((c) => emitEs3d(c, ctx)).filter(Boolean).join('\n');
+  return `<group${id}${x3dTransform(f)}>\n${body}\n</group>`;
 }
 
 function listNodes(value) {
   if (!value) return [];
-  if (Array.isArray(value)) return value.filter((v) => v && v.name);
-  if (value.name) return [value];
+  if (Array.isArray(value)) return value.filter((v) => v && (v.name || v.use));
+  if (value.name || value.use) return [value];
   return [];
 }
 
@@ -818,35 +864,42 @@ function quatFromAxis(x, y, z, angle) {
   return [(x / l) * s, (y / l) * s, (z / l) * s, Math.cos(h)];
 }
 
-function materialAttrs(appearance, notes) {
-  if (!appearance || !appearance.fields) return '';
-  const mat = appearance.fields.material;
+/** The attributes that give a shape its appearance: a colour, or a <material> when there is more to say. */
+function materialAttrs(appearance, ctx) {
+  const holder = resolved(appearance, ctx);
+  const mat = holder && holder.fields ? resolved(holder.fields.material, ctx) : null;
   if (!mat || !mat.fields) return '';
   const f = mat.fields;
-  if (mat.name === 'Material') notes.push('A Phong Material was read as a colour (X3D Material is not the glTF model).');
+  if (mat.name === 'Material') ctx.notes.push('A Phong Material was read as a colour (X3D Material is not the glTF model).');
   const physical = mat.name === 'PhysicalMaterial';
   let base = numAttr(f.baseColor || f.diffuseColor || f.emissiveColor, 3);
-  if (!base) {
+  if (!base || base.length < 3) {
     if (!physical && mat.name !== 'UnlitMaterial') return '';
     base = [1, 1, 1];
   }
-  const srgb = base.slice(0, 3).map((v) => linearToSrgb(v));
-  const color = `color="${colorToShortHex(srgb)}"`;
-  const metallic = typeof f.metallic === 'number' ? f.metallic : (physical ? 1 : 0);
-  const roughness = typeof f.roughness === 'number' ? f.roughness : (physical ? 1 : 0.5);
-  const opacity = typeof f.transparency === 'number' ? 1 - f.transparency : 1;
-  if (Math.abs(metallic) < 1e-6 && Math.abs(roughness - 0.5) < 1e-6 && opacity > 0.999) return ` ${color}`;
-  const id = `m${materialAttrs.materials.length}`;
+  const numberOr = (v, fallback) => (typeof v === 'number' ? v : fallback);
+  const color = `color="${colorToShortHex(base.map((v) => linearToSrgb(v)))}"`;
+  const metallic = numberOr(f.metallic, physical ? 1 : 0);
+  const roughness = numberOr(f.roughness, physical ? 1 : 0.5);
+  const opacity = 1 - numberOr(f.transparency, 0);
   const bits = [color];
   if (Math.abs(metallic) >= 1e-6) bits.push(`metallic="${n(metallic)}"`);
   if (Math.abs(roughness - 0.5) >= 1e-6) bits.push(`roughness="${n(roughness)}"`);
   if (opacity <= 0.999) bits.push(`opacity="${n(opacity)}"`);
-  materialAttrs.materials.push(`<material id="${id}" ${bits.join(' ')}/>`);
+  if (bits.length === 1) return ` ${color}`;
+  const text = bits.join(' ');
+  let id = ctx.materialIds.get(text);
+  if (!id) {
+    // a node of the file may already have the name
+    for (let k = ctx.materials.length; !id || ctx.ids.has(id) || ctx.defs.has(id); k++) id = `m${k}`;
+    ctx.ids.add(id);
+    ctx.materialIds.set(text, id);
+    ctx.materials.push(`<material id="${id}" ${text}/>`);
+  }
   return ` material="${id}"`;
 }
-materialAttrs.materials = [];
 
-function emitGeom(node, id, style, notes) {
+function emitGeom(node, id, style, ctx) {
   const f = node.fields || {};
   if (node.name === 'Box') {
     const s = numAttr(f.size, 3) || [2, 2, 2];
@@ -868,23 +921,23 @@ function emitGeom(node, id, style, notes) {
     const caps = f.bottom !== 'FALSE';
     return `<cone${id}${style} radius="${n(r)}" height="${n(h)}"${caps ? '' : ' caps="false"'}/>`;
   }
-  if (node.name === 'Extrusion') return emitExtrusion(node, id, style, notes);
-  if (node.name === 'IndexedFaceSet' || node.name === 'IndexedLineSet') return emitIndexed(node, id, style, notes);
-  notes.push(`${node.name} was omitted.`);
+  if (node.name === 'Extrusion') return emitExtrusion(node, id, style, ctx);
+  if (node.name === 'IndexedFaceSet' || node.name === 'IndexedLineSet') return emitIndexed(node, id, style, ctx);
+  ctx.notes.push(`${node.name} was omitted.`);
   return '';
 }
 
-function emitExtrusion(node, id, style, notes) {
+function emitExtrusion(node, id, style, ctx) {
   const f = node.fields || {};
   const cross = numAttr(f.crossSection, 1e9) || [];
   const spine = numAttr(f.spine, 1e9) || [];
   if (cross.length < 4 || spine.length < 6) {
-    notes.push('An Extrusion had no cross section to import.');
+    ctx.notes.push('An Extrusion had no cross section to import.');
     return '';
   }
   const mesh = tessellateExtrusion(cross, spine, numAttr(f.scale, 1e9), f.beginCap !== 'FALSE', f.endCap !== 'FALSE');
-  notes.push('An Extrusion was imported as a mesh.');
-  return `<mesh${id}${style} positions="${mesh.positions.map((v) => n(v)).join(' ')}" indices="${mesh.indices.join(' ')}"/>`;
+  ctx.notes.push('An Extrusion was imported as a mesh.');
+  return `<mesh${id}${style} positions="${fixedList(mesh.positions, DIGITS)}" indices="${intList(mesh.indices)}"/>`;
 }
 
 /** Spine cross-section product. A spine along Y uses the identity frame from §13.3.5; a closed spine uses extrusionVertex. */
@@ -1007,32 +1060,33 @@ function lineStrips(coord, index) {
   return strips;
 }
 
-function emitIndexed(node, id, style, notes) {
+function emitIndexed(node, id, style, ctx) {
   const f = node.fields || {};
-  const coord = f.coord && f.coord.fields ? numAttr(f.coord.fields.point, 1e9) : numAttr(f.point, 1e9);
+  const holder = resolved(f.coord, ctx);
+  const coord = numAttr(holder && holder.fields ? holder.fields.point : f.point, 1e9);
   const index = numAttr(f.coordIndex, 1e9) || [];
-  return indexedMarkup(node.name, coord, index, f.ccw !== 'FALSE', id, style, notes);
+  return indexedMarkup(node.name, coord, index, f.ccw !== 'FALSE', id, style, ctx);
 }
 
-function indexedMarkup(name, coord, index, ccw, id, style, notes) {
+function indexedMarkup(name, coord, index, ccw, id, style, ctx) {
   if (!coord || coord.length < 3) {
-    notes.push(`An ${name} had no coordinates.`);
+    ctx.notes.push(`An ${name} had no coordinates.`);
     return '';
   }
   if (name === 'IndexedLineSet') {
     const strips = lineStrips(coord, index);
     if (!strips.length) {
-      notes.push('An IndexedLineSet had no lines.');
+      ctx.notes.push('An IndexedLineSet had no lines.');
       return '';
     }
-    notes.push('An IndexedLineSet was imported as polylines.');
-    const one = (pts, withId) => `<polyline${withId ? id : ''}${style} points="${pts.map((v) => n(v)).join(' ')}"/>`;
+    ctx.notes.push('An IndexedLineSet was imported as polylines.');
+    const one = (pts, withId) => `<polyline${withId ? id : ''}${style} points="${fixedList(pts, DIGITS)}"/>`;
     if (strips.length === 1) return one(strips[0], true);
     return `<group${id}>\n${strips.map((pts) => one(pts, false)).join('\n')}\n</group>`;
   }
   const faces = faceIndices(index, ccw);
-  notes.push('An IndexedFaceSet was imported as a mesh.');
-  return `<mesh${id}${style} positions="${coord.map((v) => n(v)).join(' ')}" indices="${faces.join(' ')}"/>`;
+  ctx.notes.push('An IndexedFaceSet was imported as a mesh.');
+  return `<mesh${id}${style} positions="${fixedList(coord, DIGITS)}" indices="${intList(faces)}"/>`;
 }
 
 function emitLight(node, id) {
@@ -1049,137 +1103,103 @@ function emitLight(node, id) {
   return `<light${id} ${parts.join(' ')}/>`;
 }
 
-function emitCamera(node, id, notes) {
+function emitCamera(node, id, ctx) {
   const f = node.fields || {};
   const pos = numAttr(f.position, 3) || [0, 0, 10];
-  notes.push('A viewpoint was imported as a camera looking along its orientation.');
-  return `<camera${id} position="${pos.map(n).join(' ')}"/>`;
+  const turn = numAttr(f.orientation, 4);
+  const attrs = [`position="${pos.map(n).join(' ')}"`];
+  if (turn && turn.length === 4 && turn[3]) {
+    const m = mat4.createF64();
+    mat4.fromQuat(m, ...quatFromAxis(...turn));
+    // the view looks along the turned −Z, with the turned +Y up
+    attrs.push(`target="${pos.map((v, k) => n(v - m[8 + k])).join(' ')}"`);
+    if (Math.abs(m[5] - 1) > 1e-9) attrs.push(`up="${n(m[4])} ${n(m[5])} ${n(m[6])}"`);
+  }
+  const fov = f.fieldOfView;
+  if (node.name === 'OrthoViewpoint') {
+    const [, low = -1, , high = 1] = numAttr(fov, 4) || [];
+    attrs.push('type="orthographic"', `height="${n(high > low ? high - low : 2)}"`);
+  } else if (typeof fov === 'number' && fov > 0) attrs.push(`fov="${+Math.max(1, Math.min(179, (fov * 180) / Math.PI)).toFixed(3)}"`);
+  ctx.notes.push('A viewpoint was imported as a camera looking along its orientation.');
+  return `<camera${id} ${attrs.join(' ')}/>`;
 }
 
-function esc(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-}
+// --- XML encoding ---------------------------------------------------------------
 
+/** Attributes that are text whatever they look like. */
+const TEXT_ATTRS = new Set(['DEF', 'USE', 'containerField', 'class', 'title', 'description', 'info', 'url']);
+/** The field a child node belongs to, when it does not say so itself. */
+const FIELD_OF = { Appearance: 'appearance', Coordinate: 'coord', Material: 'material', PhysicalMaterial: 'material', UnlitMaterial: 'material' };
+
+/** Read the XML encoding: its elements become the nodes the Classic encoding gives. */
 function importX3DXml(text, notes) {
   notes.push('XML X3D was read with the same node subset as Classic VRML.');
   const tags = parseXml(text);
-  const root = tags.find((t) => t.name.toLowerCase() === 'x3d') || { name: 'X3D', children: tags };
-  const scene = (root.children || []).find((t) => t.name.toLowerCase() === 'scene') || root;
-  const parts = (scene.children || []).map((t) => emitXml(t, notes)).filter(Boolean);
-  return { text: `<es3d version="1">\n${parts.join('\n')}\n</es3d>\n`, notes };
+  const named = (list, name) => list.find((t) => t.name.toLowerCase() === name);
+  const root = named(tags, 'x3d') || { children: tags };
+  const scene = named(root.children, 'scene') || root;
+  const ctx = newContext(notes);
+  const nodes = scene.children.filter((t) => t.name !== 'ROUTE' && t.name !== 'head').map((t) => xmlNode(t, ctx.defs));
+  return { text: documentOf(nodes, ctx), notes };
+}
+
+function xmlNode({ name, attrs, children }, defs) {
+  if (attrs.USE) return { use: attrs.USE, kind: name };
+  const fields = {};
+  for (const [key, raw] of Object.entries(attrs)) if (!TEXT_ATTRS.has(key)) fields[key] = xmlValue(raw, key);
+  const node = { name, fields, def: attrs.DEF || null };
+  if (attrs.DEF) defs.set(attrs.DEF, node);
+  const nested = [];
+  for (const child of children) {
+    const field = isGeom(child.name) && name === 'Shape' ? 'geometry' : FIELD_OF[child.name];
+    if (field) fields[field] = xmlNode(child, defs);
+    else nested.push(xmlNode(child, defs));
+  }
+  if (nested.length) fields.children = nested;
+  return node;
+}
+
+/** An attribute as the value the Classic encoding gives: a number, a list of numbers, TRUE or FALSE, or text. */
+function xmlValue(raw, key) {
+  const text = raw.trim();
+  if (/^(true|false)$/i.test(text)) return text.toUpperCase();
+  const words = text.split(/[\s,]+/).filter(Boolean);
+  const list = words.map(Number);
+  if (!list.length || !list.every(Number.isFinite)) return raw;
+  return list.length === 1 && !VEC[key] ? list[0] : list;
+}
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+function unescapeXml(s) {
+  if (!s.includes('&')) return s;
+  return s.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(\w+));/gi, (all, hex, dec, name) => {
+    if (name) return ENTITIES[name] || all;
+    const code = hex ? parseInt(hex, 16) : Number(dec);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : all;
+  });
 }
 
 function parseXml(text) {
   const out = [];
   const stack = [{ children: out }];
-  const re = /<!--[\s\S]*?-->|<(\/?)([A-Za-z0-9:_-]+)([^>]*?)(\/?)>/g;
-  let m;
-  while ((m = re.exec(text))) {
-    if (m[0].startsWith('<!--')) continue;
-    const close = m[1] === '/';
-    const name = m[2];
-    const self = m[4] === '/';
+  // a > inside a quoted value does not end the tag
+  const re = /<!--[\s\S]*?-->|<(\/?)([A-Za-z0-9:_-]+)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+  for (const [all, close, name, rest] of text.matchAll(re)) {
+    if (all.startsWith('<!--')) continue;
     if (close) {
       if (stack.length > 1) stack.pop();
       continue;
     }
-    const node = { name, attrs: attrsOf(m[3]), children: [] };
+    const node = { name, attrs: attrsOf(rest), children: [] };
     stack[stack.length - 1].children.push(node);
-    if (!self) stack.push(node);
+    if (!rest.trimEnd().endsWith('/')) stack.push(node);
   }
   return out;
 }
 
 function attrsOf(raw) {
   const attrs = {};
-  const re = /([A-Za-z0-9:_-]+)\s*=\s*"([^"]*)"|([A-Za-z0-9:_-]+)\s*=\s*'([^']*)'/g;
-  let m;
-  while ((m = re.exec(raw))) attrs[m[1] || m[3]] = m[2] !== undefined ? m[2] : m[4];
+  for (const m of raw.matchAll(/([A-Za-z0-9:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[m[1]] = unescapeXml(m[2] !== undefined ? m[2] : m[3]);
   return attrs;
-}
-
-function nums(s) {
-  if (!s) return [];
-  return s.trim().split(/[\s,]+/).filter(Boolean).map(Number).filter((v) => Number.isFinite(v));
-}
-
-function emitXml(tag, notes) {
-  const name = tag.name;
-  const a = tag.attrs || {};
-  const id = a.DEF ? ` id="${esc(a.DEF)}"` : '';
-  if (a.USE) return `<use ref="${esc(a.USE)}"/>`;
-  if (name === 'Transform' || name === 'Group') {
-    const fake = { translation: nums(a.translation), rotation: nums(a.rotation), scale: nums(a.scale) };
-    const tr = x3dTransform(fake);
-    const body = (tag.children || []).map((c) => emitXml(c, notes)).filter(Boolean).join('\n');
-    return `<group${id}${tr}>\n${body}\n</group>`;
-  }
-  if (name === 'Shape') {
-    const geom = (tag.children || []).find((c) => c.name === 'Box' || c.name === 'Sphere' || c.name === 'Cylinder' || c.name === 'Cone' || (c.name === 'Appearance' ? false : isGeom(c.name)));
-    const app = (tag.children || []).find((c) => c.name === 'Appearance');
-    const style = app ? xmlMaterial(app, notes) : '';
-    if (!geom) return (tag.children || []).map((c) => emitXml(c, notes)).filter(Boolean).join('\n');
-    return emitXml({ ...geom, attrs: { ...geom.attrs, __style: style, __id: id } }, notes);
-  }
-  const style = a.__style || '';
-  const ident = a.__id || id;
-  if (name === 'Box') {
-    const s = nums(a.size);
-    const size = s.length >= 3 ? s : [2, 2, 2];
-    return `<box${ident}${style} size="${size.slice(0, 3).map(n).join(' ')}"/>`;
-  }
-  if (name === 'Sphere') return `<sphere${ident}${style} radius="${n(a.radius !== undefined ? Number(a.radius) : 1)}"/>`;
-  if (name === 'Cylinder') {
-    const caps = a.top !== 'false' && a.bottom !== 'false';
-    return `<cylinder${ident}${style} radius="${n(a.radius !== undefined ? Number(a.radius) : 1)}" height="${n(a.height !== undefined ? Number(a.height) : 2)}"${caps ? '' : ' caps="false"'}/>`;
-  }
-  if (name === 'Cone') {
-    const caps = a.bottom !== 'false';
-    return `<cone${ident}${style} radius="${n(a.bottomRadius !== undefined ? Number(a.bottomRadius) : 1)}" height="${n(a.height !== undefined ? Number(a.height) : 2)}"${caps ? '' : ' caps="false"'}/>`;
-  }
-  if (name === 'Extrusion') {
-    const cross = nums(a.crossSection);
-    const spine = nums(a.spine);
-    if (cross.length < 4 || spine.length < 6) {
-      notes.push('An Extrusion had no cross section to import.');
-      return '';
-    }
-    const on = (v) => v !== 'false' && v !== 'FALSE';
-    const mesh = tessellateExtrusion(cross, spine, nums(a.scale), on(a.beginCap), on(a.endCap));
-    notes.push('An Extrusion was imported as a mesh.');
-    return `<mesh${ident}${style} positions="${mesh.positions.map((v) => n(v)).join(' ')}" indices="${mesh.indices.join(' ')}"/>`;
-  }
-  if (name === 'IndexedFaceSet' || name === 'IndexedLineSet') {
-    const coordTag = (tag.children || []).find((c) => c.name === 'Coordinate');
-    const point = nums((coordTag && coordTag.attrs && coordTag.attrs.point) || a.point);
-    const ccw = a.ccw !== 'false' && a.ccw !== 'FALSE';
-    return indexedMarkup(name, point, nums(a.coordIndex), ccw, ident, style, notes);
-  }
-  if (name === 'DirectionalLight' || name === 'PointLight' || name === 'SpotLight') {
-    const fields = {};
-    const color = nums(a.color);
-    const location = nums(a.location);
-    const direction = nums(a.direction);
-    if (color.length >= 3) fields.color = color;
-    if (location.length >= 3) fields.location = location;
-    if (direction.length >= 3) fields.direction = direction;
-    if (a.intensity !== undefined && a.intensity !== '') fields.intensity = Number(a.intensity);
-    return emitLight({ name, fields }, ident);
-  }
-  if (name === 'Viewpoint' || name === 'OrthoViewpoint') {
-    const position = nums(a.position);
-    return emitCamera({ fields: { position: position.length >= 3 ? position : undefined } }, ident, notes);
-  }
-  if (name === 'Scene' || name === 'X3D') return (tag.children || []).map((c) => emitXml(c, notes)).filter(Boolean).join('\n');
-  return '';
-}
-
-function xmlMaterial(app, notes) {
-  const mat = (app.children || []).find((c) => c.name === 'PhysicalMaterial' || c.name === 'Material' || c.name === 'UnlitMaterial');
-  if (!mat) return '';
-  if (mat.name === 'Material') notes.push('A Phong Material was read as a colour (X3D Material is not the glTF model).');
-  const a = mat.attrs || {};
-  const base = nums(a.baseColor || a.diffuseColor || a.emissiveColor);
-  if (base.length < 3) return '';
-  return ` color="${colorToShortHex(base.slice(0, 3).map((v) => linearToSrgb(v)))}"`;
 }

@@ -1,23 +1,16 @@
 // Blubert: a small blue rag doll who lives behind the page. Drawn with ES3D.
 //
-// The page is a white panel on a pale field (.site on the body's background).
-// The doll's canvas lies under the panel, along the bottom of the window, and
-// is cleared to the field's own colour, so it cannot be seen: only the doll
-// can, where he steps out past the panel's edge. Now and then he peeks out
-// and waves, walks into the margin and looks around, sits down, hops, takes a
-// tumble, or rises from the bottom of the window. Bring the pointer close and
-// he hurries back; click next to him and he waves.
+// His canvas lies under the page panel and is cleared to the background colour, so he
+// shows only where he steps out past the panel's edge. Now and then he peeks, waves,
+// strolls, sits, hops, tumbles or rises. Come close and he hurries back; click beside
+// him and he waves.
 //
-// site.js loads this file only when the browser is idle, the visitor has not
-// asked for reduced motion, and the margin beside the panel is wide enough.
-// Nothing here is needed by the page: remove the call in site.js and he is gone.
+// site.js loads this file only when the browser is idle, motion is allowed and the
+// margin is wide enough. Remove that call and he is gone.
 //
-// ?blubert=all on any page shows every routine in turn, ?blubert=peek (or stroll,
-// sit, hop, tumble, rise, thrown) one of them, again and again; ?blubert=off hides him.
-//
-// On the home page he also climbs up behind the top edge of the page once per
-// visit, leans over it, and falls back (leanOverTop, started by home.js);
-// ?blubert=lean makes him do it on every load.
+// ?blubert=all shows every routine in turn; =peek, stroll, sit, hop, tumble, rise or
+// thrown repeats one; =lean repeats the home page's climb over the top edge
+// (leanOverTop, home.js); =off hides him.
 
 import { createStage } from '../../src/render/stage.js';
 
@@ -110,9 +103,8 @@ function restPose() {
 }
 
 /**
- * A routine is a list of steps. Each step lasts `dur` seconds and sets the
- * pose from `u`, its progress 0..1, and the pose it started from. A step's
- * start(from) runs once, before its first frame (a walk measures its way).
+ * A routine is a list of steps. Each lasts `dur` seconds and sets the pose from its progress `u`
+ * (0..1) and the pose it started from. start(from) runs once, before the first frame.
  */
 function run(steps) {
   let i = 0;
@@ -533,11 +525,9 @@ const TOP_HEIGHT = 150; // canvas height in CSS pixels, from the top of the wind
 const TOP_SCALE = 0.6; // smaller: the gap above the page is about 32 px
 
 /**
- * Blubert climbs up behind the top edge of the page, rests his arms on it,
- * leans over and looks around, then loses his grip and falls back with his
- * hands flailing. The canvas lies under the page panel along the top of the
- * window, so only what rises above the edge shows. Once per visit, most of
- * the time, and only while the page is scrolled to the top.
+ * Blubert climbs up behind the page's top edge, leans over and looks around, then loses his grip
+ * and falls back. The canvas lies under the panel, so only what rises above the edge shows. Once
+ * per visit, most of the time, while the page is scrolled to the top.
  * @param {{force?: boolean}} [opts] force: every load (?blubert=lean)
  */
 export async function leanOverTop(opts = {}) {

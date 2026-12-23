@@ -1,0 +1,230 @@
+// Files that used to be read wrongly: OpenSCAD, SVG, X3D, OBJ and glTF
+// input, the retired <v3d> root, and the notes of the exporters.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { importFiles, exportFormat, compile, parse, svgToES3D } from '../src/index.js';
+
+const bytes = (text) => new TextEncoder().encode(text);
+const read = (name, text) => importFiles([{ name, bytes: bytes(text) }]);
+const shapes = (text) => text.match(/<(box|sphere|cylinder)\b[^>]*>/g) || [];
+
+/** The size of the one cube an OpenSCAD program draws. */
+async function cube(program) {
+  const { text } = await read('a.scad', program);
+  const found = shapes(text);
+  assert.equal(found.length, 1, `${program}\n${text}`);
+  return Number(/size="([\d.]+)/.exec(found[0])[1]);
+}
+
+test('OpenSCAD: values and scope work as OpenSCAD defines them', async () => {
+  const programs = {
+    'x=5; if (x != undef) cube(x);': 5,
+    'if (undef == undef) cube(2);': 2,
+    'function f(n) = n <= 0 || f(n-1); if (f(5)) cube(6);': 6,
+    'function f(n) = n<=0 ? 1 : f(n-1); cube(f(5));': 1,
+    'cube(2^3);': 8,
+    'a=1; cube(a); a=3;': 3,
+    'x=5; a=[for(x=[1:3]) x]; cube(x);': 5,
+    'cube(let(a=2) a*2);': 4,
+    'f=function(x) x*2; cube(f(3));': 6,
+    'a=[1,2,3]; cube(a*a);': 14,
+    'cube(len("abc"));': 3,
+    'cube(round(2.5));': 3,
+    'function f(a,b=2)=a*b; cube(f(b=3,a=1));': 3,
+    'module r(n) { if (n>0) r(n-1); else cube(2); } r(100);': 2,
+    'cube(1);;': 1,
+    '%cube(2); cube(1);': 1,
+  };
+  for (const [program, size] of Object.entries(programs)) assert.equal(await cube(program), size, program);
+});
+
+test('OpenSCAD: a function sees the variables of where it is written, a block keeps its own', async () => {
+  assert.equal(await cube('function g()=q; function h(q)=g(); q=2; cube(h(8));'), 2);
+  const { text } = await read('a.scad', 'w=1; union(){ w=7; sphere(w);} cube(w);');
+  assert.match(text, /<sphere [^>]*radius="7"/);
+  assert.match(text, /<box [^>]*size="1 1 1"/);
+});
+
+test('OpenSCAD: children() draws what a module is given', async () => {
+  assert.equal(await cube('module m(){children();} m() cube(2);'), 2);
+  const { text } = await read('a.scad', 'module m(){translate([1,0,0]) children(0);} m(){cube(2);sphere(1);}');
+  assert.equal(shapes(text).length, 1);
+});
+
+test('SVG: percent and invalid opacity, !important, and the viewBox of a nested svg', () => {
+  const svg = (inner, box = 10) => svgToES3D(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box} ${box}">${inner}</svg>`).text;
+  const rect = (attr) => svg(`<rect width="5" height="5" fill="red" ${attr}/>`);
+  assert.equal(rect('opacity="50%"'), rect('opacity="0.5"'));
+  assert.equal(rect('opacity="junk"'), rect(''));
+  assert.equal(svg('<style>.a{fill:red !important}</style><rect class="a" width="5" height="5" style="fill:blue"/>'), rect(''));
+  const nested = compile(svg('<svg width="100" height="100" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></svg>', 100));
+  const plain = compile(svg('<rect width="100" height="100" fill="red"/>', 100));
+  assert.deepEqual(nested.scene.bounds.max.slice(0, 2), plain.scene.bounds.max.slice(0, 2));
+});
+
+test('X3D: the XML encoding keeps the material the Classic one keeps, also through USE', async () => {
+  const look = '<PhysicalMaterial baseColor="1 0 0" roughness="0.2" metallic="1" transparency="0.5"/>';
+  const { text } = await read('a.x3d', `<X3D><Scene><Shape><Appearance DEF="A">${look}</Appearance><Box/></Shape><Transform translation="5 0 0"><Shape><Appearance USE="A"/><Sphere/></Shape></Transform></Scene></X3D>`);
+  const { scene, ok } = compile(text);
+  assert.ok(ok, text);
+  assert.equal(scene.count, 2);
+  assert.match(text, /metallic="1"/);
+  assert.match(text, /roughness="0.2"/);
+  assert.equal(text.match(/<material /g).length, 1);
+});
+
+test('X3D: a name that is no ES3D id, or used twice, still gives a valid document', async () => {
+  const part = '<Transform DEF="a &amp; b"><Shape><Box/></Shape></Transform>';
+  const { text } = await read('a.x3d', `<X3D><Scene>${part}${part}</Scene></X3D>`);
+  assert.ok(parse(text).ok, text);
+});
+
+test('X3D: the camera looks where the viewpoint is turned', async () => {
+  const { text } = await read('a.x3d', '<X3D><Scene><Viewpoint position="0 0 5" orientation="0 1 0 1.5707963"/><Shape><Box/></Shape></Scene></X3D>');
+  const [camera] = compile(text).scene.cameras;
+  const along = camera.target[0] - camera.position[0];
+  assert.ok(along < 0 && Math.abs(camera.target[2] - camera.position[2]) < 1e-3 * Math.abs(along), text);
+});
+
+test('OBJ: a continued line, and a concave face without triangles outside it', async () => {
+  const square = await read('a.obj', 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 \\\n 3\n');
+  assert.ok(compile(square.text).ok);
+  const { text } = await read('a.obj', 'v 0 0 0\nv 4 0 0\nv 1 1 0\nv 0 4 0\nf 1 2 3 4\n');
+  const { scene, cache } = compile(text);
+  const mesh = cache.mesh(scene.geometries[0], 0);
+  const at = (i) => mesh.positions.subarray(i * 3, i * 3 + 2);
+  let area = 0;
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => at(mesh.indices[i + k]));
+    area += Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2;
+  }
+  const s = scene.matrices[0] * scene.matrices[5];
+  assert.ok(Math.abs(area * s - 4) < 1e-3, `area ${area * s}`);
+});
+
+test('export notes agree in number', () => {
+  const { notes } = exportFormat('<es3d version="1"><box size="1,1,1" radius="0.1"/><box size="2,1,1" radius="0.1"/></es3d>', 'x3dv');
+  assert.doesNotMatch(notes.join(' '), /\b(boxs|torusss?|meshs)\b/);
+});
+
+test('es3d is the only root element', () => {
+  assert.equal(parse('<v3d version="1"><box/></v3d>').ok, false);
+  assert.equal(parse('v3d version=1 { box }').ok, false);
+});
+
+test('command line: a glTF file cannot read outside its folder, and a stray % is an ordinary name', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-'));
+  try {
+    const gltf = (uri) => JSON.stringify({ asset: { version: '2.0' }, buffers: [{ uri, byteLength: 36 }], bufferViews: [{ buffer: 0, byteLength: 36 }], accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }], meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }], nodes: [{ mesh: 0 }], scenes: [{ nodes: [0] }], scene: 0 });
+    const triangle = new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer);
+    fs.mkdirSync(path.join(dir, 'model'));
+    fs.writeFileSync(path.join(dir, 'secret.bin'), triangle);
+    fs.writeFileSync(path.join(dir, 'model', '100%.bin'), triangle);
+    fs.writeFileSync(path.join(dir, 'model', 'out.gltf'), gltf('../secret.bin'));
+    fs.writeFileSync(path.join(dir, 'model', 'in.gltf'), gltf('100%.bin'));
+    const run = (name) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', path.join(dir, 'model', name)], { cwd: path.join(import.meta.dirname, '..'), encoding: 'utf8' });
+    assert.notEqual(run('out.gltf').status, 0);
+    const inside = run('in.gltf');
+    assert.equal(inside.status, 0, inside.stderr);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
+test('OpenSCAD: rands, search and division by zero', async () => {
+  const programs = {
+    'cube(search("c", "abcd")[0]);': 2,
+    'cube(len(search("z", "abcd")) + 1);': 1,
+    'cube(len(search("a", "abca", 0)[0]));': 2,
+    'cube(search(["b"], [["a", 1], ["b", 2]])[0]);': 1,
+    'cube(search(7, [[1, 5], [2, 6], [3, 7]], 1, 1)[0]);': 2,
+    'cube(1 / 0 > 5 ? 3 : 1);': 3,
+    'cube(len(str(-1 / 0)));': 4,
+    'cube(atan(1 / 0));': 90,
+    'cube(max(1 / 0, 2) == 1 / 0 ? 4 : 1);': 4,
+    'r = rands(2, 3, 50); cube(len(r) + (min(r) >= 2 && max(r) < 3 ? 1 : 0));': 51,
+    'cube(rands(0, 1, 3, 42) == rands(0, 1, 3, 42) ? 6 : 1);': 6,
+    'cube(is_undef(abs("a")) ? 2 : 1);': 2,
+  };
+  for (const [program, size] of Object.entries(programs)) assert.equal(await cube(program), size, program);
+  const { notes } = await read('a.scad', 'cube(rands(1, 2, 1)[0]);');
+  assert.ok(notes.some((note) => note.includes('rands()')), notes.join('\n'));
+});
+
+test('OpenSCAD: an included file name may hold spaces and dashes', async () => {
+  const files = [
+    { name: 'main.scad', bytes: bytes('include <lib/my parts-2 b.scad>\npart();') },
+    { name: 'my parts-2 b.scad', bytes: bytes('module part() cube(4);') },
+  ];
+  const { text, notes } = await importFiles(files);
+  assert.match(text, /size="4 4 4"/, notes.join('\n'));
+});
+
+test('USD: a stage without metersPerUnit is in centimetres', async () => {
+  const { text } = await read('a.usda', '#usda 1.0\ndef Sphere "S" {\n    double radius = 3\n}\n');
+  assert.match(text, /unit="cm"/);
+});
+
+test('X3D and USD: a shape with few sides keeps them', async () => {
+  const doc = '<es3d version="1"><cylinder radius="1" height="1" segments="6"/><sphere radius="1" segments="48" position="4 0 0"/></es3d>';
+  for (const format of ['x3dv', 'usda']) {
+    const written = exportFormat(doc, format);
+    const { text } = await importFiles([{ name: written.files[0].name, bytes: bytes(written.files[0].data) }]);
+    assert.match(text, /<mesh /, format);
+    assert.doesNotMatch(text, /<cylinder /, format);
+    assert.match(text, /<sphere /, format);
+    assert.ok(written.notes.some((note) => note.includes('with flat sides')), written.notes.join('\n'));
+  }
+});
+
+test('glTF: a sparse accessor replaces the elements it names', async () => {
+  const buffer = Buffer.alloc(36 + 4 + 12);
+  [0, 0, 0, 1, 0, 0, 0, 1, 0].forEach((v, i) => buffer.writeFloatLE(v, i * 4));
+  buffer.writeUInt16LE(1, 36);
+  [5, 0, 0].forEach((v, i) => buffer.writeFloatLE(v, 40 + i * 4));
+  const position = {
+    bufferView: 0, componentType: 5126, count: 3, type: 'VEC3',
+    sparse: { count: 1, indices: { bufferView: 1, componentType: 5123 }, values: { bufferView: 2 } },
+  };
+  const gltf = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    accessors: [position],
+    bufferViews: [
+      { buffer: 0, byteLength: 36 },
+      { buffer: 0, byteOffset: 36, byteLength: 2 },
+      { buffer: 0, byteOffset: 40, byteLength: 12 },
+    ],
+    buffers: [{ byteLength: buffer.length, uri: `data:application/octet-stream;base64,${buffer.toString('base64')}` }],
+  };
+  const { text } = await read('a.gltf', JSON.stringify(gltf));
+  assert.match(text, /positions="0 0 0 5 0 0 0 1 0"/);
+});
+
+test('Packed glTF: a shape that starts at size 0 can grow', async () => {
+  const { exportPackedGLB } = await import('../src/io/gltf-pack.js');
+  const { MeshoptDecoder } = await import('meshoptimizer');
+  await MeshoptDecoder.ready;
+  const grow = '<animate attr="scale" from="0 0 0" to="1 1 1" dur="2s"/>';
+  const sources = [
+    `<es3d version="1"><sphere radius="1" position="3 0 0">${grow}</sphere></es3d>`,
+    `<es3d version="1"><scatter count="4" seed="1" area="5 5"><sphere radius="1">${grow}</sphere></scatter></es3d>`,
+  ];
+  for (const source of sources) {
+    const bytes = await exportPackedGLB(source);
+    const json = JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString());
+    const node = json.nodes.find((x) => x.extensions && x.extensions.EXT_mesh_gpu_instancing);
+    const accessor = json.accessors[node.extensions.EXT_mesh_gpu_instancing.attributes.SCALE];
+    const view = json.bufferViews[accessor.bufferView].extensions.EXT_meshopt_compression;
+    const start = 20 + bytes.readUInt32LE(12) + 8 + view.byteOffset;
+    const scales = new Float32Array(accessor.count * 3);
+    MeshoptDecoder.decodeGltfBuffer(new Uint8Array(scales.buffer), view.count, view.byteStride, bytes.subarray(start, start + view.byteLength), view.mode);
+    assert.equal(json.meshes[node.mesh].weights[0], -1);
+    assert.ok(scales.every((v) => v > 0.99), `instances are baked at ${scales}`);
+  }
+});

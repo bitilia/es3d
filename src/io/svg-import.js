@@ -1,21 +1,15 @@
-// SVG to ES3D: flat vector drawings become 3D relief models.
+// SVG to ES3D: flat drawings become 3D reliefs.
 //
-// SVG path data is ES3D path data, so the drawing's curves survive exactly:
-// every filled shape becomes an <extrude> of its outline (a flat <path> when
-// the depth is 0), every stroke a round tube (<polyline d="…" radius="…">)
-// lying on the shape's front face. Shapes are stacked in document order, so
-// later shapes sit on top of earlier ones, and colors become shared
-// <material>s. Transforms are baked into the coordinates; SVG's y axis points
-// down and ES3D's up, so the drawing is flipped, centred and scaled to a
-// chosen size.
+// SVG path data is ES3D path data, so curves survive exactly. A filled shape becomes an
+// <extrude> (a <path> at depth 0), a stroke a round <polyline> on its front face. Later
+// shapes sit on top of earlier ones, and colours become shared materials. Transforms
+// are baked in; the drawing is flipped (SVG's y points down), centred and scaled.
 //
-// Supported: path, rect, circle, ellipse, line, polyline, polygon, g, svg, a,
-// switch, use/symbol; transform attributes; presentation attributes, style=""
-// and <style> sheets with simple selectors (tag, .class, #id, tag.class, *);
-// fill, stroke, opacity, fill-opacity, stroke-opacity, fill-rule,
-// stroke-width, display, visibility, color; named, hex, rgb() and hsl()
-// colors. Gradients and patterns become their average color; text, images,
-// filters, masks, clip paths, markers and dashes are skipped with a warning.
+// Supported: the basic shapes, g, svg, a, switch, use and symbol; transform;
+// presentation attributes, style="" and <style> with simple selectors; fill, stroke,
+// opacities, fill-rule, stroke-width, display, visibility and color. Gradients and
+// patterns become their average colour. Text, images, filters, masks, clip paths,
+// markers and dashes are skipped with a warning.
 
 import { parseXml } from '../format/xml-parser.js';
 import { ES3DError } from '../format/errors.js';
@@ -214,16 +208,26 @@ const INHERITED = ['fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-opacit
 const STYLE_PROPS = new Set([...INHERITED, 'opacity', 'display', 'transform']);
 const DEFAULT_STYLE = { fill: 'black', 'fill-opacity': '1', 'fill-rule': 'nonzero', stroke: 'none', 'stroke-opacity': '1', 'stroke-width': '1', 'stroke-dasharray': 'none', visibility: 'visible', color: 'black' };
 
+/** CSS declarations by property. Those marked !important are in `important` instead of `normal`. */
 function parseDeclarations(text) {
-  const out = {};
+  const normal = {};
+  const important = {};
   for (const decl of String(text).split(';')) {
     const i = decl.indexOf(':');
     if (i < 0) continue;
     const prop = decl.slice(0, i).trim().toLowerCase();
-    const value = decl.slice(i + 1).replace(/!important/i, '').trim();
-    if (prop && value) out[prop] = value;
+    const raw = decl.slice(i + 1).trim();
+    const value = raw.replace(/\s*!\s*important$/i, '');
+    if (prop && value) (value === raw ? normal : important)[prop] = value;
   }
-  return out;
+  return { normal, important };
+}
+
+/** An opacity, 0 to 1, from a number or a percentage; `fallback` when it is neither. */
+function parseOpacity(value, fallback = 1) {
+  const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(%?)\s*$/i.exec(String(value));
+  if (!m) return fallback;
+  return Math.max(0, Math.min(1, Number(m[1]) / (m[2] ? 100 : 1)));
 }
 
 const SIMPLE_SELECTOR = /^(\*|[A-Za-z][\w-]*)?((?:[.#][\w-]+)*)$/;
@@ -329,13 +333,11 @@ const localName = (name) => {
   return i >= 0 ? name.slice(i + 1) : name;
 };
 
-/** Remove a DOCTYPE and expand the simple entities it declares.
-
-SVG files from Illustrator often declare a handful of short entities
-(`ns_svg`, a style string). Those are expanded once. Nested entity
-references inside a value are not expanded: that is the billion-laughs
-trick, and SVG spent years paying for it. A single huge value, or a
-pile of them, is refused. The external DTD URL is never fetched. */
+/**
+ * Remove a DOCTYPE and expand the simple entities it declares, as SVG files from Illustrator do.
+ * References inside a value are not expanded (the billion-laughs trick), oversized values are
+ * refused, and the external DTD is never fetched.
+ */
 function preprocess(text, warn) {
   let src = String(text).replace(/^\uFEFF/, '');
   const entities = new Map();
@@ -383,6 +385,65 @@ function preprocess(text, warn) {
   return src;
 }
 
+/** The parsed document; an error names the line in the SVG file. */
+function parseSvg(text, warn) {
+  let doc;
+  try {
+    doc = parseXml(preprocess(text, warn));
+  } catch (e) {
+    if (e instanceof ES3DError) {
+      const d = e.diagnostics[0];
+      throw new Error(`The SVG file is not well-formed XML (line ${d.line}, column ${d.column}): ${d.message}`);
+    }
+    throw e;
+  }
+  if (localName(doc.root.name) !== 'svg') throw new Error(`Not an SVG file: the root element is <${doc.root.name}>, expected <svg>.`);
+  return doc.root;
+}
+
+/** Bounds of the shapes with their strokes, from control polygons; an empty drawing is a unit square. */
+function drawingBounds(shapes) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const s of shapes) {
+    const pad = s.stroke ? (s.stroke.width / 2) * Math.sqrt(Math.abs(det(s.ctm))) : 0;
+    for (const poly of controlPolygons(transformSegments(s.segs, s.ctm))) {
+      for (let i = 0; i < poly.length; i += 2) {
+        minX = Math.min(minX, poly[i] - pad);
+        maxX = Math.max(maxX, poly[i] + pad);
+        minY = Math.min(minY, poly[i + 1] - pad);
+        maxY = Math.max(maxY, poly[i + 1] + pad);
+      }
+    }
+  }
+  return minX <= maxX ? { x: minX, y: minY, w: maxX - minX, h: maxY - minY } : { x: 0, y: 0, w: 1, h: 1 };
+}
+
+/** The ES3D materials of a drawing, one per colour and opacity. */
+class PaintTable {
+  constructor() {
+    this.byKey = new Map();
+  }
+
+  idFor(paint) {
+    const hex = colorToHex([paint.color[0], paint.color[1], paint.color[2], 1]);
+    const opacity = Math.round(Math.max(0, Math.min(1, paint.opacity)) * 100) / 100;
+    const key = `${hex}:${opacity}`;
+    let m = this.byKey.get(key);
+    if (!m) {
+      const id = `c${hex.slice(1)}${opacity < 1 ? `-${Math.round(opacity * 100)}` : ''}`;
+      const attrs = { id, color: hex, roughness: '0.55' };
+      if (opacity < 1) attrs.opacity = formatNumber(opacity, 2);
+      m = { id, el: h('material', attrs) };
+      this.byKey.set(key, m);
+    }
+    return m.id;
+  }
+
+  get elements() {
+    return Array.from(this.byKey.values(), (m) => m.el);
+  }
+}
+
 /**
  * Convert an SVG document to ES3D.
  * @param {string} text SVG source
@@ -402,18 +463,7 @@ export function svgToES3D(text, opts = {}) {
     if (warned.get(key) === 1) warnings.push(msg);
   };
 
-  let doc;
-  try {
-    doc = parseXml(preprocess(text, warn));
-  } catch (e) {
-    if (e instanceof ES3DError) {
-      const d = e.diagnostics[0];
-      throw new Error(`The SVG file is not well-formed XML (line ${d.line}, column ${d.column}): ${d.message}`);
-    }
-    throw e;
-  }
-  const svg = doc.root;
-  if (localName(svg.name) !== 'svg') throw new Error(`Not an SVG file: the root element is <${svg.name}>, expected <svg>.`);
+  const svg = parseSvg(text, warn);
 
   // index ids and collect style sheets
   const byId = new Map();
@@ -456,11 +506,11 @@ export function svgToES3D(text, opts = {}) {
     const id = el.attr('id');
     const matched = css.rules.filter((r) => (!r.tag || r.tag === tag) && r.classes.every((c) => classes.includes(c)) && r.ids.every((i) => i === id));
     matched.sort((a, b) => a.specificity - b.specificity || a.order - b.order);
-    for (const r of matched) Object.assign(own, r.decls);
-    if (el.attr('style')) Object.assign(own, parseDeclarations(el.attr('style')));
+    const inline = parseDeclarations(el.attr('style') || '');
+    Object.assign(own, ...matched.map((r) => r.decls.normal), inline.normal, ...matched.map((r) => r.decls.important), inline.important);
     for (const [k, v] of Object.entries(own)) {
       if (v === 'inherit') continue;
-      if (k === 'opacity') st.opacity = parent.opacity * Math.max(0, Math.min(1, parseFloat(v)));
+      if (k === 'opacity') st.opacity = parent.opacity * parseOpacity(v);
       else if (k in st || INHERITED.includes(k)) st[k] = v;
     }
     if (own.display) st.display = own.display;
@@ -504,11 +554,11 @@ export function svgToES3D(text, opts = {}) {
     const stops = [];
     for (const c of el.children) {
       if (c.type !== 'element' || localName(c.name) !== 'stop') continue;
-      const decl = { ...Object.fromEntries(c.attrs.map((a) => [localName(a.name), a.value])), ...parseDeclarations(c.attr('style') || '') };
+      const { normal, important } = parseDeclarations(c.attr('style') || '');
+      const decl = { ...Object.fromEntries(c.attrs.map((a) => [localName(a.name), a.value])), ...normal, ...important };
       const col = parseSvgColor(decl['stop-color'] || 'black');
       if (!col) continue;
-      const op = decl['stop-opacity'] !== undefined ? parseFloat(decl['stop-opacity']) : 1;
-      stops.push([col[0], col[1], col[2], col[3] * (Number.isFinite(op) ? op : 1)]);
+      stops.push([col[0], col[1], col[2], col[3] * parseOpacity(decl['stop-opacity'])]);
     }
     if (stops.length) return stops;
     const href = el.attr('href') || el.attr('xlink:href');
@@ -590,6 +640,66 @@ export function svgToES3D(text, opts = {}) {
   const shapes = [];
   let skipped = 0;
   const rootStyle = { ...DEFAULT_STYLE, opacity: 1 };
+  const elementsIn = (el) => el.children.filter((c) => c.type === 'element');
+  /** The translation of a nested <svg> or a <use>. */
+  const offsetOf = (el) => [1, 0, 0, 1, parseLength(el.attr('x'), refW) || 0, parseLength(el.attr('y'), refH) || 0];
+
+  const warnUnsupportedEffects = (el) => {
+    for (const [k, label] of [['clip-path', 'Clip paths'], ['mask', 'Masks'], ['filter', 'Filters']]) {
+      if (el.attr(k) || (el.attr('style') || '').includes(`${k}:`)) warnOnce(k, `${label} were ignored.`);
+    }
+  };
+
+  /**
+   * The matrix that fits the viewBox of a <symbol> or a nested <svg> into a
+   * width and height, in the middle and in proportion (xMidYMid meet).
+   */
+  const viewBoxMatrix = (el, width, height, m) => {
+    const vbox = numbersIn(el.attr('viewBox') || '');
+    if (!(vbox.length === 4 && vbox[2] > 0 && vbox[3] > 0 && width > 0 && height > 0)) return m;
+    const fit = Math.min(width / vbox[2], height / vbox[3]);
+    return mul(m, [fit, 0, 0, fit, (width - vbox[2] * fit) / 2 - vbox[0] * fit, (height - vbox[3] * fit) / 2 - vbox[1] * fit]);
+  };
+  const sizeOf = (el, attr, ref) => parseLength(el.attr(attr), ref);
+
+  const walkUse = (el, ctm, st, depth, useStack) => {
+    const href = el.attr('href') || el.attr('xlink:href') || '';
+    const ref = href.startsWith('#') ? byId.get(href.slice(1)) : null;
+    if (!ref) {
+      warnOnce('use', `A <use> pointing to "${href}" was skipped (only references within the file are supported).`);
+      return;
+    }
+    if (useStack.includes(ref) || useStack.length > 16) {
+      warnOnce('usecycle', 'A <use> that refers to itself was skipped.');
+      return;
+    }
+    const m = mul(ctm, offsetOf(el));
+    const stack = [...useStack, ref];
+    if (localName(ref.name) !== 'symbol') {
+      walk(ref, m, st, depth + 1, stack);
+      return;
+    }
+    const sm = viewBoxMatrix(ref, sizeOf(el, 'width', refW), sizeOf(el, 'height', refH), m);
+    const symStyle = computeStyle(ref, st);
+    for (const c of elementsIn(ref)) walk(c, sm, symStyle, depth + 1, stack);
+  };
+
+  const addShape = (el, tag, segs, ctm, st) => {
+    const fill = resolvePaint(st.fill, st);
+    const stroke = resolvePaint(st.stroke, st);
+    const strokeWidth = parseLength(st['stroke-width'], refD);
+    if (st['stroke-dasharray'] && st['stroke-dasharray'] !== 'none' && stroke) warnOnce('dash', 'Dashed strokes were drawn solid.');
+    const faded = (paint, value) => ({ ...paint, opacity: paint.opacity * parseOpacity(value) * st.opacity });
+    shapes.push({
+      segs,
+      ctm,
+      id: el.attr('id') || null,
+      fill: fill && tag !== 'line' ? faded(fill, st['fill-opacity']) : null,
+      stroke: strokes && stroke && strokeWidth > 0 ? { ...faded(stroke, st['stroke-opacity']), width: strokeWidth } : null,
+      fillRule: st['fill-rule'] === 'evenodd' ? 'evenodd' : 'nonzero',
+    });
+  };
+
   const walk = (el, ctm, parentStyle, depth, useStack) => {
     const tag = localName(el.name);
     if (NEVER_RENDERED.has(tag)) return;
@@ -607,44 +717,15 @@ export function svgToES3D(text, opts = {}) {
       if (t) m = mul(m, t);
       else warnOnce('transform', `An invalid transform "${tAttr}" was ignored.`);
     }
-    for (const k of ['clip-path', 'mask', 'filter']) {
-      if (el.attr(k) || (el.attr('style') || '').includes(`${k}:`)) warnOnce(k, `${k === 'filter' ? 'Filters' : k === 'mask' ? 'Masks' : 'Clip paths'} were ignored.`);
-    }
+    warnUnsupportedEffects(el);
     if (tag === 'use') {
-      const href = el.attr('href') || el.attr('xlink:href') || '';
-      const ref = href.startsWith('#') ? byId.get(href.slice(1)) : null;
-      if (!ref) {
-        warnOnce('use', `A <use> pointing to "${href}" was skipped (only references within the file are supported).`);
-        return;
-      }
-      if (useStack.includes(ref) || useStack.length > 16) {
-        warnOnce('usecycle', 'A <use> that refers to itself was skipped.');
-        return;
-      }
-      m = mul(m, [1, 0, 0, 1, parseLength(el.attr('x'), refW) || 0, parseLength(el.attr('y'), refH) || 0]);
-      if (localName(ref.name) === 'symbol') {
-        let sm = m;
-        const svb = numbersIn(ref.attr('viewBox') || '');
-        const uw = parseLength(el.attr('width'), refW), uh = parseLength(el.attr('height'), refH);
-        if (svb.length === 4 && svb[2] > 0 && svb[3] > 0 && uw > 0 && uh > 0) {
-          const k = Math.min(uw / svb[2], uh / svb[3]); // xMidYMid meet
-          sm = mul(m, [k, 0, 0, k, (uw - svb[2] * k) / 2 - svb[0] * k, (uh - svb[3] * k) / 2 - svb[1] * k]);
-        }
-        const symStyle = computeStyle(ref, st);
-        for (const c of ref.children) if (c.type === 'element') walk(c, sm, symStyle, depth + 1, [...useStack, ref]);
-      } else {
-        walk(ref, m, st, depth + 1, [...useStack, ref]);
-      }
+      walkUse(el, m, st, depth, useStack);
       return;
     }
     if (CONTAINERS.has(tag)) {
-      if (tag === 'svg' && el !== svg) m = mul(m, [1, 0, 0, 1, parseLength(el.attr('x'), refW) || 0, parseLength(el.attr('y'), refH) || 0]);
-      if (tag === 'switch') {
-        const first = el.children.find((c) => c.type === 'element');
-        if (first) walk(first, m, st, depth + 1, useStack);
-        return;
-      }
-      for (const c of el.children) if (c.type === 'element') walk(c, m, st, depth + 1, useStack);
+      if (tag === 'svg' && el !== svg) m = viewBoxMatrix(el, sizeOf(el, 'width', refW) ?? refW, sizeOf(el, 'height', refH) ?? refH, mul(m, offsetOf(el)));
+      const children = elementsIn(el);
+      for (const c of tag === 'switch' ? children.slice(0, 1) : children) walk(c, m, st, depth + 1, useStack);
       return;
     }
     const segs = shapeSegments(el, tag);
@@ -653,42 +734,13 @@ export function svgToES3D(text, opts = {}) {
       return;
     }
     if (st.visibility === 'hidden' || st.visibility === 'collapse') return;
-    const op = st.opacity;
-    const fill = resolvePaint(st.fill, st);
-    const stroke = resolvePaint(st.stroke, st);
-    const fillOpacity = parseFloat(st['fill-opacity']);
-    const strokeOpacity = parseFloat(st['stroke-opacity']);
-    const strokeWidth = parseLength(st['stroke-width'], refD);
-    if (st['stroke-dasharray'] && st['stroke-dasharray'] !== 'none' && stroke) warnOnce('dash', 'Dashed strokes were drawn solid.');
-    if (tag === 'line' || tag === 'polyline') {
-      // never filled with an area in practice; polyline fills are rare
-    }
-    shapes.push({
-      segs,
-      ctm: m,
-      id: el.attr('id') || null,
-      fill: fill && tag !== 'line' ? { ...fill, opacity: fill.opacity * (Number.isFinite(fillOpacity) ? fillOpacity : 1) * op } : null,
-      stroke: strokes && stroke && strokeWidth > 0 ? { ...stroke, opacity: stroke.opacity * (Number.isFinite(strokeOpacity) ? strokeOpacity : 1) * op, width: strokeWidth } : null,
-      fillRule: st['fill-rule'] === 'evenodd' ? 'evenodd' : 'nonzero',
-    });
+    addShape(el, tag, segs, m, st);
   };
   walk(svg, IDENTITY, rootStyle, 0, []);
   if (!strokes && shapes.some((s) => !s.fill)) warn('Strokes were not converted (the strokes option is off).');
 
   // ---- bounds and normalization
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const s of shapes) {
-    const pad = s.stroke ? (s.stroke.width / 2) * Math.sqrt(Math.abs(det(s.ctm))) : 0;
-    for (const poly of controlPolygons(transformSegments(s.segs, s.ctm))) {
-      for (let i = 0; i < poly.length; i += 2) {
-        minX = Math.min(minX, poly[i] - pad);
-        maxX = Math.max(maxX, poly[i] + pad);
-        minY = Math.min(minY, poly[i + 1] - pad);
-        maxY = Math.max(maxY, poly[i + 1] + pad);
-      }
-    }
-  }
-  const box = frame || (minX <= maxX ? { x: minX, y: minY, w: maxX - minX, h: maxY - minY } : { x: 0, y: 0, w: 1, h: 1 });
+  const box = frame || drawingBounds(shapes);
   const longest = Math.max(box.w, box.h) || 1;
   const k = size / longest;
   const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
@@ -698,59 +750,44 @@ export function svgToES3D(text, opts = {}) {
   const depth = Math.max(0, depthRel * size);
   const bevel = depth > 0 ? Math.min(Math.max(0, bevelRel * size), depth / 2) : 0;
 
-  // ---- materials
-  const materials = new Map();
-  const materialFor = (paint) => {
-    const hex = colorToHex([paint.color[0], paint.color[1], paint.color[2], 1]);
-    const opacity = Math.round(Math.max(0, Math.min(1, paint.opacity)) * 100) / 100;
-    const key = `${hex}:${opacity}`;
-    let m = materials.get(key);
-    if (!m) {
-      const id = `c${hex.slice(1)}${opacity < 1 ? `-${Math.round(opacity * 100)}` : ''}`;
-      const attrs = { id, color: hex, roughness: '0.55' };
-      if (opacity < 1) attrs.opacity = formatNumber(opacity, 2);
-      m = { id, el: h('material', attrs) };
-      materials.set(key, m);
-    }
-    return m.id;
-  };
-
   // ---- output
+  const materials = new PaintTable();
   const out = [];
   let fills = 0, tubes = 0, zeroArea = 0;
   const visible = shapes.filter((s) => (s.fill && s.fill.opacity > 0) || (s.stroke && s.stroke.opacity > 0));
   const step = depth > 0 ? Math.min(depth * 0.1, (depth * 2) / Math.max(1, visible.length)) : size * Math.min(0.002, 0.2 / Math.max(1, visible.length));
+  const addFill = (s, segs, d, label, z) => {
+    const area = controlPolygons(segs).reduce((a, p) => a + Math.abs(polygonArea(p)), 0);
+    if (!(area > (size * 1e-6) ** 2)) {
+      zeroArea++;
+      return;
+    }
+    const attrs = { ...label, d };
+    if (s.fillRule === 'evenodd') attrs.fillRule = 'evenodd';
+    if (depth > 0) {
+      attrs.depth = f(depth);
+      if (bevel > 0) attrs.bevel = f(bevel);
+    }
+    if (z) attrs.position = `0,0,${f(z)}`;
+    attrs.material = materials.idFor(s.fill);
+    out.push(h(depth > 0 ? 'extrude' : 'path', attrs));
+    fills++;
+  };
+  const addStroke = (s, d, label, z) => {
+    const r = (s.stroke.width / 2) * Math.sqrt(Math.abs(det(s.ctm))) * k;
+    if (!(r > 0)) return;
+    const attrs = { ...(s.fill ? {} : label), d, radius: formatNumber(r, decimals + 1) };
+    attrs.position = `0,0,${f(z + depth)}`;
+    attrs.material = materials.idFor(s.stroke);
+    out.push(h('polyline', attrs));
+    tubes++;
+  };
   visible.forEach((s, i) => {
-    const m = mul(N, s.ctm);
-    const segs = transformSegments(s.segs, m);
+    const segs = transformSegments(s.segs, mul(N, s.ctm));
     const d = formatPathData(segs, { precision: decimals, minify: true });
-    const z = i * step;
     const label = s.id ? { name: s.id } : {};
-    if (s.fill && s.fill.opacity > 0) {
-      const area = controlPolygons(segs).reduce((a, p) => a + Math.abs(polygonArea(p)), 0);
-      if (area > (size * 1e-6) ** 2) {
-        const attrs = { ...label, d };
-        if (s.fillRule === 'evenodd') attrs.fillRule = 'evenodd';
-        if (depth > 0) {
-          attrs.depth = f(depth);
-          if (bevel > 0) attrs.bevel = f(bevel);
-        }
-        if (z) attrs.position = `0,0,${f(z)}`;
-        attrs.material = materialFor(s.fill);
-        out.push(h(depth > 0 ? 'extrude' : 'path', attrs));
-        fills++;
-      } else zeroArea++;
-    }
-    if (s.stroke && s.stroke.opacity > 0) {
-      const r = (s.stroke.width / 2) * Math.sqrt(Math.abs(det(s.ctm))) * k;
-      if (r > 0) {
-        const attrs = { ...(s.fill ? {} : label), d, radius: formatNumber(r, decimals + 1) };
-        attrs.position = `0,0,${f(z + depth)}`;
-        attrs.material = materialFor(s.stroke);
-        out.push(h('polyline', attrs));
-        tubes++;
-      }
-    }
+    if (s.fill && s.fill.opacity > 0) addFill(s, segs, d, label, i * step);
+    if (s.stroke && s.stroke.opacity > 0) addStroke(s, d, label, i * step);
   });
   if (zeroArea) warn(`${zeroArea} filled shape${zeroArea > 1 ? 's have' : ' has'} no area and ${zeroArea > 1 ? 'were' : 'was'} skipped.`);
   if (!out.length) warn('The drawing contains no shapes that could be converted.');
@@ -772,7 +809,7 @@ export function svgToES3D(text, opts = {}) {
   );
   const defs = h('defs');
   if (base) defs.appendChild(h('material', { id: 'plate', color: '#f4f4f4', roughness: '0.8' }));
-  for (const m of materials.values()) defs.appendChild(m.el);
+  for (const el of materials.elements) defs.appendChild(el);
   if (defs.children.length) root.appendChild(defs);
   if (base) {
     const bd = Math.max(depth * 0.5, size * 0.01);
@@ -783,5 +820,5 @@ export function svgToES3D(text, opts = {}) {
   root.appendChild(group);
   const comment = new Comment(` Converted from ${name.replace(/--/g, '- -')} by the ES3D converter: ${fills} filled shape${fills === 1 ? '' : 's'}, ${tubes} stroke${tubes === 1 ? '' : 's'}. `);
   const es3d = serialize(new Document({ root, syntax: 'xml', leading: [comment] }), { pretty: true, comments: true });
-  return { text: es3d, warnings, stats: { shapes: shapes.length, fills, strokes: tubes, materials: materials.size, skipped } };
+  return { text: es3d, warnings, stats: { shapes: shapes.length, fills, strokes: tubes, materials: materials.byKey.size, skipped } };
 }

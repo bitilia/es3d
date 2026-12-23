@@ -1,9 +1,6 @@
-// Conversion of tessellated scenes (OBJ / STL / glTF imports) into ES3D documents.
-//
-// Every distinct mesh becomes one <mesh> definition in <defs>, every instance
-// a <use> with its transform, every material a <material>. This is the
-// "escape hatch" path: the result is valid ES3D but not procedural, so it is
-// about as large as the source mesh format (see the report).
+// Tessellated scenes (OBJ, STL, glTF imports) as ES3D documents: a <mesh> definition
+// per distinct mesh, a <use> per instance, a <material> per material. Valid ES3D but
+// not procedural, so about as large as the source.
 
 import { h, Document } from '../format/ast.js';
 import { serialize } from '../format/serializer.js';
@@ -12,12 +9,26 @@ import { matrixToTransformString } from '../transform/transform.js';
 import { linearToSrgb, colorToHex } from '../format/colors.js';
 import { weldMap } from '../geometry/mesh.js';
 import { materialNames } from './external-scene.js';
+import { TextWriter, intList } from './text-writer.js';
 
 /** Decimals that keep coordinates to `relative` of the scene size (e.g. 1e-5). */
 export function decimalsFor(bounds, relative) {
   const size = Math.max(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]);
   if (!(size > 0) || !Number.isFinite(size)) return 5;
   return Math.max(0, Math.min(9, Math.ceil(-Math.log10(size * relative))));
+}
+
+/** Numbers rounded to `decimals` places and separated by spaces, as formatNumber writes them. */
+function roundedList(values, decimals) {
+  const out = new TextWriter(values.length * (decimals + 4) + 64);
+  const f = 10 ** decimals;
+  const tiny = f * 1e-6; // below a millionth formatNumber may use an exponent
+  for (let i = 0; i < values.length; i++) {
+    if (i) out.code(32);
+    const r = Math.round(values[i] * f);
+    if ((r !== 0 && Math.abs(r) < tiny) || !out.decimal(r, decimals)) out.ascii(formatNumber(values[i], decimals));
+  }
+  return out.toString();
 }
 
 /** Merge vertices with equal positions (when neither normals nor UVs are written, they are redundant). */
@@ -52,7 +63,7 @@ function welded(mesh) {
  */
 export function sceneToMeshDocument(scene, meshOf, title = 'Imported mesh', { digits = 'auto', normals = true, uvs = 'auto', smooth = 30, relative = 1e-5 } = {}) {
   const decimals = digits === 'auto' ? decimalsFor(scene.bounds, relative) : digits;
-  const fmt = decimals === null ? (v) => formatFloat32(v) : (v) => formatNumber(v, decimals);
+  const positionList = (values) => (decimals === null ? Array.from(values, (v) => formatFloat32(v)).join(' ') : roundedList(values, decimals));
   const names = materialNames(scene.materials);
   const defs = h('defs');
   scene.materials.forEach((m, i) => {
@@ -82,10 +93,10 @@ export function sceneToMeshDocument(scene, meshOf, title = 'Imported mesh', { di
     meshIds.set(gi, id);
     const writeUvs = uvs === true || (uvs === 'auto' && mesh.uvs.some((v) => v !== 0));
     const data = !normals && !writeUvs ? welded(mesh) : mesh;
-    const attrs = { id, positions: Array.from(data.positions, fmt).join(' ') };
-    if (normals) attrs.normals = Array.from(mesh.normals, (v) => formatNumber(v, 2)).join(' ');
-    if (writeUvs) attrs.uvs = Array.from(mesh.uvs, (v) => formatNumber(v, 4)).join(' ');
-    attrs.indices = Array.from(data.indices).join(' ');
+    const attrs = { id, positions: positionList(data.positions) };
+    if (normals) attrs.normals = roundedList(mesh.normals, 2);
+    if (writeUvs) attrs.uvs = roundedList(mesh.uvs, 4);
+    attrs.indices = intList(data.indices);
     if (!normals && smooth !== 30) attrs.smooth = formatNumber(smooth, 2);
     defs.appendChild(h('mesh', attrs));
   });

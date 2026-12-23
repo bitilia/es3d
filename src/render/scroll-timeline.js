@@ -1,24 +1,21 @@
 // Page scroll -> animation progress for timeline="scroll" animations.
 //
-// Progress runs from 0 to 1 while a section of the page scrolls past. The
-// usual layout is a tall section with a sticky canvas inside it:
+// Progress runs from 0 to 1 while a section scrolls past, usually a tall one with a
+// sticky canvas inside:
 //
 //   <section id="tour" style="height: 400vh">
 //     <div style="position: sticky; top: 0; height: 100vh"> canvas </div>
 //     <p data-es3d-stop>…</p> <p data-es3d-stop="0.5">…</p> …
 //   </section>
 //
-// Without stops, progress is 0 when the section's top reaches the top of the
-// viewport and 1 when its bottom reaches the bottom. Elements inside it with
-// data-es3d-stop pin progress values to page content instead: a stop is
-// reached when the element's centre is at the viewport's centre (its value,
-// or i / (n - 1) for the i-th of n stops when the attribute is empty), and
-// progress is interpolated between stops. Give the camera's keyTimes the same
-// values and each key view lines up with its paragraph.
+// Without stops, 0 is the section's top at the viewport's top and 1 its bottom at the
+// bottom. A data-es3d-stop element is reached when its centre is at the viewport's
+// centre: its value, or i / (n - 1) when empty. Use the same values as the camera's
+// keyTimes to line each view up with its text.
 //
-// Scroll events only mark the timeline stale; update() reads layout at most
-// once per frame. The value eases towards the scroll position so wheel steps
-// do not jerk the camera. With reduced motion it jumps from stop to stop.
+// Scroll events only mark the timeline stale; update() reads layout once per frame. The
+// value eases, so wheel steps do not jerk the camera; with reduced motion it jumps
+// between stops.
 
 const reducedMotionQuery = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 

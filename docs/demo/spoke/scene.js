@@ -1,6 +1,6 @@
-// A bicycle in one plane. Wheels sit on z = 0; the frame is offset just
-// past the tyre so the tubes leave the hubs instead of piercing the rubber.
-// Chainring and cog are gears at 28:14. Spokes drop out through <lod>.
+// A bicycle in one plane, with the wheels on z = 0. The frame is offset past the tyre
+// so the tubes do not pierce it. Chainring and cog are gears at 28:14. Spokes drop out
+// through <lod>.
 
 export const paints = [
   { id: 'signal', name: 'Signal', swatch: '#d84a3a', color: '#d84a3a', metallic: 0, roughness: 0.34 },

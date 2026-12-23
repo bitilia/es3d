@@ -1,11 +1,15 @@
-// ES3D Studio: the browser application tying together the editor, the
-// pipeline, the renderer and the panels.
+// ES3D Studio: one document, one 3D view and two ways to edit. In Code the
+// source is the document; in Build it is a model of points, planes and
+// elements (src/modeller/), written back to the source on the way out.
 
 import { h, $, clear, debounce, formatBytes } from './dom.js';
+import { icon } from './icons.js';
 import { Editor } from './editor.js';
 import { SceneTree } from './scene-tree.js';
 import { Inspector } from './inspector.js';
 import { StatsPanel } from './stats-panel.js';
+import { wireMenus } from './menu.js';
+import { exportFiles, comparableFiles } from './exports.js';
 import { setAttributeEdit, removeAttributeEdit, deleteElementEdit, appendChildEdit, SNIPPETS } from './text-edits.js';
 import { compile, elementDiagnostic, GeometryCache } from '../pipeline.js';
 import { parse, detectSyntax } from '../format/parse.js';
@@ -19,14 +23,26 @@ import { loadFile } from '../io/file-loader.js';
 import { readHandoff } from '../../docs/site/handoff.js';
 import { download } from '../io/download.js';
 import { gzip } from '../io/compression.js';
-import { exportOBJ } from '../io/obj.js';
-import { exportGLB } from '../io/gltf.js';
-import { exportSTEP } from '../io/step.js';
-import { exportFormat } from '../io/convert.js';
 import { optimize } from '../optimize/optimizer.js';
 import { openGeometryStore, persistGeometry } from '../cache/geometry-store.js';
 
+/** The site's front page; documents are named by their path from here. */
+const SITE = new URL('../', location.href);
+
 const now = () => performance.now();
+const MEDIA_TYPE = 'model/vnd.es3d';
+const EMPTY = '<es3d version="1">\n  <title>Untitled</title>\n</es3d>\n';
+/** Keys that switch a view option while the source is edited. */
+const VIEW_KEYS = { s: '#tg-shadows', w: '#tg-wireframe', n: '#tg-normals', b: '#tg-bbox', l: '#tg-lod' };
+
+const isTyping = (el) => Boolean(el) && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !['checkbox', 'button', 'color'].includes(el.type)));
+const hasComments = (text, compact) => (compact ? /^\s*(\/\/|\/\*)/m : /<!--/).test(text);
+
+function flip(id) {
+  const box = $(id);
+  box.checked = !box.checked;
+  box.dispatchEvent(new Event('change'));
+}
 
 export class App {
   constructor() {
@@ -46,6 +62,8 @@ export class App {
     this.time = Number(this.params.get('t') || 0);
     this.progress = Math.min(1, Math.max(0, Number(this.params.get('progress') || 0))); // scroll timeline
     this.fileName = 'untitled.es3d';
+    /** the open document's path on the site; null for the user's own */
+    this.sitePath = null;
     this.loadedBytes = 0;
     this.dirty = true;
     this.frames = 0;
@@ -55,6 +73,11 @@ export class App {
     this.statsTime = 0;
     this.sceneCameras = [];
     this.tessMs = 0;
+    this.mode = 'code';
+    /** the Build half, loaded when it is first opened */
+    this.modeller = null;
+    /** what the Build half draws with; null without a renderer */
+    this.view = null;
   }
 
   // ---------------------------------------------------------------------------
@@ -63,7 +86,10 @@ export class App {
   async init() {
     document.body.classList.toggle('minimal', this.params.get('ui') === 'minimal');
     this.editor = new Editor($('#editor'), {
-      onChange: () => this.scheduleCompile(),
+      onChange: () => {
+        this.setAddress(null);
+        this.scheduleCompile();
+      },
       onCursor: (off) => this.selectAtOffset(off),
     });
     this.tree = new SceneTree($('#tree'), { onSelect: (uid) => this.select(uid, { reveal: true }) });
@@ -86,15 +112,26 @@ export class App {
     await this.initRenderer();
     this.bindUI();
     await this.loadManifest();
+    await this.openFirst();
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  /**
+   * The document the address asks for: one handed over by another page, a
+   * file of the site (?file=examples/04-forest.es3d) or an example by its id,
+   * else the model Build kept or the first example.
+   */
+  async openFirst() {
+    const build = this.params.get('mode') === 'build';
     const example = this.params.get('example');
     const file = this.params.get('file');
-    // a document handed over by the converter page
     const handoff = this.params.has('handoff') ? readHandoff() : null;
     if (this.params.has('handoff') && !handoff) this.toast('The converted document could not be handed over (browser storage is unavailable). Download it on the converter page and open it here.', 'error', 0);
     if (handoff) await this.openFile(new File([handoff.text], handoff.name || 'converted.es3d'));
-    else if (file) await this.loadUrl(file);
-    else await this.loadExample(example || (this.examples[0] && this.examples[0].id));
-    requestAnimationFrame((t) => this.frame(t));
+    else if (build && !file && !example) return this.setMode('build', { saved: true });
+    else if (!(await (file ? this.loadUrl(file) : example && this.loadExample(example)))) await this.loadExample(this.examples[0]?.id);
+    if (build) await this.setMode('build');
+    return undefined;
   }
 
   async initRenderer() {
@@ -104,6 +141,8 @@ export class App {
     try {
       this.renderer = await createRenderer(canvas, { backend, present });
       this.renderer.options.tessellationBudget = PROGRESSIVE_BUDGET_MS;
+      this.renderer.options.shadows = this.params.get('shadows') !== 'off';
+      $('#tg-shadows').checked = this.renderer.options.shadows;
     } catch (e) {
       this.renderer = null;
       this.toast(`Renderer unavailable: ${e.message}`, 'error', 0);
@@ -122,8 +161,10 @@ export class App {
       this.dirty = true;
       $('#camera-select').value = 'free';
     };
-    this.controls.onClick = (x, y) => this.pickAt(x, y);
+    this.view = this.modelView();
+    this.controls.onClick = (x, y, e) => (this.mode === 'build' ? this.modeller.clickScene(x, y, e) : this.pickAt(x, y));
     this.controls.onDoubleClick = (x, y) => {
+      if (this.mode === 'build') return;
       const hit = this.rayPick(x, y);
       if (hit) this.controls.focus(hit.point);
     };
@@ -141,40 +182,79 @@ export class App {
     ro.observe(canvas.parentElement);
   }
 
+  /** The view as the Build half uses it: the shared renderer, camera and mesh cache. */
+  modelView() {
+    const app = this;
+    return {
+      camera: this.camera,
+      renderer: this.renderer,
+      get result() {
+        return app.compiled && { scene: app.compiled.scene, doc: app.compiled.doc, cache: app.cache };
+      },
+      show: (text) => app.showScene(compile(text, { cache: app.cache, time: app.time, progress: app.progress })),
+      invalidate: () => (app.dirty = true),
+    };
+  }
+
   bindUI() {
+    wireMenus();
+    this.bindFiles();
+    this.bindView();
+    $('#mode-code').addEventListener('click', () => this.setMode('code'));
+    $('#mode-build').addEventListener('click', () => this.setMode('build'));
+    $('#btn-undo').addEventListener('click', () => (this.mode === 'build' ? this.modeller.undo() : this.editor.history('undo')));
+    $('#btn-redo').addEventListener('click', () => (this.mode === 'build' ? this.modeller.redo() : this.editor.history('redo')));
+    $('#btn-format').addEventListener('click', () => this.reformat());
+    $('#btn-convert').addEventListener('click', () => this.convertSyntax());
+    $('#btn-optimize').addEventListener('click', () => this.runOptimize());
+    $('#btn-compare').addEventListener('click', () => this.compareFormats());
+    $('#diag-head').addEventListener('click', () => this.showProblems($('#diagnostics').classList.contains('collapsed')));
+    window.addEventListener('keydown', (e) => this.key(e));
+    this.bindDrop();
+    document.querySelectorAll('.splitter').forEach((s) => this.bindSplitter(s));
+  }
+
+  bindFiles() {
     $('#btn-open').addEventListener('click', () => $('#file-input').click());
     $('#file-input').addEventListener('change', async (e) => {
       const f = e.target.files[0];
       if (f) await this.openFile(f);
       e.target.value = '';
     });
-    $('#examples').addEventListener('change', (e) => e.target.value && this.loadExample(e.target.value));
-    $('#btn-format').addEventListener('click', () => this.reformat());
-    $('#btn-convert').addEventListener('click', () => this.convertSyntax());
-    $('#btn-optimize').addEventListener('click', () => this.runOptimize());
-    $('#btn-export').addEventListener('click', (e) => {
-      e.stopPropagation();
-      $('#export-menu').classList.toggle('open');
+    $('#btn-new').addEventListener('click', () => this.openFile(new File([EMPTY], 'untitled.es3d')));
+    $('#btn-example').addEventListener('click', () => this.setMode('build', { house: true }));
+    $('#examples').addEventListener('click', (e) => e.target.dataset.example && this.loadExample(e.target.dataset.example));
+    $('#export-menu').addEventListener('click', (e) => {
+      const kind = e.target.closest('[data-export]')?.dataset.export;
+      if (kind) this.exportAs(kind);
     });
-    document.addEventListener('click', () => $('#export-menu').classList.remove('open'));
-    for (const item of document.querySelectorAll('#export-menu [data-export]')) {
-      item.addEventListener('click', () => this.exportAs(item.dataset.export));
-    }
-    const toggles = { wireframe: 'wireframe', normals: 'normals', bbox: 'bbox' };
-    for (const [id, opt] of Object.entries(toggles)) {
-      const el = $(`#tg-${id}`);
-      el.addEventListener('change', () => {
-        if (this.renderer) this.renderer.options[opt] = el.checked;
+    const name = $('#file-name');
+    name.addEventListener('change', () => this.setFileName(name.value.trim() || 'untitled'));
+    name.addEventListener('keydown', (e) => e.key === 'Enter' && name.blur());
+  }
+
+  setFileName(name) {
+    this.fileName = name.replace(/(\.es3d)?$/i, '.es3d');
+    $('#file-name').value = this.fileName;
+  }
+
+  bindView() {
+    const option = (id, apply) =>
+      $(id).addEventListener('change', (e) => {
+        apply(e.target);
         this.dirty = true;
       });
-    }
-    $('#tg-lod').addEventListener('change', (e) => {
-      if (this.renderer) this.renderer.options.autoLod = e.target.checked;
-      this.dirty = true;
-    });
-    $('#tg-play').addEventListener('change', (e) => {
-      this.playing = e.target.checked;
-      this.dirty = true;
+    const setting = (key) => (box) => {
+      if (this.renderer) this.renderer.options[key] = box.checked;
+    };
+    for (const key of ['shadows', 'wireframe', 'normals', 'bbox']) option(`#tg-${key}`, setting(key));
+    option('#tg-lod', setting('autoLod'));
+    option('#tg-play', (box) => (this.playing = box.checked));
+    option('#tg-limits', () => this.configureControls());
+    option('#quality', (select) => {
+      this.cache.setQuality(Number(select.value));
+      // every mesh is regenerated at the new quality, so none of the packed ones is reused
+      if (this.compiled && this.renderer) this.renderer.setScene(this.compiled.scene, (en, lod) => this.cache.mesh(en, lod), { keepGeometry: false });
     });
     $('#tg-play').checked = this.playing;
     $('#scroll-progress').value = String(this.progress);
@@ -182,88 +262,156 @@ export class App {
       this.progress = Number(e.target.value);
       this.updateAnimation();
     });
-    $('#tg-limits').addEventListener('change', () => this.configureControls());
-    $('#quality').addEventListener('change', (e) => {
-      this.cache.setQuality(Number(e.target.value));
-      // every mesh is regenerated at the new quality, so none of the packed ones is reused
-      if (this.compiled && this.renderer) this.renderer.setScene(this.compiled.scene, (en, lod) => this.cache.mesh(en, lod), { keepGeometry: false });
-      this.dirty = true;
-    });
     $('#camera-select').addEventListener('change', (e) => this.useCamera(e.target.value));
-    $('#btn-frame').addEventListener('click', () => this.frameAll());
-    $('#btn-compare').addEventListener('click', () => this.compareFormats());
-    $('#diag-head').addEventListener('click', () => $('#diagnostics').classList.toggle('collapsed'));
+    $('#btn-frame').addEventListener('click', () => (this.mode === 'build' ? this.modeller.frameModel() : this.frameAll()));
+  }
 
-    // keyboard shortcuts outside text inputs
-    window.addEventListener('keydown', (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-        e.preventDefault();
-        this.exportAs('source');
-        return;
-      }
-      const t = e.target;
-      if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.tagName === 'SELECT')) return;
-      const flip = (id) => {
-        const el = $(id);
-        el.checked = !el.checked;
-        el.dispatchEvent(new Event('change'));
-      };
-      if (e.key === 'w') flip('#tg-wireframe');
-      else if (e.key === 'n') flip('#tg-normals');
-      else if (e.key === 'b') flip('#tg-bbox');
-      else if (e.key === 'l') flip('#tg-lod');
-      else if (e.key === 'f') this.frameAll();
-      else if (e.key === ' ') {
-        e.preventDefault();
-        flip('#tg-play');
-      } else if (e.key === 'Escape') this.select(0);
-    });
+  /** Shortcuts, outside text fields except for saving. */
+  key(e) {
+    const command = e.ctrlKey || e.metaKey;
+    if (command && e.key === 's') {
+      e.preventDefault();
+      this.exportAs('source');
+      return;
+    }
+    if (isTyping(e.target)) return;
+    // Space on a button presses the button
+    if (e.key === ' ' && !e.target.closest?.('button, a, summary, input')) {
+      e.preventDefault();
+      flip('#tg-play');
+    } else if (this.mode === 'build') this.modeller.key(e);
+    else if (command || e.altKey) return;
+    else if (Object.hasOwn(VIEW_KEYS, e.key)) flip(VIEW_KEYS[e.key]);
+    else if (e.key === 'f') this.frameAll();
+    else if (e.key === 'Escape') this.select(0);
+  }
 
-    // drag and drop anywhere
+  /** A file dropped anywhere is opened. */
+  bindDrop() {
     const overlay = $('#drop-overlay');
     let depth = 0;
+    const enter = (by) => {
+      depth = Math.max(0, depth + by);
+      overlay.classList.toggle('show', depth > 0);
+    };
     window.addEventListener('dragenter', (e) => {
+      if (![...(e.dataTransfer?.types || [])].includes('Files')) return;
       e.preventDefault();
-      depth++;
-      overlay.classList.add('show');
+      enter(1);
     });
-    window.addEventListener('dragleave', () => {
-      depth = Math.max(0, depth - 1);
-      if (!depth) overlay.classList.remove('show');
-    });
+    window.addEventListener('dragleave', () => enter(-1));
     window.addEventListener('dragover', (e) => e.preventDefault());
     window.addEventListener('drop', async (e) => {
       e.preventDefault();
-      depth = 0;
-      overlay.classList.remove('show');
+      enter(-Infinity);
       const f = e.dataTransfer.files[0];
       if (f) await this.openFile(f);
     });
+  }
 
-    // resizable columns
-    for (const sp of document.querySelectorAll('.splitter')) {
-      sp.addEventListener('pointerdown', (e) => {
-        sp.setPointerCapture(e.pointerId);
-        const layout = $('#layout');
-        const rect = layout.getBoundingClientRect();
-        const move = (ev) => {
-          if (sp.dataset.side === 'left') {
-            const w = Math.max(240, Math.min(rect.width * 0.7, ev.clientX - rect.left));
-            layout.style.setProperty('--left', `${w}px`);
-          } else {
-            const w = Math.max(220, Math.min(rect.width * 0.5, rect.right - ev.clientX));
-            layout.style.setProperty('--right', `${w}px`);
-          }
-          this.dirty = true;
-        };
-        const up = () => {
-          sp.removeEventListener('pointermove', move);
-          sp.removeEventListener('pointerup', up);
-        };
-        sp.addEventListener('pointermove', move);
-        sp.addEventListener('pointerup', up);
-      });
+  /** Side panels are resized by dragging the bar beside them, or with the arrow keys on it. */
+  bindSplitter(bar) {
+    const layout = $('#layout');
+    const left = bar.dataset.side === 'left';
+    const set = (x) => {
+      const rect = layout.getBoundingClientRect();
+      const width = left ? x - rect.left : rect.right - x;
+      layout.style.setProperty(`--${bar.dataset.side}`, `${Math.max(260, Math.min(rect.width * (left ? 0.6 : 0.45), width))}px`);
+      this.dirty = true;
+    };
+    bar.addEventListener('pointerdown', (e) => {
+      bar.setPointerCapture(e.pointerId);
+      const move = (ev) => set(ev.clientX);
+      bar.addEventListener('pointermove', move);
+      bar.addEventListener('lostpointercapture', () => bar.removeEventListener('pointermove', move), { once: true });
+    });
+    bar.addEventListener('keydown', (e) => {
+      const step = { ArrowLeft: -24, ArrowRight: 24 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      set(bar.getBoundingClientRect().left + step);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Code and Build
+
+  /**
+   * Switch how the document is edited.
+   * @param {'code'|'build'} mode
+   * @param {{saved?: boolean, house?: boolean, fresh?: boolean}} [open] what Build starts from,
+   *   when not the document: the model this browser kept, or the example house.
+   *   fresh: the document was just opened, so there is nothing to undo to
+   */
+  async setMode(mode, open = {}) {
+    const start = open.saved || open.house;
+    if (mode === this.mode && !start) return;
+    if (mode === 'build') {
+      if (!this.modeller) {
+        const { Modeller } = await import('../modeller/app.js');
+        this.modeller = window.modeller = new Modeller(this);
+      }
+      this.scheduleCompile.cancel();
+      if (start) {
+        const model = this.modeller.startWith(open);
+        this.editor.setValue(model.text, 'xml');
+        this.setFileName(model.name);
+      } else if (!this.enterBuild(open.fresh)) return;
+      this.showMode('build');
+      this.modeller.show(Boolean(start || open.fresh));
+    } else {
+      const before = this.editor.value;
+      const { text, edited } = this.modeller.leave();
+      this.showMode('code');
+      if (edited) {
+        this.editor.replaceRange(0, before.length, text);
+        if (hasComments(before, this.editor.syntax === 'compact')) this.toast('Building rewrote the source, and its comments are gone from it. Undo brings them back.', 'warning', 9000);
+      }
+      this.compileNow(false);
     }
+  }
+
+  showMode(mode) {
+    this.mode = mode;
+    document.body.dataset.mode = mode;
+    this.setAddress(this.sitePath);
+    for (const m of ['code', 'build']) $(`#mode-${m}`).setAttribute('aria-pressed', String(m === mode));
+    $('#stale').classList.remove('show');
+    $('#hud').textContent = '';
+    $('#camera-select').value = 'free';
+    if (this.renderer) this.renderer.selection = new Set();
+    if (mode === 'code') for (const id of ['#btn-undo', '#btn-redo']) $(id).disabled = false;
+    this.configureControls();
+    this.dirty = true;
+  }
+
+  /** Read the source into the Build half. A source with errors stays in Code, where they are shown. */
+  enterBuild(fresh) {
+    try {
+      this.modeller.enter(this.editor.value, { fresh, compact: this.editor.syntax === 'compact' });
+      return true;
+    } catch {
+      this.toast('Fix the errors in the source first: Build needs a scene it can read.', 'error');
+      this.showProblems(true);
+      return false;
+    }
+  }
+
+  /** The document as text, whichever half is editing it. */
+  sourceText() {
+    return this.mode === 'build' ? this.modeller.currentText() : this.editor.value;
+  }
+
+  /** The document without the marks Build draws on it, and its meshes. */
+  cleanScene() {
+    if (this.mode !== 'build') return { compiled: this.compiled, cache: this.cache };
+    const cache = new GeometryCache();
+    return { compiled: compile(this.sourceText(), { cache }), cache };
+  }
+
+  showProblems(open) {
+    $('#diagnostics').classList.toggle('collapsed', !open);
+    $('#diag-head').setAttribute('aria-expanded', String(open));
   }
 
   // ---------------------------------------------------------------------------
@@ -271,50 +419,90 @@ export class App {
 
   async loadManifest() {
     try {
-      const res = await fetch('../examples/manifest.json');
+      const res = await fetch(new URL('examples/manifest.json', SITE));
       this.examples = (await res.json()).examples;
     } catch {
       this.examples = [];
     }
-    const sel = $('#examples');
-    clear(sel).append(h('option', { value: '' }, 'Examples…'), ...this.examples.map((e) => h('option', { value: e.id, title: e.description }, e.title)));
+    clear($('#examples')).append(...this.examples.map((e) => h('button', { type: 'button', 'data-example': e.id, title: e.description }, e.title)));
   }
 
   async loadExample(id) {
     const ex = this.examples.find((e) => e.id === id);
-    if (!ex) return;
-    $('#examples').value = id;
-    await this.loadUrl(`../examples/${ex.file}`, ex.file);
+    if (ex) return this.loadUrl(`examples/${ex.file}`);
+    if (id) this.toast(`There is no example called ${id}.`, 'error');
+    return false;
   }
 
-  async loadUrl(url, name = url.split('/').pop()) {
+  /** Open a file by its path on the site, or by its full address; whether it could be read. */
+  async loadUrl(path) {
+    const url = new URL(path, SITE);
     try {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const file = new File([await res.arrayBuffer()], name);
-      await this.openFile(file);
+      // a host that answers a missing file with a page of its own
+      if ((res.headers.get('content-type') || '').startsWith('text/html')) throw new Error('there is no such file');
+      const opened = await this.openFile(new File([await res.arrayBuffer()], decodeURIComponent(url.pathname.split('/').pop())));
+      if (opened) this.setAddress(path);
+      return opened;
     } catch (e) {
-      this.toast(`Could not load ${url}: ${e.message}`, 'error');
+      this.toast(`Could not load ${path}: ${e.message}`, 'error');
+      return false;
     }
   }
 
+  /**
+   * Keep the address on the document that is open, so that it can be shared
+   * and reloaded: the file's path, or none once the document is the user's own.
+   */
+  setAddress(path) {
+    this.sitePath = path;
+    const url = new URL(location.href);
+    for (const key of ['file', 'example', 'handoff', 'mode']) url.searchParams.delete(key);
+    if (path) url.searchParams.set('file', path);
+    if (this.mode === 'build') url.searchParams.set('mode', 'build');
+    url.search = url.search.replaceAll('%2F', '/');
+    if (url.href !== location.href) history.replaceState(history.state, '', url);
+  }
+
+  /** Open a file as the user's own document; whether it could be read. */
   async openFile(file) {
     let r;
     try {
       r = await loadFile(file);
     } catch (e) {
       this.toast(`Could not open ${file.name}: ${e.message}`, 'error');
-      return;
+      return false;
     }
     const text = r.text;
-    this.fileName = r.name.replace(/\.(obj|glb|gltf|stl|svg|svgz|json|step|stp|p21|x3d|x3dv|usda|usdc|usdz|scad)$/i, '.es3d');
+    this.setAddress(null);
+    this.setFileName(r.name.replace(/\.(es3d|obj|glb|gltf|stl|svg|svgz|json|step|stp|p21|x3d|x3dv|usda|usdc|usdz|scad)$/i, ''));
     this.loadedBytes = r.originalSize;
-    $('#file-name').textContent = r.name;
     if (r.note) this.toast(`${r.name}: ${r.note}`);
     this.selectedUid = 0;
     this.selectedPath = null;
     this.editor.setValue(text, detectSyntax(text));
+    if (this.mode === 'build') {
+      if (this.enterBuild(true)) {
+        this.modeller.show(true);
+        return true;
+      }
+      this.showMode('code');
+    }
     this.compileNow(true);
+    return true;
+  }
+
+  /** Draw a compiled document; the previous one stays when it has errors. */
+  showScene(res) {
+    if (!res.ok || !res.scene) return false;
+    this.compiled = res;
+    if (this.renderer) this.renderer.setScene(res.scene, (e, lod) => this.cache.mesh(e, lod));
+    this.sceneCameras = res.scene.cameras.slice();
+    $('#scroll-wrap').hidden = !res.scene.animation.scroll;
+    this.configureControls();
+    this.dirty = true;
+    return true;
   }
 
   compileNow(isNew) {
@@ -326,10 +514,7 @@ export class App {
     if (res.doc) this.editor.setSyntax(res.doc.syntax === 'compact' ? 'compact' : 'xml');
     $('#syntax-label').textContent = res.doc ? { xml: 'markup', compact: 'compact', json: 'JSON', binary: 'binary' }[res.doc.syntax] : '';
     $('#btn-convert').textContent = res.doc && res.doc.syntax === 'compact' ? 'To markup' : 'To compact';
-    if (res.ok && res.scene) {
-      this.compiled = res;
-      if (this.renderer) this.renderer.setScene(res.scene, (e, lod) => this.cache.mesh(e, lod));
-      this.sceneCameras = res.scene.cameras.slice();
+    if (this.showScene(res)) {
       this.populateCameras();
       if (isNew) {
         if (this.sceneCameras.length) this.useCamera('0');
@@ -340,11 +525,8 @@ export class App {
           this.dirty = true;
         });
       }
-      $('#scroll-wrap').hidden = !res.scene.animation.scroll;
-      this.configureControls();
       this.tessMs = 0;
       $('#stale').classList.remove('show');
-      this.dirty = true;
     } else if (this.compiled) {
       $('#stale').classList.add('show');
     }
@@ -379,7 +561,7 @@ export class App {
       const item = h(
         'div',
         { class: `diag diag-${d.severity}`, title: d.format(this.current && this.current.doc ? this.current.doc.lineIndex : null) },
-        h('span', { class: 'diag-icon' }, d.severity === 'error' ? '✖' : '⚠'),
+        h('span', { class: 'diag-icon' }, icon(d.severity === 'error' ? 'error' : 'warning')),
         h('span', { class: 'diag-title' }, d.title),
         h('span', { class: 'diag-loc' }, loc),
         h('div', { class: 'diag-msg' }, d.message, d.suggestion ? h('span', { class: 'diag-sug' }, ` Did you mean: ${d.suggestion}?`) : null),
@@ -388,7 +570,7 @@ export class App {
       if (d.offset >= 0) item.addEventListener('click', () => this.editor.reveal(d.offset, d.length));
       panel.append(item);
     }
-    if (errors) $('#diagnostics').classList.remove('collapsed');
+    if (errors) this.showProblems(true);
   }
 
   async updateSourceStats(text) {
@@ -449,9 +631,8 @@ export class App {
     const text = serialize(res.doc, { syntax: target, pretty: true });
     this.editor.replaceRange(0, before, text);
     this.editor.setSyntax(target);
-    this.fileName = this.fileName.replace(/(\.es3d)?$/, '.es3d');
     this.compileNow(false);
-    this.toast(`Converted to ${target === 'compact' ? 'compact' : 'markup'} syntax: ${formatBytes(before)} → ${formatBytes(text.length)}`);
+    this.toast(`Converted to ${target === 'compact' ? 'compact' : 'markup'} syntax: from ${formatBytes(before)} to ${formatBytes(text.length)}`);
   }
 
   runOptimize() {
@@ -468,7 +649,7 @@ export class App {
     this.editor.replaceRange(0, before, out.text);
     this.compileNow(false);
     const pct = ((1 - out.text.length / before) * 100).toFixed(1);
-    this.toast(h('div', {}, h('strong', {}, `Optimised: ${formatBytes(before)} → ${formatBytes(out.text.length)} (${pct}% smaller)`), h('ul', {}, ...out.report.map((r) => h('li', {}, r.detail)))), 'info', 9000);
+    this.toast(h('div', {}, h('strong', {}, `Optimised: from ${formatBytes(before)} to ${formatBytes(out.text.length)} (${pct}% smaller)`), h('ul', {}, ...out.report.map((r) => h('li', {}, r.detail)))), 'info', 9000);
   }
 
   // ---------------------------------------------------------------------------
@@ -602,7 +783,8 @@ export class App {
   configureControls() {
     if (!this.controls) return;
     const c = this.compiled;
-    const spec = c && c.scene && $('#tg-limits').checked ? c.scene.controls : null;
+    const limited = this.mode === 'code' && $('#tg-limits').checked;
+    const spec = c && c.scene && limited ? c.scene.controls : null;
     const world = () => (this.compiled ? { scene: this.compiled.scene, meshOf: (e, lod) => this.cache.mesh(e, lod) } : null);
     this.controls.configure(spec, { world, ignoreMode: true });
   }
@@ -643,66 +825,36 @@ export class App {
     return this.fileName.replace(/\.[^.]+$/, '') || 'scene';
   }
 
-  async exportAs(kind) {
-    $('#export-menu').classList.remove('open');
-    const c = this.compiled;
+  exportAs(kind) {
     const name = this.baseName();
-    const meshOf = (e, lod) => this.cache.mesh(e, lod);
-    if (kind === 'source') return download(`${name}.es3d`, this.editor.value, 'text/plain');
+    if (kind === 'copy') return this.copySource();
     if (kind === 'png') return this.screenshot(`${name}.png`);
-    if (!c || !c.ok) return this.toast('Fix the errors in the document before exporting.', 'error');
-    const doc = c.doc;
-    switch (kind) {
-      case 'xml-pretty':
-        return download(`${name}.es3d`, serialize(doc, { syntax: 'xml', pretty: true }), 'text/plain');
-      case 'xml-min':
-        return download(`${name}.min.es3d`, serialize(doc, { syntax: 'xml', pretty: false }), 'text/plain');
-      case 'compact-pretty':
-        return download(`${name}.es3d`, serialize(doc, { syntax: 'compact', pretty: true }), 'text/plain');
-      case 'compact-min':
-        return download(`${name}.min.es3d`, serialize(doc, { syntax: 'compact', pretty: false }), 'text/plain');
-      case 'json':
-        return download(`${name}.es3d.json`, serialize(doc, { syntax: 'json', pretty: false }), 'application/json');
-      case 'obj': {
-        const o = exportOBJ(c.scene, meshOf, { name });
-        download(`${name}.obj`, o.obj, 'text/plain');
-        download(`${name}.mtl`, o.mtl, 'text/plain');
-        return undefined;
-      }
-      case 'step': {
-        try {
-          const s = exportSTEP(c.scene, meshOf, { name });
-          return download(`${name}.step`, s.data, 'model/step');
-        } catch (e) {
-          return this.toast(e.message, 'error');
-        }
-      }
-      case 'glb':
-        return download(`${name}.glb`, exportGLB(c.scene, meshOf), 'model/gltf-binary');
-      case 'glb-inst':
-        return download(`${name}.instanced.glb`, exportGLB(c.scene, meshOf, { instancing: true }), 'model/gltf-binary');
-      case 'glb-q':
-        return download(`${name}.quantized.glb`, exportGLB(c.scene, meshOf, { instancing: true, quantize: true }), 'model/gltf-binary');
-      case 'x3dv':
-      case 'usda':
-      case 'scad':
-      case 'js': {
-        try {
-          const out = exportFormat(this.editor.value, kind, { baseName: name, compiled: c });
-          if (out.notes && out.notes.length) this.toast(out.notes.join(' '));
-          const file = out.files[0];
-          return download(file.name, file.data, file.mime);
-        } catch (e) {
-          return this.toast(e.message, 'error');
-        }
-      }
-      default:
-        return undefined;
+    if (this.mode === 'build') this.modeller.warnUnused();
+    if (kind === 'source') return download(`${name}.es3d`, this.sourceText(), MEDIA_TYPE);
+    const { compiled, cache } = this.cleanScene();
+    if (!compiled?.ok) return this.toast('Fix the errors in the document before exporting.', 'error');
+    try {
+      const files = exportFiles(kind, { text: this.sourceText(), compiled, name, meshOf: (e, lod) => cache.mesh(e, lod), note: (message) => this.toast(message) });
+      for (const file of files) download(...file);
+    } catch (e) {
+      this.toast(e.message, 'error');
+    }
+    return undefined;
+  }
+
+  async copySource() {
+    try {
+      await navigator.clipboard.writeText(this.sourceText());
+      this.toast('The ES3D source is on the clipboard.');
+    } catch {
+      this.toast('The browser did not allow copying. Select the source and copy it yourself.', 'error');
     }
   }
 
   screenshot(name) {
     if (!this.renderer) return;
+    // the document alone, without the marks Build draws on it
+    if (this.mode === 'build') this.view.show(this.sourceText());
     // the picture has full detail, even while the view is still refining
     const budget = this.renderer.options.tessellationBudget;
     this.renderer.options.tessellationBudget = Infinity;
@@ -711,6 +863,7 @@ export class App {
     const finish = () => this.canvas.toBlob((b) => b && download(name, b, 'image/png'), 'image/png');
     if (this.renderer.kind === 'webgpu') this.renderer.finish().then(finish);
     else finish();
+    if (this.mode === 'build') this.modeller.updatePreview();
   }
 
   async compareFormats() {
@@ -721,22 +874,7 @@ export class App {
     btn.textContent = 'Measuring…';
     await new Promise((r) => setTimeout(r, 20));
     try {
-      const meshOf = (e, lod) => this.cache.mesh(e, lod);
-      const text = this.editor.value;
-      const items = [
-        ['ES3D (this source)', text],
-        ['ES3D minified', serialize(c.doc, { syntax: 'xml', pretty: false })],
-        ['ES3D compact', serialize(c.doc, { syntax: 'compact', pretty: false })],
-        ['glTF binary (GLB)', exportGLB(c.scene, meshOf)],
-        ['GLB + GPU instancing', exportGLB(c.scene, meshOf, { instancing: true })],
-        ['GLB, instanced + quantized', exportGLB(c.scene, meshOf, { instancing: true, quantize: true })],
-      ];
-      const o = exportOBJ(c.scene, meshOf);
-      if (o.obj.length < 64e6) items.push(['OBJ (+MTL)', o.obj + o.mtl]);
-      else items.push(['OBJ (+MTL)', null, o.obj.length + o.mtl.length]);
-      for (const [label, format] of [['X3D Classic', 'x3dv'], ['USD ASCII', 'usda'], ['OpenSCAD', 'scad'], ['three.js module', 'js']]) {
-        items.push([label, exportFormat(text, format, { baseName: 'scene', compiled: c }).files[0].data]);
-      }
+      const items = comparableFiles({ text: this.editor.value, compiled: c, meshOf: (e, lod) => this.cache.mesh(e, lod) });
       const out = [];
       for (const [label, data, size] of items) {
         if (data === null) {
@@ -795,16 +933,18 @@ export class App {
       this.renderNow();
       this.tessMs += this.cache.stats.generateMs - before;
       this.frames++;
-      this.persist.changed(this.cache);
+      // Build's helper lines change with every edit and are not worth keeping
+      if (this.mode === 'code') this.persist.changed(this.cache);
       // levels drawn coarser than wanted: refine them on the next frame
       if (this.renderer.stats.refining) this.dirty = true;
     }
+    if (this.mode === 'build' && this.renderer) this.modeller.placeHandles();
     if (t - this.fpsTime >= 1000) {
       this.fps = (this.frames * 1000) / (t - this.fpsTime);
       this.frames = 0;
       this.fpsTime = t;
     }
-    if (t - this.statsTime > 300 && this.renderer) {
+    if (t - this.statsTime > 300 && this.renderer && this.mode === 'code') {
       this.statsTime = t;
       this.updateRenderStats();
     }
@@ -864,7 +1004,10 @@ export class App {
   toast(message, kind = 'info', ms = 4500) {
     const el = h('div', { class: `toast toast-${kind}` }, message);
     el.addEventListener('click', () => el.remove());
-    $('#toasts').append(el);
+    const stack = $('#toasts');
+    stack.append(el);
+    // a tall stack would cover the controls
+    while (stack.children.length > 4) stack.firstChild.remove();
     if (ms) setTimeout(() => el.remove(), ms);
   }
 }

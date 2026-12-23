@@ -11,8 +11,6 @@ import { Attr, Comment, Document, Element } from './ast.js';
 import { Diagnostic, ES3DError, LineIndex } from './errors.js';
 import { CTok, CompactTokenizer } from './compact-tokenizer.js';
 
-const ROOT_NAMES = new Set(['es3d', 'v3d']);
-
 export function parseCompact(text, lineIndex = new LineIndex(text)) {
   const tz = new CompactTokenizer(text, lineIndex);
   const buf = [];
@@ -133,7 +131,7 @@ export function parseCompact(text, lineIndex = new LineIndex(text)) {
   }
   const first = peek();
   if (first.type === CTok.EOF) fail('E_EMPTY_DOCUMENT', "Empty document: expected 'es3d version=1'.", first.start, 0);
-  if (first.type !== CTok.NAME || !ROOT_NAMES.has(first.value)) {
+  if (first.type !== CTok.NAME || first.value !== 'es3d') {
     fail('E_COMPACT_ROOT', "An ES3D compact document must start with the root element 'es3d'.", first.start, Math.max(1, first.end - first.start), {
       hint: "Begin the file with: es3d version=1",
     });

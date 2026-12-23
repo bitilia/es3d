@@ -1,7 +1,5 @@
-// A small ES3D viewer for the website. It compiles a document, draws it
-// with the reference renderer (WebGPU, otherwise WebGL2), plays animations,
-// and lets you orbit with a mouse or a finger. Drawing pauses when the
-// viewer is scrolled out of sight.
+// A small ES3D viewer for the website: draws a document with the reference renderer,
+// plays its animations and orbits with a mouse or finger. It pauses out of sight.
 
 import { compile } from '../../src/pipeline.js';
 import { updateDynamic } from '../../src/scene/flatten.js';
@@ -14,14 +12,15 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
 
 /**
  * @param {HTMLElement} container element whose content is replaced by the canvas
- * @param {{interactive?: boolean, backend?: string, autoplay?: boolean, geometryStore?: object|false}} [opts]
+ * @param {{interactive?: boolean, backend?: string, shadows?: boolean, autoplay?: boolean, geometryStore?: object|false}} [opts]
  */
-export async function createViewer(container, { interactive = true, backend = 'auto', autoplay = !reducedMotion(), geometryStore } = {}) {
+export async function createViewer(container, { interactive = true, backend = 'auto', shadows = false, autoplay = !reducedMotion(), geometryStore } = {}) {
   // meshes kept between visits (IndexedDB); false keeps nothing
   const persist = persistGeometry(geometryStore === false ? null : geometryStore || openGeometryStore());
   const canvas = document.createElement('canvas');
   const renderer = await createRenderer(canvas, { backend });
   renderer.options.tessellationBudget = PROGRESSIVE_BUDGET_MS;
+  renderer.options.shadows = shadows;
   const el = renderer.canvas || canvas;
   container.replaceChildren(el);
 

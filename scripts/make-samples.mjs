@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Writes the sample files for the converter into docs/public/samples/:
-//   rock.obj + rock.mtl   a lumpy low-poly rock (Wavefront OBJ, no normals)
+// Writes the converter's sample files into docs/public/samples/:
+//
+//   rock.obj + rock.mtl   a lumpy low-poly rock (OBJ, no normals)
 //   gem.stl               a faceted gem (binary STL, Z-up, millimetres)
-//   stairs.glb            the staircase example exported to glTF binary
-// (es3d-badge.svg is written by hand.) The files are deterministic, so
-// running the script again produces identical bytes.
+//   stairs.glb            the staircase example as glTF binary
+//
+// es3d-badge.svg is written by hand. The output is the same bytes every time.
 
 import fs from 'node:fs';
 import path from 'node:path';

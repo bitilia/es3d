@@ -94,193 +94,177 @@ export function formatTransformOps(ops, precision = null, compact = false) {
 
 const EPS = 1e-9;
 
+const near = (a, b, dim) => Math.abs(a[0] - b[0]) < 1e-7 && Math.abs(a[1] - b[1]) < 1e-7 && (dim === 2 || Math.abs(a[2] - b[2]) < 1e-7);
+const reflected = (p, about) => [2 * about[0] - p[0], 2 * about[1] - p[1], 2 * about[2] - p[2]];
+
+/**
+ * Writes each path command in the shorter of its absolute and relative form. The current point is
+ * tracked as a decoder will rebuild it from the rounded numbers, so errors do not add up.
+ */
+class PathWriter {
+  constructor(precision, dim) {
+    this.dim = dim;
+    this.fmt = (v) => formatNumber(v, precision, true);
+    this.q = (v) => (precision === null || precision === undefined ? v : Math.round(v * 10 ** precision) / 10 ** precision);
+    this.out = '';
+    this.lastCmd = '';
+    this.lastNum = null;
+    this.cur = [0, 0, 0]; // current point
+    this.start = [0, 0, 0]; // start of the subpath
+    this.prevC2 = null; // reflected control point candidates
+    this.prevQ1 = null;
+    this.prevType = '';
+  }
+
+  /** A point's rounded coordinates, always three. */
+  point(x, y, z) {
+    return [this.q(x), this.q(y), this.q(z || 0)];
+  }
+
+  /** The numbers to write for a list of points: absolute, and relative to the current point. */
+  forms(points) {
+    const { q, dim, cur } = this;
+    const abs = [];
+    const rel = [];
+    for (const p of points) {
+      for (let k = 0; k < dim; k++) {
+        abs.push(p[k]);
+        rel.push(q(p[k] - cur[k]));
+      }
+    }
+    return [abs, rel];
+  }
+
+  /** The shorter of two forms, the absolute one when they are equally long. */
+  pick(absCmd, absNums, relNums) {
+    const a = absNums.map(this.fmt).join(' ');
+    const r = relNums.map(this.fmt).join(' ');
+    return r.length < a.length ? [absCmd.toLowerCase(), relNums] : [absCmd, absNums];
+  }
+
+  emit(cmd, nums) {
+    const strs = nums.map(this.fmt);
+    const last = this.lastCmd;
+    // a repeated command (other than moveto/closepath) can omit its letter, and
+    // so can a lineto directly after a moveto of the same relativity
+    const omit = (cmd === last && cmd !== 'M' && cmd !== 'm') || (last === 'M' && cmd === 'L') || (last === 'm' && cmd === 'l');
+    this.out += omit ? joinNumbersMinimal(strs, this.lastNum) : cmd + joinNumbersMinimal(strs, null);
+    if (strs.length) this.lastNum = strs[strs.length - 1];
+    this.lastCmd = cmd;
+  }
+
+  /** The point a decoder reads from nums[at...], given whether the command was relative. */
+  decoded(nums, at, relative) {
+    const { cur, dim } = this;
+    const p = [nums[at], nums[at + 1], dim === 3 ? nums[at + 2] : 0];
+    if (relative) for (let k = 0; k < dim; k++) p[k] += cur[k];
+    return p;
+  }
+
+  moveTo(s) {
+    if (s.implicit) return;
+    const [abs, rel] = this.forms([this.point(s.x, s.y, s.z)]);
+    const [cmd, nums] = this.out === '' ? ['M', abs] : this.pick('M', abs, rel);
+    this.emit(cmd, nums);
+    const p = this.decoded(nums, 0, cmd === 'm');
+    if (this.dim === 2) p[2] = cmd === 'm' ? this.cur[2] : this.q(s.z || 0);
+    this.cur = p;
+    this.start = p;
+    this.prevType = 'M';
+  }
+
+  lineTo(s) {
+    const { q, dim, cur } = this;
+    const p = this.point(s.x, s.y, s.z);
+    const sameX = Math.abs(p[0] - cur[0]) < EPS;
+    const sameY = Math.abs(p[1] - cur[1]) < EPS;
+    const next = cur.slice();
+    if (dim === 2 && sameX !== sameY) {
+      // horizontal or vertical: one number
+      const k = sameY ? 0 : 1;
+      const [cmd, nums] = this.pick(sameY ? 'H' : 'V', [p[k]], [q(p[k] - cur[k])]);
+      this.emit(cmd, nums);
+      next[k] = cmd === 'h' || cmd === 'v' ? cur[k] + nums[0] : nums[0];
+    } else {
+      const [cmd, nums] = this.pick('L', ...this.forms([p]));
+      this.emit(cmd, nums);
+      const d = this.decoded(nums, 0, cmd === 'l');
+      for (let k = 0; k < dim; k++) next[k] = d[k];
+    }
+    this.cur = next;
+    this.prevType = 'L';
+  }
+
+  cubicTo(s) {
+    const { dim, cur } = this;
+    const p1 = this.point(s.x1, s.y1, s.z1);
+    const p2 = this.point(s.x2, s.y2, s.z2);
+    const p = this.point(s.x, s.y, s.z);
+    // S implies the first control point: the last one reflected after another
+    // cubic, else the current point
+    const implied = this.prevType === 'C' ? reflected(this.prevC2, cur) : cur;
+    const smooth = near(implied, p1, dim);
+    const [cmd, nums] = this.pick(smooth ? 'S' : 'C', ...this.forms(smooth ? [p2, p] : [p1, p2, p]));
+    this.emit(cmd, nums);
+    const relative = cmd === 'c' || cmd === 's';
+    const end = this.decoded(nums, nums.length - dim, relative);
+    this.prevC2 = this.decoded(nums, nums.length - 2 * dim, relative);
+    this.cur = end;
+    this.prevType = 'C';
+  }
+
+  quadraticTo(s) {
+    const { dim, cur } = this;
+    const p1 = this.point(s.x1, s.y1, s.z1);
+    const p = this.point(s.x, s.y, s.z);
+    const implied = this.prevType === 'Q' ? reflected(this.prevQ1, cur) : null;
+    const smooth = implied !== null && near(implied, p1, dim);
+    const [cmd, nums] = this.pick(smooth ? 'T' : 'Q', ...this.forms(smooth ? [p] : [p1, p]));
+    this.emit(cmd, nums);
+    const relative = cmd === 'q' || cmd === 't';
+    const end = this.decoded(nums, nums.length - dim, relative);
+    this.prevQ1 = smooth ? implied : this.decoded(nums, 0, relative);
+    this.cur = end;
+    this.prevType = 'Q';
+  }
+
+  arcTo(s) {
+    const { fmt, cur } = this;
+    const head = [s.rx, s.ry, s.rot, s.large, s.sweep];
+    const [abs, rel] = [[this.q(s.x), this.q(s.y)], [this.q(this.q(s.x) - cur[0]), this.q(this.q(s.y) - cur[1])]];
+    const [cmd, nums] = this.pick('A', [...head, ...abs], [...head, ...rel]);
+    const repeated = cmd === this.lastCmd;
+    // arc flags can be packed: radii, rotation, then flags without separators
+    const radii = joinNumbersMinimal(nums.slice(0, 3).map(fmt), repeated ? this.lastNum : null);
+    const end = joinNumbersMinimal([fmt(nums[5]), fmt(nums[6])], null);
+    this.out += `${repeated ? '' : cmd}${radii} ${nums[3]}${nums[4]}${end}`;
+    this.lastCmd = cmd;
+    this.lastNum = fmt(nums[6]);
+    this.cur = cmd === 'a' ? [cur[0] + nums[5], cur[1] + nums[6], cur[2]] : [abs[0], abs[1], cur[2]];
+    this.prevType = 'A';
+  }
+
+  close() {
+    this.out += 'Z';
+    this.lastCmd = 'Z';
+    this.lastNum = null;
+    this.cur = this.start;
+    this.prevType = 'Z';
+  }
+}
+
+const PATH_WRITERS = { M: 'moveTo', L: 'lineTo', C: 'cubicTo', Q: 'quadraticTo', A: 'arcTo', Z: 'close' };
+
 /**
  * Serialize absolute path segments (from parsePathData) as compact path data.
  * @param {object[]} segments
  * @param {{precision?: number|null, minify?: boolean, dim?: 2|3}} opts
  */
 export function formatPathData(segments, { precision = null, minify = true, dim = 2 } = {}) {
-  const fmt = (v) => formatNumber(v, precision, minify);
-  const q = (v) => (precision === null || precision === undefined ? v : Math.round(v * 10 ** precision) / 10 ** precision);
-  if (!minify) return formatPathPretty(segments, fmt, dim);
-
-  let out = '';
-  let lastCmd = '';
-  let lastNum = null;
-  // reconstructed (decoder side) current point and subpath start
-  let cx = 0, cy = 0, cz = 0;
-  let sx = 0, sy = 0, sz = 0;
-  let prevC2 = null; // reflected control point candidates
-  let prevQ1 = null;
-  let prevType = '';
-
-  const emit = (cmd, nums) => {
-    const strs = nums.map(fmt);
-    // a repeated command (other than moveto/closepath) can omit its letter, and
-    // so can a lineto directly after a moveto of the same relativity
-    const omit =
-      (cmd === lastCmd && cmd !== 'M' && cmd !== 'm') ||
-      (lastCmd === 'M' && cmd === 'L') ||
-      (lastCmd === 'm' && cmd === 'l');
-    out += omit ? joinNumbersMinimal(strs, lastNum) : cmd + joinNumbersMinimal(strs, null);
-    if (strs.length) lastNum = strs[strs.length - 1];
-    lastCmd = cmd;
-  };
-  const pick = (absCmd, absNums, relCmd, relNums) => {
-    const a = absCmd + absNums.map(fmt).join(' ');
-    const r = relCmd + relNums.map(fmt).join(' ');
-    return r.length < a.length ? [relCmd, relNums] : [absCmd, absNums];
-  };
-
-  for (const s of segments) {
-    switch (s.c) {
-      case 'M': {
-        if (s.implicit) break;
-        const x = q(s.x), y = q(s.y), z = q(s.z || 0);
-        const abs = dim === 3 ? [x, y, z] : [x, y];
-        const rel = dim === 3 ? [q(x - cx), q(y - cy), q(z - cz)] : [q(x - cx), q(y - cy)];
-        const [cmd, nums] = out === '' ? ['M', abs] : pick('M', abs, 'm', rel);
-        emit(cmd, nums);
-        if (cmd === 'm') {
-          cx = cx + nums[0];
-          cy = cy + nums[1];
-          if (dim === 3) cz = cz + nums[2];
-        } else {
-          cx = x;
-          cy = y;
-          cz = z;
-        }
-        sx = cx; sy = cy; sz = cz;
-        prevType = 'M';
-        break;
-      }
-      case 'L': {
-        const x = q(s.x), y = q(s.y), z = q(s.z || 0);
-        let cmd, nums;
-        if (dim === 2 && Math.abs(y - cy) < EPS && Math.abs(x - cx) >= EPS) {
-          [cmd, nums] = pick('H', [x], 'h', [q(x - cx)]);
-        } else if (dim === 2 && Math.abs(x - cx) < EPS && Math.abs(y - cy) >= EPS) {
-          [cmd, nums] = pick('V', [y], 'v', [q(y - cy)]);
-        } else {
-          const abs = dim === 3 ? [x, y, z] : [x, y];
-          const rel = dim === 3 ? [q(x - cx), q(y - cy), q(z - cz)] : [q(x - cx), q(y - cy)];
-          [cmd, nums] = pick('L', abs, 'l', rel);
-        }
-        emit(cmd, nums);
-        const up = cmd.toUpperCase();
-        const relative = cmd !== up;
-        if (up === 'H') cx = relative ? cx + nums[0] : nums[0];
-        else if (up === 'V') cy = relative ? cy + nums[0] : nums[0];
-        else if (relative) {
-          cx += nums[0];
-          cy += nums[1];
-          if (dim === 3) cz += nums[2];
-        } else {
-          cx = nums[0];
-          cy = nums[1];
-          if (dim === 3) cz = nums[2];
-        }
-        prevType = 'L';
-        break;
-      }
-      case 'C': {
-        const p1 = [q(s.x1), q(s.y1), q(s.z1 || 0)];
-        const p2 = [q(s.x2), q(s.y2), q(s.z2 || 0)];
-        const p = [q(s.x), q(s.y), q(s.z || 0)];
-        const d = dim;
-        const take = (v) => v.slice(0, d);
-        const rel = (v) => [q(v[0] - cx), q(v[1] - cy), q(v[2] - cz)].slice(0, d);
-        let reflect = false;
-        if (prevC2 && (prevType === 'C')) {
-          const rx = 2 * cx - prevC2[0], ry = 2 * cy - prevC2[1], rz = 2 * cz - prevC2[2];
-          reflect = Math.abs(rx - p1[0]) < 1e-7 && Math.abs(ry - p1[1]) < 1e-7 && (d === 2 || Math.abs(rz - p1[2]) < 1e-7);
-        } else if (prevType !== 'C') {
-          reflect = Math.abs(cx - p1[0]) < 1e-7 && Math.abs(cy - p1[1]) < 1e-7 && (d === 2 || Math.abs(cz - p1[2]) < 1e-7);
-        }
-        let cmd, nums;
-        if (reflect) [cmd, nums] = pick('S', [...take(p2), ...take(p)], 's', [...rel(p2), ...rel(p)]);
-        else [cmd, nums] = pick('C', [...take(p1), ...take(p2), ...take(p)], 'c', [...rel(p1), ...rel(p2), ...rel(p)]);
-        emit(cmd, nums);
-        const relative = cmd === 'c' || cmd === 's';
-        const k = nums.length;
-        // reconstruct as the decoder will
-        const base = relative ? [cx, cy, cz] : [0, 0, 0];
-        const endP = [base[0] + nums[k - d], base[1] + nums[k - d + 1], d === 3 ? base[2] + nums[k - 1] : 0];
-        const c2 = [base[0] + nums[k - 2 * d], base[1] + nums[k - 2 * d + 1], d === 3 ? base[2] + nums[k - d - 1] : 0];
-        prevC2 = c2;
-        cx = endP[0];
-        cy = endP[1];
-        cz = endP[2];
-        prevType = 'C';
-        break;
-      }
-      case 'Q': {
-        const p1 = [q(s.x1), q(s.y1), q(s.z1 || 0)];
-        const p = [q(s.x), q(s.y), q(s.z || 0)];
-        const d = dim;
-        const take = (v) => v.slice(0, d);
-        const rel = (v) => [q(v[0] - cx), q(v[1] - cy), q(v[2] - cz)].slice(0, d);
-        let reflect = false;
-        if (prevQ1 && prevType === 'Q') {
-          const rx = 2 * cx - prevQ1[0], ry = 2 * cy - prevQ1[1], rz = 2 * cz - prevQ1[2];
-          reflect = Math.abs(rx - p1[0]) < 1e-7 && Math.abs(ry - p1[1]) < 1e-7 && (d === 2 || Math.abs(rz - p1[2]) < 1e-7);
-        }
-        let cmd, nums;
-        if (reflect) [cmd, nums] = pick('T', take(p), 't', rel(p));
-        else [cmd, nums] = pick('Q', [...take(p1), ...take(p)], 'q', [...rel(p1), ...rel(p)]);
-        emit(cmd, nums);
-        const relative = cmd === 'q' || cmd === 't';
-        const base = relative ? [cx, cy, cz] : [0, 0, 0];
-        const k = nums.length;
-        const endP = [base[0] + nums[k - d], base[1] + nums[k - d + 1], d === 3 ? base[2] + nums[k - 1] : 0];
-        prevQ1 = reflect ? [2 * cx - prevQ1[0], 2 * cy - prevQ1[1], 2 * cz - prevQ1[2]] : [base[0] + nums[0], base[1] + nums[1], d === 3 ? base[2] + nums[2] : 0];
-        cx = endP[0];
-        cy = endP[1];
-        cz = endP[2];
-        prevType = 'Q';
-        break;
-      }
-      case 'A': {
-        const x = q(s.x), y = q(s.y);
-        const absNums = [s.rx, s.ry, s.rot, s.large, s.sweep, x, y];
-        const relNums = [s.rx, s.ry, s.rot, s.large, s.sweep, q(x - cx), q(y - cy)];
-        const a = 'A' + absNums.map(fmt).join(' ');
-        const r = 'a' + relNums.map(fmt).join(' ');
-        const useRel = r.length < a.length;
-        const cmd = useRel ? 'a' : 'A';
-        const nums = useRel ? relNums : absNums;
-        // arc flags can be packed: radii, rotation, then flags without separators
-        const strs = [fmt(nums[0]), fmt(nums[1]), fmt(nums[2])];
-        const head = joinNumbersMinimal(strs, cmd === lastCmd ? lastNum : null);
-        const tail = joinNumbersMinimal([fmt(nums[5]), fmt(nums[6])], null);
-        const body = `${head} ${nums[3]}${nums[4]}${tail}`;
-        out += cmd === lastCmd ? body : cmd + body;
-        lastCmd = cmd;
-        lastNum = fmt(nums[6]);
-        if (useRel) {
-          cx += nums[5];
-          cy += nums[6];
-        } else {
-          cx = x;
-          cy = y;
-        }
-        prevType = 'A';
-        break;
-      }
-      case 'Z':
-        out += 'Z';
-        lastCmd = 'Z';
-        lastNum = null;
-        cx = sx;
-        cy = sy;
-        cz = sz;
-        prevType = 'Z';
-        break;
-      default:
-        break;
-    }
-  }
-  return out;
+  if (!minify) return formatPathPretty(segments, (v) => formatNumber(v, precision, minify), dim);
+  const writer = new PathWriter(precision, dim);
+  for (const s of segments) if (PATH_WRITERS[s.c]) writer[PATH_WRITERS[s.c]](s);
+  return writer.out;
 }
 
 function formatPathPretty(segments, fmt, dim) {

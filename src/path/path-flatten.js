@@ -1,11 +1,7 @@
-// Flattening of path segments into polylines ("contours").
-//
-// Curves are subdivided adaptively from a geometric tolerance (Wang's formula
-// for Béziers, chord error for arcs), so the same path produces coarser or
-// finer polylines for different levels of detail. Every output point carries a
-// `smooth` flag: true for curve interiors and tangent-continuous joints, false
-// for corners. Geometry generators use the flags to decide where normals must
-// be split (sharp edges) and where they are shared (smooth surfaces).
+// Path segments to polylines ("contours"). Curves are subdivided to a tolerance (Wang's
+// formula for Béziers, chord error for arcs), so one path gives coarser or finer
+// polylines per level of detail. Each point has a `smooth` flag, false at corners,
+// which tells generators where to split normals.
 
 const SMOOTH_JOINT_COS = Math.cos((8 * Math.PI) / 180);
 const MAX_SEGMENTS = 256;
@@ -77,6 +73,103 @@ function tangent(dim, x, y, z) {
   return dim === 3 ? norm3(x, y, z) : norm2(x, y);
 }
 
+function addLine(b, x, y, z) {
+  const [px, py, pz] = b.lastPoint();
+  const t = tangent(b.dim, x - px, y - py, z - pz);
+  if (!t) return;
+  b.joint(t);
+  b.push(x, y, z, false);
+  b.end(t);
+}
+
+/** Pieces a curve is cut into so that it stays within the tolerance; k * M bounds its deviation as one piece. */
+const curvePieces = (k, M, tol, maxSeg) => Math.max(1, Math.min(maxSeg, Math.ceil(Math.sqrt((k * M) / tol))));
+
+function addQuadratic(b, s, tol, maxSeg) {
+  const dim = b.dim;
+  const [x0, y0, z0] = b.lastPoint();
+  const z1 = s.z1 || 0, z2 = s.z || 0;
+  const M = Math.hypot(x0 - 2 * s.x1 + s.x, y0 - 2 * s.y1 + s.y, dim === 3 ? z0 - 2 * z1 + z2 : 0);
+  const n = curvePieces(0.25, M, tol, maxSeg);
+  const t0 = tangent(dim, s.x1 - x0, s.y1 - y0, z1 - z0) || tangent(dim, s.x - x0, s.y - y0, z2 - z0);
+  if (!t0) return;
+  b.joint(t0);
+  for (let i = 1; i <= n; i++) {
+    const t = i / n, mt = 1 - t;
+    const a = mt * mt, bb = 2 * mt * t, c = t * t;
+    b.push(a * x0 + bb * s.x1 + c * s.x, a * y0 + bb * s.y1 + c * s.y, a * z0 + bb * z1 + c * z2, i < n);
+  }
+  b.end(tangent(dim, s.x - s.x1, s.y - s.y1, z2 - z1) || t0);
+}
+
+function addCubic(b, s, tol, maxSeg) {
+  const dim = b.dim;
+  const [x0, y0, z0] = b.lastPoint();
+  const z1 = s.z1 || 0, z2 = s.z2 || 0, z3 = s.z || 0;
+  const d1 = Math.hypot(x0 - 2 * s.x1 + s.x2, y0 - 2 * s.y1 + s.y2, dim === 3 ? z0 - 2 * z1 + z2 : 0);
+  const d2 = Math.hypot(s.x1 - 2 * s.x2 + s.x, s.y1 - 2 * s.y2 + s.y, dim === 3 ? z1 - 2 * z2 + z3 : 0);
+  const n = curvePieces(0.75, Math.max(d1, d2), tol, maxSeg);
+  const t0 =
+    tangent(dim, s.x1 - x0, s.y1 - y0, z1 - z0) ||
+    tangent(dim, s.x2 - x0, s.y2 - y0, z2 - z0) ||
+    tangent(dim, s.x - x0, s.y - y0, z3 - z0);
+  if (!t0) return;
+  b.joint(t0);
+  for (let i = 1; i <= n; i++) {
+    const t = i / n, mt = 1 - t;
+    const a = mt * mt * mt, bb = 3 * mt * mt * t, c = 3 * mt * t * t, d = t * t * t;
+    b.push(
+      a * x0 + bb * s.x1 + c * s.x2 + d * s.x,
+      a * y0 + bb * s.y1 + c * s.y2 + d * s.y,
+      a * z0 + bb * z1 + c * z2 + d * z3,
+      i < n,
+    );
+  }
+  b.end(tangent(dim, s.x - s.x2, s.y - s.y2, z3 - z2) || tangent(dim, s.x - s.x1, s.y - s.y1, z3 - z1) || t0);
+}
+
+function addArc(b, s, tol, maxSeg) {
+  const [px, py] = b.lastPoint();
+  const arc = arcToCenter(px, py, s.rx, s.ry, s.rot, s.large, s.sweep, s.x, s.y);
+  if (!arc) {
+    addLine(b, s.x, s.y, 0);
+    return;
+  }
+  const r = Math.max(arc.rx, arc.ry);
+  const step = tol >= r ? Math.PI / 2 : 2 * Math.acos(1 - tol / r);
+  const n = Math.max(1, Math.min(maxSeg, Math.ceil(Math.abs(arc.dtheta) / step)));
+  b.joint(arc.tangentAt(arc.theta1));
+  for (let i = 1; i < n; i++) {
+    const p = arc.pointAt(arc.theta1 + (arc.dtheta * i) / n);
+    b.push(p[0], p[1], 0, true);
+  }
+  b.push(s.x, s.y, 0, false);
+  b.end(arc.tangentAt(arc.theta1 + arc.dtheta));
+}
+
+/** Drop a duplicated end point (or add the implicit closing line) and resolve the joint at the start point. */
+function closeContour(b) {
+  const d = b.dim;
+  const p = b.pts;
+  const n = b.count;
+  if (n > 1) {
+    const k = (n - 1) * d;
+    const same = Math.abs(p[k] - p[0]) < 1e-9 && Math.abs(p[k + 1] - p[1]) < 1e-9 && (d === 2 || Math.abs(p[k + 2] - p[2]) < 1e-9);
+    if (same) {
+      p.length -= d;
+      b.smooth.pop();
+    } else {
+      const t = tangent(d, p[0] - p[k], p[1] - p[k + 1], d === 3 ? p[2] - p[k + 2] : 0);
+      b.joint(t);
+      b.end(t);
+    }
+  }
+  if (b.firstTan && b.lastTan) {
+    const c = b.lastTan[0] * b.firstTan[0] + b.lastTan[1] * b.firstTan[1] + b.lastTan[2] * b.firstTan[2];
+    b.smooth[0] = c >= SMOOTH_JOINT_COS ? 1 : 0;
+  }
+}
+
 /**
  * @param {object[]} segments absolute segments from parsePathData
  * @param {{tolerance:number, dim?:2|3, maxSegments?:number}} opts
@@ -91,29 +184,7 @@ export function flattenPath(segments, opts) {
 
   const finish = () => {
     if (!b) return;
-    if (b.closed) {
-      // drop a duplicated end point and resolve the joint at the start point
-      const d = dim;
-      const p = b.pts;
-      const n = b.count;
-      if (n > 1) {
-        const k = (n - 1) * d;
-        const same = Math.abs(p[k] - p[0]) < 1e-9 && Math.abs(p[k + 1] - p[1]) < 1e-9 && (d === 2 || Math.abs(p[k + 2] - p[2]) < 1e-9);
-        if (same) {
-          p.length -= d;
-          b.smooth.pop();
-        } else {
-          // implicit closing line
-          const t = tangent(dim, p[0] - p[k], p[1] - p[k + 1], d === 3 ? p[2] - p[k + 2] : 0);
-          b.joint(t);
-          b.end(t);
-        }
-      }
-      if (b.firstTan && b.lastTan) {
-        const c = b.lastTan[0] * b.firstTan[0] + b.lastTan[1] * b.firstTan[1] + b.lastTan[2] * b.firstTan[2];
-        b.smooth[0] = c >= SMOOTH_JOINT_COS ? 1 : 0;
-      }
-    }
+    if (b.closed) closeContour(b);
     if (b.count >= (b.closed ? 3 : 2)) {
       out.push({ points: Float64Array.from(b.pts), smooth: Uint8Array.from(b.smooth), closed: b.closed });
     } else if (b.count >= 2) {
@@ -131,88 +202,19 @@ export function flattenPath(segments, opts) {
       continue;
     }
     if (!b) continue;
-    const [px, py, pz] = b.lastPoint();
     switch (s.c) {
-      case 'L': {
-        const t = tangent(dim, s.x - px, s.y - py, (s.z || 0) - pz);
-        if (!t) break;
-        b.joint(t);
-        b.push(s.x, s.y, s.z || 0, false);
-        b.end(t);
+      case 'L':
+        addLine(b, s.x, s.y, s.z || 0);
         break;
-      }
-      case 'Q': {
-        const x0 = px, y0 = py, z0 = pz;
-        const ddx = x0 - 2 * s.x1 + s.x, ddy = y0 - 2 * s.y1 + s.y, ddz = dim === 3 ? z0 - 2 * s.z1 + s.z : 0;
-        const M = Math.hypot(ddx, ddy, ddz);
-        const n = Math.max(1, Math.min(maxSeg, Math.ceil(Math.sqrt((0.25 * M) / tol))));
-        const t0 = tangent(dim, s.x1 - x0, s.y1 - y0, (s.z1 || 0) - z0) || tangent(dim, s.x - x0, s.y - y0, (s.z || 0) - z0);
-        const t1 = tangent(dim, s.x - s.x1, s.y - s.y1, (s.z || 0) - (s.z1 || 0)) || t0;
-        if (!t0) break;
-        b.joint(t0);
-        for (let i = 1; i <= n; i++) {
-          const t = i / n, mt = 1 - t;
-          const a = mt * mt, bb = 2 * mt * t, c = t * t;
-          b.push(a * x0 + bb * s.x1 + c * s.x, a * y0 + bb * s.y1 + c * s.y, a * z0 + bb * (s.z1 || 0) + c * (s.z || 0), i < n);
-        }
-        b.end(t1);
+      case 'Q':
+        addQuadratic(b, s, tol, maxSeg);
         break;
-      }
-      case 'C': {
-        const x0 = px, y0 = py, z0 = pz;
-        const z1 = s.z1 || 0, z2 = s.z2 || 0, z3 = s.z || 0;
-        const d1 = Math.hypot(x0 - 2 * s.x1 + s.x2, y0 - 2 * s.y1 + s.y2, dim === 3 ? z0 - 2 * z1 + z2 : 0);
-        const d2 = Math.hypot(s.x1 - 2 * s.x2 + s.x, s.y1 - 2 * s.y2 + s.y, dim === 3 ? z1 - 2 * z2 + z3 : 0);
-        const M = Math.max(d1, d2);
-        const n = Math.max(1, Math.min(maxSeg, Math.ceil(Math.sqrt((0.75 * M) / tol))));
-        const t0 =
-          tangent(dim, s.x1 - x0, s.y1 - y0, z1 - z0) ||
-          tangent(dim, s.x2 - x0, s.y2 - y0, z2 - z0) ||
-          tangent(dim, s.x - x0, s.y - y0, z3 - z0);
-        const t1 =
-          tangent(dim, s.x - s.x2, s.y - s.y2, z3 - z2) ||
-          tangent(dim, s.x - s.x1, s.y - s.y1, z3 - z1) ||
-          t0;
-        if (!t0) break;
-        b.joint(t0);
-        for (let i = 1; i <= n; i++) {
-          const t = i / n, mt = 1 - t;
-          const a = mt * mt * mt, bb = 3 * mt * mt * t, c = 3 * mt * t * t, d = t * t * t;
-          b.push(
-            a * x0 + bb * s.x1 + c * s.x2 + d * s.x,
-            a * y0 + bb * s.y1 + c * s.y2 + d * s.y,
-            a * z0 + bb * z1 + c * z2 + d * z3,
-            i < n,
-          );
-        }
-        b.end(t1);
+      case 'C':
+        addCubic(b, s, tol, maxSeg);
         break;
-      }
-      case 'A': {
-        const arc = arcToCenter(px, py, s.rx, s.ry, s.rot, s.large, s.sweep, s.x, s.y);
-        if (!arc) {
-          const t = tangent(2, s.x - px, s.y - py, 0);
-          if (!t) break;
-          b.joint(t);
-          b.push(s.x, s.y, 0, false);
-          b.end(t);
-          break;
-        }
-        const r = Math.max(arc.rx, arc.ry);
-        const step = tol >= r ? Math.PI / 2 : 2 * Math.acos(1 - tol / r);
-        const n = Math.max(1, Math.min(maxSeg, Math.ceil(Math.abs(arc.dtheta) / step)));
-        b.joint(arc.tangentAt(arc.theta1));
-        for (let i = 1; i <= n; i++) {
-          const th = arc.theta1 + (arc.dtheta * i) / n;
-          if (i === n) b.push(s.x, s.y, 0, false);
-          else {
-            const p = arc.pointAt(th);
-            b.push(p[0], p[1], 0, true);
-          }
-        }
-        b.end(arc.tangentAt(arc.theta1 + arc.dtheta));
+      case 'A':
+        addArc(b, s, tol, maxSeg);
         break;
-      }
       case 'Z':
         b.closed = true;
         finish();

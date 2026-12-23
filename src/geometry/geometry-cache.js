@@ -1,15 +1,9 @@
-// Geometry cache: deduplicated, lazily generated meshes.
+// Geometry cache: deduplicated meshes, generated on first use per level. A descriptor
+// key identifies a geometry, so equal shapes share one entry, also across live edits.
 //
-// Geometry is identified by its descriptor key, so identical shapes anywhere
-// in a document (and across live edits of the document) share one entry.
-// Meshes are generated on first use and per level of detail; an entry that is
-// never drawn is never tessellated.
-//
-// Each build belongs to an owner. A page showing one document has one owner
-// (DOCUMENT), and an entry its latest build did not use is evicted, as before.
-// A stage that shows fragments next to its document builds each of them under
-// an owner of its own (any object), so building one tile does not evict the
-// meshes of the host or of other tiles: an entry goes once no owner holds it.
+// Each build belongs to an owner. A page with one document has one (DOCUMENT). With
+// fragments each has its own, so building a tile does not evict the others' meshes: an
+// entry goes once no owner holds it.
 
 import { Mesh } from './mesh.js';
 import { FINER_FACTORS } from './lod-error.js';
@@ -17,10 +11,9 @@ import { FINER_FACTORS } from './lod-error.js';
 let nextEntryId = 1;
 
 /**
- * Level numbers from FINER_LEVEL up are the levels finer than level 0 that a
- * close-up asks for (registry.js FINER_FACTORS): FINER_LEVEL + i is level 0
- * generated at FINER_FACTORS[i] times the quality. They are made on demand,
- * kept beside the stored levels and never written to the persistent cache.
+ * Levels from FINER_LEVEL up are finer than level 0, for close-ups: FINER_LEVEL + i is level 0 at
+ * FINER_FACTORS[i] times the quality. They are made on demand and never written to the persistent
+ * cache.
  */
 export const FINER_LEVEL = 8;
 

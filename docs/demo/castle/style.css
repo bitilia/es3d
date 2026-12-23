@@ -122,10 +122,14 @@ code {
    The world and its atmosphere
    ------------------------------------------------------------------ */
 
+/* During the tour the canvas takes no input (main.js also detaches the
+   orbit controls' listeners, whose wheel listener is non-passive). Free
+   exploration hands input back to it. */
 .stage {
   position: fixed;
   inset: 0;
   z-index: 0;
+  pointer-events: none;
   background:
     radial-gradient(120% 80% at 70% 30%, #1b1d52 0%, transparent 60%),
     linear-gradient(#070821, #10102e 60%, #05061a);
@@ -136,15 +140,9 @@ code {
   height: 100%;
 }
 
-/* During the tour the canvas takes no input (main.js also detaches the
-   orbit controls' listeners, whose wheel listener is non-passive). Free
-   exploration hands input back to it. */
-.stage {
-  pointer-events: none;
-}
-
 body.exploring .stage {
   pointer-events: auto;
+  cursor: grab;
 }
 
 /* a still of the opening view, for browsers without WebGPU or WebGL2 */
@@ -1774,10 +1772,6 @@ main,
     visibility 0s linear 0s;
 }
 
-body.exploring .stage {
-  cursor: grab;
-}
-
 body.exploring .stage:active {
   cursor: grabbing;
 }
@@ -1962,6 +1956,7 @@ body.exploring .stage:active {
   }
 
   .lede {
+    margin-top: 18px;
     font-size: 1.12rem;
     line-height: 1.45;
   }
@@ -1971,15 +1966,8 @@ body.exploring .stage:active {
     font-size: 0.7rem;
   }
 
-  .lede {
-    margin-top: 18px;
-  }
-
   .cta-row {
     margin-top: 26px;
-  }
-
-  .cta-row {
     flex-wrap: nowrap;
     gap: 10px;
   }

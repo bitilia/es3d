@@ -1,7 +1,6 @@
-// Spell plaques (the .btn buttons and the .tile links of the format chooser):
-// a light follows the pointer across the face, and a press casts a ring of
-// light from where it landed (from the middle for a key press). The look is in
-// style.css; this only aims the light and starts the ring.
+// Spell plaques (.btn buttons, .tile links): a light follows the pointer, and a press
+// casts a ring of light from where it landed. The look is in style.css; this aims the
+// light and starts the ring.
 
 const PLAQUE = '.btn, .tile';
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');

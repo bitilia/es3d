@@ -1,10 +1,7 @@
-// Home page. The spinning logo is not a picture. It is rendered live from
-// the ES3D source printed further down the same page.
-//
-// The page opens with the flat SVG logo, so nothing waits for the renderer.
-// The renderer is loaded once the logo is on screen and the page has
-// settled, or at once when someone reaches for the logo. When its first
-// frame is drawn, the live logo fades in over the flat one.
+// Home page. The spinning logo is rendered live from the ES3D source printed further
+// down. The page opens with the flat SVG, so nothing waits: the renderer loads once the
+// logo is on screen and the page has settled, or when someone reaches for it, and fades
+// in after its first frame.
 
 const box = document.getElementById('logo3d');
 const source = document.getElementById('logo-source');

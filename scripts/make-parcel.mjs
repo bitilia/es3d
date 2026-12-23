@@ -1,9 +1,7 @@
 #!/usr/bin/env node
-// Converts the Parcel demo's Shapr3D STEP parts (docs/demo/parcel/models/)
-// into ES3D shapes with the STEP converter, and writes them as definitions
-// in docs/demo/parcel/models/parcel.es3d: one <group> per part, in the
-// CAD tool's millimetres, turned Y-up. The demo's scene uses them with
-// <use>, painting each with the wrap's paper or ribbon.
+// Converts the Parcel demo's STEP parts into docs/demo/parcel/models/parcel.es3d: one
+// <group> definition per part, in millimetres, turned Y-up. The demo paints each with
+// the wrap's paper or ribbon.
 //
 //   npm run parcel              convert and write parcel.es3d
 //   npm run parcel -- --check   exit 1 if parcel.es3d is out of date (CI)
@@ -46,7 +44,7 @@ for (const [id] of PARTS) {
   defs.appendChild(part);
 }
 
-const root = h('es3d', { version: '1', unit: 'mm' }, h('title', {}, 'Parcel: the gift box from Shapr3D'), defs);
+const root = h('es3d', { version: '1', unit: 'mm' }, h('title', {}, 'Parcel gift box'), defs);
 for (const [id] of PARTS) root.appendChild(h('use', { ref: id }));
 const header = new Comment(
   ` The Parcel gift box: ${PARTS.map(([id, what]) => `${what} (${id})`).join(', ')}. Converted from the STEP files in this folder by scripts/make-parcel.mjs (npm run parcel); do not edit by hand. `,

@@ -24,6 +24,7 @@ stage.show(source);
 | `background` | `false` | A still camera and a running clock, for a page that moves shapes itself. |
 | `clock` | `'document'` | `'always'` runs the clock in a document with no `<animate>`. |
 | `scroll` | the page | The section whose scroll position drives `timeline="scroll"` animations. |
+| `shadows` | `false` | The brightest directional light casts shadows. Can be switched later with `stage.renderer.options.shadows`, followed by `stage.invalidate()`. |
 | `backend` | `'auto'` | `'webgpu'` or `'webgl2'` to choose. |
 | `geometryStore` | IndexedDB | Where generated meshes are kept between visits. `false` keeps nothing. |
 | `changeBudget` | `4` | Milliseconds per frame for compiling and placing fragments. |
@@ -39,7 +40,7 @@ With `prefers-reduced-motion`, the clock and the automatic orbit stand still and
 
 `stage.show(source, { keepCamera, time, keepFragments })` compiles and shows a document in any of the three syntaxes, and returns the compile result. On errors the previous document stays on screen and `onError` is called. A new document reuses the geometry of the last one, so a colour change re-tessellates nothing.
 
-`stage.result` is the compile result on screen. `stage.camera`, `stage.controls` and `stage.renderer` are the parts the stage drives. `stage.time`, `stage.progress` (the scroll timeline, 0 to 1) and `stage.playing` can be read and set. `stage.invalidate()` draws the next frame even if nothing changed. `stage.dispose()` releases everything.
+`stage.result` is the compile result on screen. `stage.camera`, `stage.controls` and `stage.renderer` are the parts the stage drives. `stage.time`, `stage.progress` (the scroll timeline, 0 to 1) and `stage.playing` can be read and set. `stage.invalidate()` draws the next frame even if nothing changed. `stage.dispose()` releases everything. `stage.controls.disconnect()` stops listening for dragging and the wheel, for a canvas the page scrolls over, and `connect()` starts again.
 
 ## Moving shapes
 

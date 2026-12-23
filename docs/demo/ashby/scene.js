@@ -1,14 +1,10 @@
-// Ashby: a small medieval village, written as one ES3D document.
+// Ashby: a small medieval village in one ES3D document.
 //
-// Layout (metres, y up, the village square at the origin): a south road runs
-// from the river bridge (z = 70) through the palisade gate (z = 26) into the
-// square. Eight houses face the square around it; a gap to the north leads to
-// the church (z = -40). A windmill stands west of the road among the fields,
-// the keep sits on a hill to the north-east, and forests fill the edges.
-//
-// Everything is procedural: each building is a few boxes and an extruded
-// roof, defined once and reused; the palisade is one log repeated around a
-// circle; the forests are seeded scatters.
+// In metres, with the square at the origin: a road runs from the river bridge (z = 70)
+// through the palisade gate (z = 26) into the square, where eight houses leave a gap to
+// the church (z = -40). The windmill is to the west, the keep on a hill to the
+// north-east. Buildings are a few boxes and an extruded roof, defined once; the
+// palisade is one log repeated; the forests are seeded scatters.
 
 // Key views of the fly-through, in page order. The page pins one paragraph to
 // each (data-es3d-stop), so the camera reaches view i at progress STOPS[i].

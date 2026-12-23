@@ -4,7 +4,7 @@
   <a href="https://www.jsdelivr.com/package/npm/@es3d/es3d"><img src="https://img.shields.io/jsdelivr/npm/hm/@es3d/es3d?label=jsDelivr" alt="jsDelivr"></a>
   <a href="https://www.npmjs.com/package/@es3d/es3d"><img src="https://img.shields.io/npm/v/@es3d/es3d" alt="npm version"></a>
   <a href="https://www.npmjs.com/package/@es3d/es3d"><img src="https://img.shields.io/npm/dm/@es3d/es3d" alt="npm downloads"></a>
-  <a href="https://github.com/bitilia/es3d/stargazers"><img src="https://img.shields.io/github/stars/bitilia/es3d" alt="GitHub stars"></a>
+  <a href="https://github.com/bitilia/es3d"><img src="https://img.shields.io/github/stars/bitilia/es3d" alt="GitHub stars"></a>
   <a href="https://github.com/bitilia/es3d/blob/main/LICENSE"><img src="https://img.shields.io/github/license/bitilia/es3d" alt="License"></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/node/v/@es3d/es3d" alt="Node.js"></a>
 </p>
@@ -52,9 +52,9 @@ The stage is documented in [docs/STAGE.md](docs/STAGE.md), the format in [docs/S
 
 ## Tools
 
-- **[ES3D Studio](https://es3d.org/studio/)**: edit a scene with the 3D view beside it. Errors are located, with a suggestion.
+- **[ES3D Studio](https://es3d.org/studio/)**: write a scene as text, with located errors and suggestions, or build it from points, planes and shapes. The 3D view is beside it either way.
 - **[File converter](https://es3d.org/convert/)**: SVG, OBJ, STL, STEP, glTF, X3D, USDA and OpenSCAD to ES3D, and back to most of them. It runs in the browser; nothing is uploaded.
-- **[ES3D Modeller](https://es3d.org/modeller/)**: build a low-poly model from points and flat planes.
+- **[Ask AI](https://es3d.org/ask-ai/)**: a prompt that has an AI assistant suggest where a scene helps your site, and build it.
 
 ## Demos
 

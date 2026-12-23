@@ -1,12 +1,10 @@
-// Renderer facade: picks a GPU backend (WebGPU preferred, WebGL2 fallback)
-// and runs the backend-independent parts of a frame (camera, culling, LOD,
-// batching, uniform packing, incremental geometry upload).
-//
-// The facade is the only renderer API used by the application and the
-// benchmark; backends never see the ES3D document, only a RenderScene.
+// Renderer facade: picks a GPU backend (WebGPU, else WebGL2) and does the parts of a
+// frame that need none (camera, culling, LOD, batching, uniforms, uploads). It is the
+// only renderer API in use; backends see a RenderScene, never the document.
 
 import { GeometryPool, VERTEX_BYTES } from './geometry-pool.js';
 import { FrameBuilder, depthPrepass } from './frame-builder.js';
+import { Shadows } from './shadows.js';
 import { TextureCache } from './texture-cache.js';
 import { FRAME_FLOATS, packFrameUniforms } from './lighting.js';
 import { Mesh } from '../geometry/mesh.js';
@@ -29,11 +27,22 @@ export const OVERLAY_COLORS = {
   selection: [1.0, 0.55, 0.12, 1.0],
 };
 
-// setScene keeps the packed geometry, so a new document that shares meshes
-// with the last one (a colour change, an edit elsewhere in the file) uploads
-// only what is new. Meshes no longer used stay packed until the pool passes
-// this size; then it is repacked from what the scene draws.
+// setScene keeps the packed geometry, so a document that shares meshes with the last
+// one uploads only what is new. Unused meshes stay packed until the pool passes this
+// size; then it is repacked.
 const POOL_REPACK_BYTES = 32 << 20;
+
+/** What an empty view shows behind the scene. */
+const DEFAULT_ENVIRONMENT = { background: [0.09, 0.1, 0.12, 1], sky: [0.8, 0.86, 0.95, 1], ground: [0.25, 0.22, 0.2, 1], intensity: 0.5, exposure: 1 };
+const EMPTY_BOUNDS = { min: [-1, -1, -1], max: [1, 1, 1] };
+
+const emptyDraw = () => ({
+  batches: [],
+  overlays: { wireframe: [], normals: [], bbox: null, selection: null },
+  instanceData: new Float32Array(16),
+  instanceCount: 0,
+  stats: { instances: 0, visible: 0, culled: 0, batches: 0, drawCalls: 0, triangles: 0, lodHistogram: [0, 0, 0, 0], finer: 0, refining: 0 },
+});
 
 /**
  * Tessellation budget (ms per frame) for render loops that draw again while
@@ -48,6 +57,7 @@ export class Renderer {
     this.kind = backend.kind;
     this.pool = new GeometryPool();
     this.frames = new FrameBuilder();
+    this.shadows = new Shadows();
     this.textures = new TextureCache();
     this.frameData = new Float32Array(FRAME_FLOATS);
     this.options = {
@@ -58,17 +68,19 @@ export class Renderer {
       fixedLod: 0,
       culling: true,
       lodBias: 1,
-      // Same picture on every screen: the canvas resolution is capped at this
-      // many device pixels per CSS pixel, and automatic LOD budgets its error in
-      // CSS pixels, so a phone and a desktop choose the same meshes for the
-      // same view ('device' spends more triangles on high-density screens).
+      // Same picture on every screen: the resolution is capped at this many device
+      // pixels per CSS pixel, and automatic LOD counts its error in CSS pixels
+      // ('device' spends more triangles on dense screens).
       maxPixelRatio: 2,
       lodPixels: 'css',
-      // Milliseconds of mesh generation per frame. Past it, levels that do not
-      // exist yet are drawn with a coarser one, and stats.refining counts them:
-      // render again while it is non-zero and full detail follows within a few
-      // frames. Infinity (the default) generates everything the frame needs.
+      // Milliseconds of mesh generation per frame. Past it, missing levels are drawn
+      // with a coarser one and counted in stats.refining: render again while that is
+      // non-zero. Infinity (the default) generates everything at once.
       tessellationBudget: Infinity,
+      // The brightest directional light casts shadows (shadows.js), in depth maps this
+      // many texels across.
+      shadows: false,
+      shadowMapSize: 2048,
     };
     this.selection = new Set();
     this.scene = null;
@@ -111,15 +123,15 @@ export class Renderer {
       this.pool.unusedBytes = 0;
       this.cubeRange = this.pool.meshRange(this.cube);
     }
+    this.shadows.reset();
     this.backend.releaseMaterials(new Set(scene ? scene.materials : []));
     this.stats.totalUploadBytes = 0;
   }
 
   /**
-   * The scene set being drawn changed (a fragment placed, hidden or removed):
-   * keep every packed mesh, free the materials no part uses, and repack the
-   * pool only once most of what it holds is geometry no part draws any more.
-   * Cheap: nothing here is proportional to the scene.
+   * The scene set changed (a fragment placed, hidden or removed): keep the packed meshes, free
+   * unused materials, and repack the pool only once most of it is unused. Nothing here grows with
+   * the scene.
    * @param {import('../scene/scene-set.js').SceneSet} set
    */
   updateScene(set) {
@@ -152,15 +164,12 @@ export class Renderer {
     const h = Math.max(1, Math.round(view.height * dpr));
     this.backend.resize(w, h);
     const scene = this.scene;
-    const bounds = scene ? scene.bounds : { min: [-1, -1, -1], max: [1, 1, 1] };
+    const bounds = scene ? scene.bounds : EMPTY_BOUNDS;
     camera.update(w / h, this.backend.zeroToOne, bounds);
-    const env = scene && scene.environment ? scene.environment : { background: [0.09, 0.1, 0.12, 1], sky: [0.8, 0.86, 0.95, 1], ground: [0.25, 0.22, 0.2, 1], intensity: 0.5, exposure: 1 };
-    let draw;
-    if (scene) {
-      draw = this.buildFrame(camera, view, h);
-    } else {
-      draw = { batches: [], overlays: { wireframe: [], normals: [], bbox: null, selection: null }, instanceData: new Float32Array(16), instanceCount: 0, stats: { instances: 0, visible: 0, culled: 0, batches: 0, drawCalls: 0, triangles: 0, lodHistogram: [0, 0, 0, 0], finer: 0, refining: 0 } };
-    }
+    const env = (scene && scene.environment) || DEFAULT_ENVIRONMENT;
+    this.checkResources();
+    const draw = scene ? this.buildFrame(camera, view, h) : emptyDraw();
+    const shadows = scene && this.options.shadows ? this.buildShadows(camera, view, h, draw.lodKey) : null;
     const radius = Math.hypot(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]) / 2 || 1;
     this.lightInfo = packFrameUniforms(this.frameData, {
       viewProj: camera.viewProj,
@@ -172,57 +181,91 @@ export class Renderer {
       normalLength: radius * 0.025,
       lineBias: 0.0015,
       viewportHeight: h,
+      shadows,
     });
     const uploaded = this.backend.syncPool(this.pool);
-    const epoch = this.backend.resourceEpoch || 0;
-    if (epoch !== this.gpuEpoch) {
-      this.gpuEpoch = epoch;
-      for (const entry of this.textures.entries.values()) entry.gpu = null;
-    }
     draw.depthPrepass = depthPrepass(draw, w * h);
     this.backend.render(draw, this.frameData, {
       background: env.background,
       textures: this.textures,
       overlayColors: OVERLAY_COLORS,
       cubeRange: this.cubeRange,
+      shadows,
     });
     this.lastDraw = draw;
-    const s = this.stats;
-    s.cpuMs = now() - t0;
-    s.uploadBytes = uploaded + draw.instanceCount * 64;
-    s.totalUploadBytes += uploaded;
-    s.drawCalls = draw.stats.drawCalls;
-    s.triangles = draw.stats.triangles;
-    s.visible = draw.stats.visible;
-    s.instances = draw.stats.instances;
-    s.culled = draw.stats.culled;
-    s.batches = draw.stats.batches;
-    s.lodHistogram = draw.stats.lodHistogram;
-    s.finer = draw.stats.finer || 0;
-    s.depthPrepass = !!draw.depthPrepass;
-    s.refining = draw.stats.refining || 0;
-    s.geometryBytes = this.pool.byteSize;
-    s.instanceBytes = draw.instanceCount * 64;
-    s.textureBytes = this.backend.gpuBytes;
+    this.updateStats(draw, shadows, uploaded, now() - t0);
     return draw;
   }
 
+  /** After the context or device was lost, everything it held has to be made again. */
+  checkResources() {
+    const epoch = this.backend.resourceEpoch || 0;
+    if (epoch === this.gpuEpoch) return;
+    this.gpuEpoch = epoch;
+    this.shadows.reset();
+    for (const entry of this.textures.entries.values()) entry.gpu = null;
+  }
+
+  updateStats(draw, shadows, uploaded, cpuMs) {
+    const { stats } = draw;
+    const redrawn = shadows ? shadows.cascades.filter((c) => c.draw) : [];
+    const instances = redrawn.reduce((n, c) => n + c.draw.instanceCount, draw.instanceCount);
+    Object.assign(this.stats, {
+      cpuMs,
+      uploadBytes: uploaded + instances * 64,
+      totalUploadBytes: this.stats.totalUploadBytes + uploaded,
+      drawCalls: stats.drawCalls + (shadows ? shadows.drawCalls : 0),
+      triangles: stats.triangles,
+      visible: stats.visible,
+      instances: stats.instances,
+      culled: stats.culled,
+      batches: stats.batches,
+      lodHistogram: stats.lodHistogram,
+      finer: stats.finer || 0,
+      depthPrepass: Boolean(draw.depthPrepass),
+      refining: (stats.refining || 0) + (shadows ? shadows.refining : 0),
+      shadowCascades: shadows ? shadows.cascades.length : 0,
+      shadowsDrawn: redrawn.length,
+      geometryBytes: this.pool.byteSize,
+      instanceBytes: draw.instanceCount * 64,
+      textureBytes: this.backend.gpuBytes,
+    });
+  }
+
+  /** The shadow cascades of a frame, or null when no light casts shadows. */
+  buildShadows(camera, view, deviceHeight, lodKey) {
+    return this.shadows.update({
+      scene: this.scene,
+      camera,
+      lodKey,
+      pool: this.pool,
+      meshOf: this.meshOf,
+      size: Math.min(this.options.shadowMapSize, this.backend.maxTextureSize),
+      zeroToOne: this.backend.zeroToOne,
+      viewportHeight: this.lodHeight(view, deviceHeight),
+      options: this.options,
+    });
+  }
+
+  /** Height of the view in the pixels levels of detail are chosen by. */
+  lodHeight(view, deviceHeight) {
+    return this.options.lodPixels === 'device' ? deviceHeight : Math.max(1, Math.round(view.height));
+  }
+
   buildFrame(camera, view, deviceHeight, tessellationBudget = this.options.tessellationBudget) {
-    const lodHeight = this.options.lodPixels === 'device' ? deviceHeight : Math.max(1, Math.round(view.height));
     return this.frames.build({
       scene: this.scene,
       camera,
       pool: this.pool,
       meshOf: this.meshOf,
-      viewportHeight: lodHeight,
+      viewportHeight: this.lodHeight(view, deviceHeight),
       options: { ...this.options, selection: this.selection, tessellationBudget },
     });
   }
 
   /**
-   * Generate and pack (but do not draw) every mesh a view needs, so a later
-   * frame from that view does not stall on tessellation. The upload happens
-   * with the next render. Used to warm up a scroll-driven camera path.
+   * Generate and pack every mesh a view needs, without drawing, so a later frame from there does
+   * not stall. The upload happens with the next render. Warms up a scroll-driven camera path.
    * @param {import('./camera.js').Camera} camera not modified
    * @param {{width:number, height:number, dpr?:number}} view
    */

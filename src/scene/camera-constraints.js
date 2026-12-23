@@ -1,16 +1,11 @@
 // Camera limits and collision for interactive viewers (<controls>).
 //
-// Limits keep the orbit target in a box, the camera within a distance range
-// and between two angles from straight up. Collision stops a moving camera in
-// front of the first surface it would pass through: the move from the last
-// camera position to the new one is ray cast against the scene, and only
-// surfaces whose front side faces the camera block it. So a camera that starts
-// inside an object can still leave it, an orbit target inside a product does
-// not trap the camera, and a camera outside cannot enter. Instances under
-// collide="false" are ignored.
+// Limits keep the orbit target in a box, and the camera within a distance range and
+// between two angles from straight up. Collision ray casts each move and stops the
+// camera at the first surface facing it. So a camera inside an object can leave, but
+// one outside cannot enter. Instances under collide="false" are ignored.
 //
-// Nothing here touches the DOM; OrbitControls calls constrainCamera after
-// every drag, pinch and wheel step.
+// No DOM here; OrbitControls calls constrainCamera after every step.
 
 import { raycast } from './picking.js';
 import { FLAG_NO_COLLIDE } from './flatten.js';

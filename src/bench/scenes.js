@@ -1,9 +1,6 @@
-// Benchmark scene catalogue shared by the Node benchmark (scripts/bench.mjs)
-// and the LAN benchmark (benchmark/).
-//
-// Every scene starts as an ES3D document. The OBJ and glTF versions are
-// exported from the compiled ES3D scene, so all formats describe exactly the
-// same rendered triangles, materials and transforms.
+// Benchmark scenes, shared by scripts/bench.mjs and benchmark/. Every one starts as an
+// ES3D document; OBJ and glTF are exported from the compiled scene, so all hold the
+// same triangles, materials and transforms.
 
 import { parse } from '../format/parse.js';
 import { formatNumber } from '../format/value-format.js';

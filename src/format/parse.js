@@ -93,10 +93,8 @@ function mentionedElement(message) {
 }
 
 /**
- * Human-readable report of diagnostics.
- * Repeated warnings that share a code, the element name in the message, and
- * the same message are shown once, at the first location, with a count.
- * Errors are listed one by one. The diagnostic objects are not changed.
+ * Human-readable report of diagnostics. Repeated warnings with the same code, element and message
+ * are shown once, at the first location, with a count. Errors are listed one by one.
  * @param {object|Array} source a document, a compile result, or a diagnostic list
  * @param {import('./errors.js').LineIndex} [lineIndex]
  */

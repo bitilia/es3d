@@ -111,17 +111,3 @@ export function buildExternalScene(data) {
   scene.version++;
   return { scene, meshOf: (entry) => entry.meshes[0] };
 }
-
-/** Trimmed fixed-point number formatting (used by text exporters). */
-export function fixed(v, digits) {
-  if (!Number.isFinite(v)) return '0';
-  let s = v.toFixed(digits);
-  if (s.indexOf('.') >= 0) {
-    let e = s.length;
-    while (s.charCodeAt(e - 1) === 48) e--;
-    if (s.charCodeAt(e - 1) === 46) e--;
-    s = s.slice(0, e);
-  }
-  if (s === '-0') return '0';
-  return s;
-}

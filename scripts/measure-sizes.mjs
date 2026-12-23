@@ -1,12 +1,9 @@
 #!/usr/bin/env node
-// Measures the file sizes the website quotes and writes them to
-// docs/site/sizes.json. Pages never measure anything themselves: the site
-// plugin writes these numbers into the HTML when a page is served or built
-// (<!--#filesize of="…" -->).
+// Measures the file sizes the website quotes, plain and gzipped (level 9), into
+// docs/site/sizes.json. The site plugin writes them into the pages (<!--#filesize
+// of="…" -->).
 //
-// For each file: its size and its gzipped size (level 9).
-//
-//   npm run sizes              measure and write docs/site/sizes.json
+//   npm run sizes              measure and write
 //   npm run sizes -- --check   exit 1 if sizes.json is out of date (CI)
 //
 // Run it after changing an example, the home page logo or a demo scene.

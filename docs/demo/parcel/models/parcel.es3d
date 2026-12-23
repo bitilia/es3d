@@ -1,6 +1,6 @@
 <!-- The Parcel gift box: the box (box), the lid (box_top), the ribbon round the sides (side_ties), the ribbon and bow on the lid (top_bowtie). Converted from the STEP files in this folder by scripts/make-parcel.mjs (npm run parcel); do not edit by hand. -->
 <es3d version="1" unit="mm">
-  <title>Parcel: the gift box from Shapr3D</title>
+  <title>Parcel gift box</title>
   <defs>
     <group id="box" rotation="-90,0,0">
       <path

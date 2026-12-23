@@ -4,10 +4,9 @@
 const SCROLLER = 'data-scroll-focus';
 
 /**
- * A code block or table wider than the column scrolls sideways, and a
- * keyboard can only scroll what it can focus. Whatever overflows gets a tab
- * stop (a table also gets a name), and loses it when a wider window shows it
- * whole, so short blocks add no tab stops.
+ * A code block or table wider than the column scrolls sideways, and a keyboard can only scroll what
+ * it can focus. What overflows gets a tab stop (a table also a name) and loses it when a wider
+ * window shows it whole.
  */
 function focusableScrollers(root = document) {
   const boxes = root.querySelectorAll('main pre, main .table-wrap');

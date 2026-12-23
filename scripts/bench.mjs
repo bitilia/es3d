@@ -1,30 +1,22 @@
 #!/usr/bin/env node
-// ES3D benchmark (Node): file size and load pipeline of equivalent scenes
-// stored as ES3D (markup, minified, compact), Wavefront OBJ and glTF
-// binary (GLB, with and without EXT_mesh_gpu_instancing).
+// ES3D benchmark (Node): file size and loading of the same scenes as ES3D (markup,
+// minified, compact), OBJ and GLB (with and without GPU instancing).
 //
-// glTF is read twice: by this project's importer (src/io/gltf.js, small and
-// fast because it only needs what ES3D exports) and by three.js's
-// GLTFLoader, the loader most web pages use, so that ES3D is compared with
-// glTF as it is actually consumed and not only with our own reading of it.
-// "ES3D (cached)" is a repeat load: the meshes come from the persistent
-// geometry cache (src/cache/), here a store on disk; the browser benchmark
-// measures the same with IndexedDB.
+// glTF is read by this project's small importer and by three.js's GLTFLoader, which
+// most pages use. "ES3D (cached)" is a repeat load with the meshes from the geometry
+// cache, here on disk.
 //
-//   npm run bench                               all scenes, meshes exported at LOD 0
+//   npm run bench                               all scenes, meshes at LOD 0
 //   npm run bench -- --scenes forest,scan       a subset
 //   npm run bench -- --lod 1                    export OBJ/GLB at a coarser LOD
 //   npm run bench -- --quick                    fewer repetitions
 //   npm run bench -- --out dir | --no-write     where results go
-//   npm run bench -- --no-wasm                  the reader without its WebAssembly kernels
-//   npm run bench -- --from docs/benchmark-results.json   rewrite the .md from saved results, measuring nothing
+//   npm run bench -- --no-wasm                  without the WebAssembly kernels
+//   npm run bench -- --from docs/benchmark-results.json   rewrite the .md only
 //
-// Every scene starts as an ES3D document; OBJ and GLB are exported from the
-// compiled scene, so all formats contain the same triangles. Load times are
-// medians of repeated runs after a warm-up run ("ready" = everything needed
-// for the GPU upload exists in memory: for ES3D that includes generating the
-// level-0 meshes). Drawing is measured on real devices
-// (docs/benchmark-devices.md).
+// OBJ and GLB are exported from the compiled scene, so all formats hold the same
+// triangles. Times are medians after a warm-up; "ready" means everything for the GPU
+// upload is in memory. Drawing is measured on devices (docs/benchmark-devices.md).
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -196,10 +188,9 @@ async function measureAsync(fn, opts) {
 }
 
 /**
- * ES3D against glTF read by three.js in alternating rounds, garbage
- * collected before every load, so that a machine whose speed drifts (a
- * shared or thermally limited one) slows both alike: the median of the
- * per-round ratios, and each side's median ready time.
+ * ES3D against glTF read by three.js in alternating rounds, with garbage collected before every
+ * load, so a machine whose speed drifts slows both alike. Gives the median ratio per round, and
+ * each side's median ready time.
  */
 async function versusThree(source, lod, loader, bytes, opts) {
   const es3d = () => loadES3D(source, lod).ready;
@@ -232,10 +223,8 @@ async function versusThree(source, lod, loader, bytes, opts) {
 }
 
 /**
- * A geometry store in files: what the browser's IndexedDB is for the cached
- * ES3D load. Read synchronously, one read for the whole record (Node's
- * asynchronous readFile reads in chunks on another thread and costs several
- * times as much for a record this size).
+ * A geometry store in files, standing in for the browser's IndexedDB. Read synchronously: Node's
+ * readFile reads in chunks on another thread and costs several times as much.
  */
 function fileStore(dir) {
   fs.mkdirSync(dir, { recursive: true });

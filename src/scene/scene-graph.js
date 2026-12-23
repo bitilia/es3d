@@ -1,10 +1,7 @@
-// Scene graph construction: validated AST -> SceneNode tree.
-//
-// Every renderable element becomes one SceneNode with its static local matrix
-// pre-computed. Nodes are memoised per element, so a definition referenced by
-// a thousand <use> elements exists once in memory: instancing is resolved by
-// traversal, not by copying subtrees. Materials are collected into a table,
-// geometry descriptors are interned in the geometry cache (lazy tessellation).
+// Scene graph construction: validated AST -> SceneNode tree, one node per renderable
+// element with its local matrix. A definition used a thousand times exists once:
+// instancing is resolved by walking, not copying. Materials go into a table, geometry
+// descriptors into the geometry cache.
 
 import * as mat4 from '../math/mat4.js';
 import { valueOf, elementSpec } from '../format/schema.js';
@@ -62,6 +59,98 @@ function isIdentity(m) {
   return mat4.isIdentity(m, 1e-15);
 }
 
+/** Elements that become a group node; the others are named after their node kind. */
+const GROUPS = new Set(['es3d', 'scene', 'group']);
+const NAMED_KINDS = new Set(['use', 'repeat', 'scatter', 'lod', 'light', 'camera']);
+/** Document-wide elements: read by collect(), never part of the tree. */
+const DOCUMENT_WIDE = new Set(['material', 'environment', 'controls']);
+const ROOT_ONLY = new Set(['defs', 'title', 'desc']);
+
+/** The kind of SceneNode an element becomes, or null when it renders nothing. */
+function kindOf(el) {
+  if (el.unknown || !elementSpec(el.name)) return null;
+  if (GROUPS.has(el.name)) return 'group';
+  if (NAMED_KINDS.has(el.name)) return el.name;
+  return hasGeometry(el.name) ? 'shape' : null;
+}
+
+/** Whether a child element is skipped when the tree is built. */
+function outsideTree(parentName, name) {
+  if (DOCUMENT_WIDE.has(name)) return true;
+  return parentName === 'es3d' && ROOT_ONLY.has(name);
+}
+
+/** The attribute values that animations start from. */
+function baseValues(el, kind, v) {
+  const position = valueOf(el, 'position') || [0, 0, 0];
+  const base = {
+    position,
+    rotation: valueOf(el, 'rotation') || [0, 0, 0],
+    scale: valueOf(el, 'scale') || [1, 1, 1],
+  };
+  if (kind === 'camera') {
+    // a camera without a target looks down -Z: start a target animation from there
+    base.target = v.target || [position[0], position[1], position[2] - 1];
+    base.fov = [valueOf(el, 'fov')];
+  }
+  return base;
+}
+
+function scatterParams(el, v) {
+  return {
+    grid: v.grid || null,
+    count: v.grid ? v.grid[0] * v.grid[1] : v.count || 0,
+    spacing: valueOf(el, 'spacing'),
+    area: v.area || null,
+    radius: v.radius || null,
+    seed: valueOf(el, 'seed'),
+    jitter: valueOf(el, 'jitter'),
+    randomScale: v.randomScale || null,
+    randomRotation: v.randomRotation || null,
+    randomMaterial: v.randomMaterial || null,
+  };
+}
+
+function lightParams(el, v) {
+  let transform = null;
+  if (v.transform) {
+    transform = mat4.createF64();
+    transform.set(v.transform.matrix);
+  }
+  return {
+    type: v.type,
+    color: valueOf(el, 'color'),
+    intensity: valueOf(el, 'intensity'),
+    position: valueOf(el, 'position'),
+    rotation: v.rotation || null,
+    direction: v.direction || null,
+    target: v.target || null,
+    range: valueOf(el, 'range'),
+    angle: valueOf(el, 'angle'),
+    penumbra: valueOf(el, 'penumbra'),
+    groundColor: valueOf(el, 'groundColor'),
+    transform,
+  };
+}
+
+function cameraParams(el, v, number) {
+  return {
+    type: valueOf(el, 'type'),
+    position: valueOf(el, 'position'),
+    target: v.target || null,
+    rotation: v.rotation || null,
+    up: valueOf(el, 'up'),
+    fov: valueOf(el, 'fov'),
+    height: valueOf(el, 'height'),
+    near: v.near || null,
+    far: v.far || null,
+    aspect: valueOf(el, 'aspect'),
+    fit: valueOf(el, 'fit'),
+    transform: v.transform ? v.transform.matrix : null,
+    name: v.name || v.id || `camera ${number}`,
+  };
+}
+
 /**
  * @param {import('../format/ast.js').Document} doc validated document
  * @param {import('../geometry/geometry-cache.js').GeometryCache} cache
@@ -110,6 +199,62 @@ export function buildSceneGraph(doc, cache, opts = {}) {
 
   cache.beginBuild(opts.owner);
 
+  const describe = (node, el) => {
+    stats.shapes++;
+    let desc = null;
+    try {
+      desc = describeShape(el, {});
+    } catch (err) {
+      report(el, 'error', 'E_GEOMETRY', `Cannot describe <${el.name}>: ${err.message}`, 'geometry');
+    }
+    if (desc) {
+      node.geometry = cache.acquire(desc, el);
+      node.unit = desc.unit && !isIdentity(desc.unit) ? desc.unit : null;
+    } else if (!diagnostics.some((d) => d.element === el)) {
+      report(el, 'error', 'E_GEOMETRY', `<${el.name}> has no usable geometry source.`, 'geometry');
+    }
+  };
+
+  const addAnimation = (node, el) => {
+    if (el.unknown || !el.values || !el.values.attr) return;
+    const a = animationFromElement(el, node.base);
+    node.anims.push(a);
+    animation[a.timeline === 'scroll' ? 'scroll' : 'time'] = true;
+  };
+
+  /** What only one kind of node has: geometry, a use's target, placement and light or camera parameters. */
+  const specialize = (node, el, v, depth) => {
+    switch (node.kind) {
+      case 'shape':
+        describe(node, el);
+        break;
+      case 'use':
+        stats.uses++;
+        if (el.target && !el.circular) node.target = nodeFor(el.target, depth + 1);
+        break;
+      case 'repeat':
+        node.count = v.count || 0;
+        node.step = v.step ? v.step.matrix : mat4.createF64();
+        break;
+      case 'scatter':
+        node.params = scatterParams(el, v);
+        break;
+      case 'lod':
+        node.params = { distances: v.distances || [] };
+        break;
+      case 'light':
+        stats.lights++;
+        node.params = lightParams(el, v);
+        break;
+      case 'camera':
+        stats.cameras++;
+        node.params = cameraParams(el, v, stats.cameras);
+        break;
+      default:
+        break;
+    }
+  };
+
   const nodeFor = (el, depth = 0) => {
     if (memo.has(el)) return memo.get(el);
     if (depth > MAX_DEPTH) {
@@ -117,21 +262,8 @@ export function buildSceneGraph(doc, cache, opts = {}) {
       memo.set(el, null);
       return null;
     }
-    if (el.unknown || !elementSpec(el.name)) {
-      memo.set(el, null);
-      return null;
-    }
-    const name = el.name;
-    let kind;
-    if (name === 'es3d' || name === 'v3d' || name === 'scene' || name === 'group') kind = 'group';
-    else if (name === 'use') kind = 'use';
-    else if (name === 'repeat') kind = 'repeat';
-    else if (name === 'scatter') kind = 'scatter';
-    else if (name === 'lod') kind = 'lod';
-    else if (name === 'light') kind = 'light';
-    else if (name === 'camera') kind = 'camera';
-    else if (hasGeometry(name)) kind = 'shape';
-    else {
+    const kind = kindOf(el);
+    if (!kind) {
       memo.set(el, null);
       return null;
     }
@@ -148,123 +280,22 @@ export function buildSceneGraph(doc, cache, opts = {}) {
     node.collide = v.collide !== false;
     node.material = v.material !== undefined ? v.material : null;
     node.color = v.color !== undefined ? v.color : null;
-    const position = valueOf(el, 'position') || [0, 0, 0];
-    node.base = {
-      position,
-      rotation: valueOf(el, 'rotation') || [0, 0, 0],
-      scale: valueOf(el, 'scale') || [1, 1, 1],
-    };
-    if (kind === 'camera') {
-      // a camera without a target looks down -Z: start a target animation from there
-      node.base.target = v.target || [position[0], position[1], position[2] - 1];
-      node.base.fov = [valueOf(el, 'fov')];
-    }
+    node.base = baseValues(el, kind, v);
 
     for (const c of el.children) {
       if (c.type !== 'element') continue;
       if (c.name === 'animate') {
-        if (!c.unknown && c.values && c.values.attr) {
-          const a = animationFromElement(c, node.base);
-          node.anims.push(a);
-          animation[a.timeline === 'scroll' ? 'scroll' : 'time'] = true;
-        }
+        addAnimation(node, c);
         continue;
       }
-      if (name === 'es3d' || name === 'v3d') {
-        if (c.name === 'defs' || c.name === 'title' || c.name === 'desc' || c.name === 'environment' || c.name === 'material') continue;
-      }
-      if (c.name === 'material' || c.name === 'environment' || c.name === 'controls') continue;
+      if (outsideTree(el.name, c.name)) continue;
       const child = nodeFor(c, depth + 1);
       if (child) {
         child.parent = node;
         node.children.push(child);
       }
     }
-
-    switch (kind) {
-      case 'shape': {
-        stats.shapes++;
-        let desc = null;
-        try {
-          desc = describeShape(el, {});
-        } catch (err) {
-          report(el, 'error', 'E_GEOMETRY', `Cannot describe <${name}>: ${err.message}`, 'geometry');
-        }
-        if (desc) {
-          node.geometry = cache.acquire(desc, el);
-          node.unit = desc.unit && !isIdentity(desc.unit) ? desc.unit : null;
-        } else if (!diagnostics.some((d) => d.element === el)) {
-          report(el, 'error', 'E_GEOMETRY', `<${name}> has no usable geometry source.`, 'geometry');
-        }
-        break;
-      }
-      case 'use':
-        stats.uses++;
-        if (el.target && !el.circular) node.target = nodeFor(el.target, depth + 1);
-        break;
-      case 'repeat':
-        node.count = v.count || 0;
-        node.step = v.step ? v.step.matrix : mat4.createF64();
-        break;
-      case 'scatter':
-        node.params = {
-          grid: v.grid || null,
-          count: v.grid ? v.grid[0] * v.grid[1] : v.count || 0,
-          spacing: valueOf(el, 'spacing'),
-          area: v.area || null,
-          radius: v.radius || null,
-          seed: valueOf(el, 'seed'),
-          jitter: valueOf(el, 'jitter'),
-          randomScale: v.randomScale || null,
-          randomRotation: v.randomRotation || null,
-          randomMaterial: v.randomMaterial || null,
-        };
-        break;
-      case 'lod':
-        node.params = { distances: v.distances || [] };
-        break;
-      case 'light': {
-        stats.lights++;
-        const m = mat4.createF64();
-        if (v.transform) m.set(v.transform.matrix);
-        node.params = {
-          type: v.type,
-          color: valueOf(el, 'color'),
-          intensity: valueOf(el, 'intensity'),
-          position: valueOf(el, 'position'),
-          rotation: v.rotation || null,
-          direction: v.direction || null,
-          target: v.target || null,
-          range: valueOf(el, 'range'),
-          angle: valueOf(el, 'angle'),
-          penumbra: valueOf(el, 'penumbra'),
-          groundColor: valueOf(el, 'groundColor'),
-          transform: v.transform ? m : null,
-        };
-        break;
-      }
-      case 'camera': {
-        stats.cameras++;
-        node.params = {
-          type: valueOf(el, 'type'),
-          position: valueOf(el, 'position'),
-          target: v.target || null,
-          rotation: v.rotation || null,
-          up: valueOf(el, 'up'),
-          fov: valueOf(el, 'fov'),
-          height: valueOf(el, 'height'),
-          near: v.near || null,
-          far: v.far || null,
-          aspect: valueOf(el, 'aspect'),
-          fit: valueOf(el, 'fit'),
-          transform: v.transform ? v.transform.matrix : null,
-          name: v.name || v.id || `camera ${stats.cameras}`,
-        };
-        break;
-      }
-      default:
-        break;
-    }
+    specialize(node, el, v, depth);
     return node;
   };
 

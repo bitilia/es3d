@@ -28,3 +28,25 @@ test('touch-action follows enabled however it is set', () => {
   controls.configure({ mode: 'fixed' }, { ignoreMode: true });
   assert.equal(el.style.touchAction, 'none');
 });
+
+test('disconnect() takes every listener off, connect() puts them back', () => {
+  const el = new EventTarget();
+  el.style = {};
+  const heard = [];
+  const controls = new OrbitControls(el, {});
+  controls.pointerDown = () => heard.push('down');
+  controls.wheel = () => heard.push('wheel');
+  const send = () => {
+    el.dispatchEvent(new Event('pointerdown'));
+    el.dispatchEvent(new Event('wheel'));
+    return heard.splice(0);
+  };
+  assert.deepEqual(send(), ['down', 'wheel']);
+  controls.disconnect();
+  assert.deepEqual(send(), []);
+  controls.connect();
+  controls.connect(); // again changes nothing
+  assert.deepEqual(send(), ['down', 'wheel']);
+  controls.dispose();
+  assert.deepEqual(send(), []);
+});

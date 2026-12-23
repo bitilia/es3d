@@ -1,7 +1,6 @@
-// Mouse / touch camera controls: orbit (left drag), pan (right or middle drag,
-// or shift + left drag), zoom (wheel or pinch). Works for perspective and
-// orthographic cameras. A document's <controls> element (scene.controls) can
-// limit them and make the camera collide with the scene: see configure().
+// Mouse and touch camera controls: orbit (left drag), pan (right or middle drag, or
+// shift), zoom (wheel or pinch), for perspective and orthographic cameras. A document's
+// <controls> can limit them: see configure().
 
 import { constrainCamera } from '../scene/camera-constraints.js';
 
@@ -30,24 +29,36 @@ export class OrbitControls {
     this.last = null;
     this.pinch = null;
 
-    this._down = (e) => this.pointerDown(e);
-    this._move = (e) => this.pointerMove(e);
-    this._up = (e) => this.pointerUp(e);
-    this._wheel = (e) => this.wheel(e);
-    this._ctx = (e) => e.preventDefault();
-    this._dbl = (e) => {
-      if (this.onDoubleClick) {
-        const r = this.el.getBoundingClientRect();
-        this.onDoubleClick(e.clientX - r.left, e.clientY - r.top, e);
-      }
-    };
-    element.addEventListener('pointerdown', this._down);
-    element.addEventListener('pointermove', this._move);
-    element.addEventListener('pointerup', this._up);
-    element.addEventListener('pointercancel', this._up);
-    element.addEventListener('wheel', this._wheel, { passive: false });
-    element.addEventListener('contextmenu', this._ctx);
-    element.addEventListener('dblclick', this._dbl);
+    const up = (e) => this.pointerUp(e);
+    this.listeners = [
+      ['pointerdown', (e) => this.pointerDown(e)],
+      ['pointermove', (e) => this.pointerMove(e)],
+      ['pointerup', up],
+      ['pointercancel', up],
+      ['wheel', (e) => this.wheel(e), { passive: false }],
+      ['contextmenu', (e) => e.preventDefault()],
+      ['dblclick', (e) => this.doubleClick(e)],
+    ];
+    this.connect();
+  }
+
+  /** Listen on the element again after disconnect(). Controls start connected. */
+  connect() {
+    for (const [type, listener, options] of this.listeners) this.el.addEventListener(type, listener, options);
+  }
+
+  /**
+   * Stop listening. A page that only scrolls over the canvas does this, because
+   * the wheel listener makes every scroll wait for the main thread.
+   */
+  disconnect() {
+    for (const [type, listener] of this.listeners) this.el.removeEventListener(type, listener);
+  }
+
+  doubleClick(e) {
+    if (!this.onDoubleClick) return;
+    const r = this.el.getBoundingClientRect();
+    this.onDoubleClick(e.clientX - r.left, e.clientY - r.top, e);
   }
 
   /** Whether dragging moves the camera. Every assignment, from configure() or from
@@ -63,14 +74,7 @@ export class OrbitControls {
   }
 
   dispose() {
-    const el = this.el;
-    el.removeEventListener('pointerdown', this._down);
-    el.removeEventListener('pointermove', this._move);
-    el.removeEventListener('pointerup', this._up);
-    el.removeEventListener('pointercancel', this._up);
-    el.removeEventListener('wheel', this._wheel);
-    el.removeEventListener('contextmenu', this._ctx);
-    el.removeEventListener('dblclick', this._dbl);
+    this.disconnect();
   }
 
   /**

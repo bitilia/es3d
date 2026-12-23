@@ -1,11 +1,7 @@
-// Tessellation of the analytic primitives.
-//
-// Generators work in a canonical space (unit sphere, unit-radius cylinder of
-// height 1, unit cube ...). Element parameters that are pure scale factors
-// (radius, size, height) are moved into the instance transform, so every
-// sphere in a document shares one tessellated mesh per level of detail. Only
-// shape-defining ratios (cone taper, torus tube ratio and so on) create new meshes.
-// All triangles are counter-clockwise when seen from outside.
+// Tessellation of the analytic primitives, in a canonical space (unit sphere, unit cube
+// ...). Pure scale factors (radius, size, height) go into the instance transform, so
+// all spheres share one mesh per level. Only ratios (cone taper, torus tube) make new
+// meshes. Triangles are counter-clockwise from outside.
 
 import { Mesh, MeshBuilder } from './mesh.js';
 import { primitivesWasm } from '../wasm/kernels.js';

@@ -1,31 +1,18 @@
-// Persistent geometry cache: the meshes a document's shapes produced, kept
-// between page loads so that a repeat visit reads them instead of
-// tessellating again.
+// Persistent geometry cache: a document's meshes, kept between page loads.
 //
-// - One record per document (one read on load), in ES3D's own binary layout
-//   (mesh-bundle.js), named by content: one SHA-256 over every cached shape's
-//   identity (its parameters and the full text of its path or point data),
-//   the generator revision, the quality setting and what the engine's Math
-//   functions return, which the generators use. Change any of them and the
-//   name changes; nothing is ever invalidated by date. Web Crypto computes
-//   the digest where the page has it, sha256.js where it does not.
-// - Stored in IndexedDB, which pages served over plain http (a local
-//   network) have too, unlike Cache Storage and crypto.subtle. A store is
-//   only a get/put interface, so other places work as well (memoryStore,
-//   or a file store in Node).
-// - Bounded: least recently used records go first once the store holds more
-//   than `maxBytes` or `maxRecords`; records of another generator revision go
-//   before anything else.
-// - Advisory: a missing, unreadable, slow or invalid record means the meshes
-//   are generated as before. Nothing it stores changes what is drawn: the
-//   restored meshes are bit-identical to the ones generation would produce.
+// - One record per document (mesh-bundle.js), named by a SHA-256 of what made
+//   it: every shape's parameters and path text, the generator revision, the
+//   quality, and what this engine's Math functions return. Nothing expires by
+//   date; a change gives another name.
+// - Kept in IndexedDB, which plain http pages have too. A store is only get and
+//   put, so memory or files work as well.
+// - Bounded: records of another generator revision go first, then the least
+//   recently used.
+// - Advisory: without a usable record the meshes are generated, bit-identical.
 //
-// Authored <mesh> data is not cached: hashing it costs about what computing
-// its normals does.
-//
-// A stage that shows fragments keeps one record per owner (the host document
-// and each fragment, GeometryCache.owned), named by that owner's entries
-// alone, so a tile's meshes are found again whatever else is on screen.
+// Authored <mesh> data is not cached: hashing it costs what computing its normals does.
+// With fragments there is one record per owner (GeometryCache.owned), so a tile's
+// meshes are found whatever else is on screen.
 
 import { sha256 } from './sha256.js';
 import { encodeBundle, decodeBundle } from './mesh-bundle.js';
@@ -42,9 +29,8 @@ const now = () => (typeof performance !== 'undefined' ? performance.now() : Date
 let fingerprint = null;
 
 /**
- * What this engine's Math functions return for a fixed set of arguments
- * (bytes). IEEE 754 does not pin them down, and the generators use them, so
- * meshes made by one engine are only reused by an engine that agrees.
+ * What this engine's Math functions return for fixed arguments (bytes). The generators use them and
+ * IEEE 754 does not pin them down, so meshes are reused only by an engine that agrees.
  */
 export function mathFingerprint() {
   if (fingerprint) return fingerprint;
@@ -207,14 +193,9 @@ export async function saveGeometry(cache, store, opts = {}) {
 }
 
 /**
- * For pages: keep a geometry cache and a store in step. Call restore() after
- * compile() and changed() after drawing; meshes generated since the last save
- * are saved once nothing new has been generated for `delay` ms and the page
- * is idle.
- *
- * changed(cache, {owner, entries}) keeps one record per owner of a shared
- * cache (the stage's host document and each fragment); every owner changed
- * since the last save is saved then.
+ * For pages: keep a geometry cache and a store in step. Call restore() after compile() and
+ * changed() after drawing. New meshes are saved once none has been generated for `delay` ms and the
+ * page is idle. changed(cache, {owner, entries}) keeps one record per owner of a shared cache.
  * @param {object|Promise<object>|null} store null: both calls do nothing
  * @param {{delay?: number}} [opts]
  */
@@ -416,10 +397,9 @@ export async function indexedDBStore(opts = {}) {
 }
 
 /**
- * The best store this environment offers (IndexedDB), or null. Open it early,
- * in parallel with fetching the document; restoreGeometry() takes the promise.
- * `persist: true` also asks the browser not to evict the origin's storage
- * under pressure (navigator.storage.persist(); browsers may ask the user).
+ * The best store here (IndexedDB), or null. Open it early, while the document is fetched;
+ * restoreGeometry() takes the promise. `persist: true` also asks the browser not to evict the
+ * origin's storage, for which it may ask the user.
  */
 export async function openGeometryStore(opts = {}) {
   const store = await indexedDBStore(opts).catch(() => null);

@@ -2,6 +2,7 @@
 // typed widgets; edits are turned into minimal source text edits by the app.
 
 import { h, clear, formatCount } from './dom.js';
+import { iconButton } from './icons.js';
 import { elementSpec, valueOf, CONTAINERS } from '../format/schema.js';
 import { colorToHex } from '../format/colors.js';
 import { formatAttrValue } from '../format/serializer.js';
@@ -56,10 +57,17 @@ export class Inspector {
     clear(this.container);
     if (!el) return this.empty('Select an element in the scene tree or click an object in the viewport.');
     const spec = elementSpec(el.name);
-    const header = h(
+    const parts = [this.header(el), spec && h('p', { class: 'insp-desc' }, spec.desc), ...this.facts(el, info)];
+    if (spec) parts.push(this.attributes(doc, el, spec, info.diagnostics || []), this.addAttribute(el, spec), this.addChild(el, spec));
+    this.container.append(...parts.filter(Boolean));
+  }
+
+  header(el) {
+    const id = el.values && el.values.id;
+    return h(
       'div',
       { class: 'insp-head' },
-      h('div', { class: 'insp-title' }, h('code', {}, `<${el.name}>`), el.values && el.values.id !== undefined ? h('span', { class: 'insp-id' }, '#' + el.values.id) : null, h('span', { class: 'insp-summary' }, summarize(el))),
+      h('div', { class: 'insp-title' }, h('code', {}, `<${el.name}>`), id !== undefined ? h('span', { class: 'insp-id' }, '#' + id) : null, h('span', { class: 'insp-summary' }, summarize(el))),
       h(
         'div',
         { class: 'insp-actions' },
@@ -67,58 +75,58 @@ export class Inspector {
         el.parent ? h('button', { class: 'small danger', title: 'Delete this element', onclick: () => this.h.onDelete && this.h.onDelete(el) }, 'Delete') : null,
       ),
     );
-    this.container.append(header);
-    if (spec) this.container.append(h('p', { class: 'insp-desc' }, spec.desc));
-    if (info.instances !== undefined) {
-      this.container.append(h('div', { class: 'insp-meta' }, `${formatCount(info.instances)} rendered instance${info.instances === 1 ? '' : 's'}`));
-    }
-    if (info.geometry) {
-      const g = info.geometry;
-      this.container.append(
-        h('div', { class: 'insp-meta' }, `Geometry: ${formatCount(g.triangles)} triangles at full detail, ${g.lods} level${g.lods === 1 ? '' : 's'} of detail${g.shared > 1 ? `, shared by ${formatCount(g.shared)} instances` : ''}`),
-      );
-    }
+  }
+
+  /** Lines about how the element is drawn. */
+  facts(el, { instances, geometry: g }) {
+    const lines = [];
+    const add = (...content) => lines.push(h('div', { class: 'insp-meta' }, ...content));
+    if (instances !== undefined) add(`${formatCount(instances)} rendered instance${instances === 1 ? '' : 's'}`);
+    if (g) add(`Geometry: ${formatCount(g.triangles)} triangles at full detail, ${g.lods} level${g.lods === 1 ? '' : 's'} of detail${g.shared > 1 ? `, shared by ${formatCount(g.shared)} instances` : ''}`);
     if (el.name === 'use' && el.target) {
-      this.container.append(
-        h('div', { class: 'insp-meta' }, 'Instance of ', h('a', { href: '#', onclick: (e) => (e.preventDefault(), this.h.onSelect && this.h.onSelect(el.target.uid)) }, `#${el.values.ref} <${el.target.name}>`)),
-      );
+      const select = (e) => {
+        e.preventDefault();
+        if (this.h.onSelect) this.h.onSelect(el.target.uid);
+      };
+      add('Instance of ', h('a', { href: '#', onclick: select }, `#${el.values.ref} <${el.target.name}>`));
     }
-    const diagByAttr = new Map();
-    for (const d of info.diagnostics || []) {
-      for (const [k, a] of Object.entries(el.attrIndex || {})) {
-        if (a && d.offset >= a.nameStart && d.offset <= a.valueEnd + 1) diagByAttr.set(k, d);
-      }
-    }
-    if (!spec) return;
+    return lines;
+  }
+
+  attributes(doc, el, spec, diagnostics) {
+    const index = el.attrIndex || {};
     const table = h('div', { class: 'insp-attrs' });
-    const present = Object.keys(el.attrIndex || {});
-    for (const name of present) table.append(this.row(doc, el, name, spec.attrs[name], diagByAttr.get(name)));
+    for (const [name, a] of Object.entries(index)) {
+      const diag = diagnostics.findLast((d) => a && d.offset >= a.nameStart && d.offset <= a.valueEnd + 1);
+      table.append(this.row(doc, el, name, spec.attrs[name], diag));
+    }
+    const known = Object.values(index);
     for (const a of el.attrs) {
-      if (!Object.values(el.attrIndex || {}).includes(a)) {
-        table.append(h('div', { class: 'insp-row bad' }, h('label', {}, a.name), h('span', { class: 'insp-error' }, 'unknown attribute')));
-      }
+      if (!known.includes(a)) table.append(h('div', { class: 'insp-row bad' }, h('label', {}, a.name), h('span', { class: 'insp-error' }, 'unknown attribute')));
     }
     if (el.text !== null && el.text !== undefined && spec.children === 'text') {
       table.append(h('div', { class: 'insp-row' }, h('label', {}, 'text'), h('span', { class: 'insp-text' }, el.text.trim())));
     }
-    this.container.append(table);
+    return table;
+  }
 
-    const missing = Object.keys(spec.attrs).filter((k) => !present.includes(k));
-    if (missing.length) {
-      const sel = h('select', { class: 'small' }, h('option', { value: '' }, 'Add attribute…'), ...missing.map((k) => h('option', { value: k, title: spec.attrs[k].desc }, k)));
-      sel.addEventListener('change', () => {
-        const k = sel.value;
-        if (!k) return;
-        this.h.onEdit && this.h.onEdit(el, k, defaultRaw(el.name, k, spec.attrs[k]));
-      });
-      this.container.append(h('div', { class: 'insp-add' }, sel));
-    }
+  addAttribute(el, spec) {
+    const missing = Object.keys(spec.attrs).filter((k) => !Object.hasOwn(el.attrIndex || {}, k));
+    if (!missing.length) return null;
+    const sel = h('select', { class: 'small' }, h('option', { value: '' }, 'Add attribute…'), ...missing.map((k) => h('option', { value: k, title: spec.attrs[k].desc }, k)));
+    sel.addEventListener('change', () => {
+      const k = sel.value;
+      if (k && this.h.onEdit) this.h.onEdit(el, k, defaultRaw(el.name, k, spec.attrs[k]));
+    });
+    return h('div', { class: 'insp-add' }, sel);
+  }
+
+  addChild(el, spec) {
     const canHold = Array.isArray(spec.children) && (CONTAINERS.includes(el.name) || ['scene', 'es3d', 'defs'].includes(el.name));
-    if (canHold) {
-      const sel = h('select', { class: 'small' }, h('option', { value: '' }, 'Add child…'), ...Object.keys(SNIPPETS).map((k) => h('option', { value: k }, k)));
-      sel.addEventListener('change', () => sel.value && this.h.onAddChild && this.h.onAddChild(el, sel.value));
-      this.container.append(h('div', { class: 'insp-add' }, sel));
-    }
+    if (!canHold) return null;
+    const sel = h('select', { class: 'small' }, h('option', { value: '' }, 'Add child…'), ...Object.keys(SNIPPETS).map((k) => h('option', { value: k }, k)));
+    sel.addEventListener('change', () => sel.value && this.h.onAddChild && this.h.onAddChild(el, sel.value));
+    return h('div', { class: 'insp-add' }, sel);
   }
 
   row(doc, el, name, aspec, diag) {
@@ -171,7 +179,7 @@ export class Inspector {
       });
     }
     const label = h('label', { title: aspec ? aspec.desc : '' }, name, a && a.name !== name ? h('span', { class: 'insp-alias' }, ` (${a.name})`) : null);
-    const remove = h('button', { class: 'icon', title: `Remove ${name}`, onclick: () => this.h.onRemove && this.h.onRemove(el, name) }, '×');
+    const remove = iconButton('close', `Remove ${name}`, () => this.h.onRemove && this.h.onRemove(el, name));
     const row = h('div', { class: 'insp-row' + (diag ? ' bad' : '') }, label, input, remove);
     if (diag) row.append(h('div', { class: 'insp-error' }, diag.message));
     if (aspec && aspec.default !== undefined && el.values && el.values[name] !== undefined) {

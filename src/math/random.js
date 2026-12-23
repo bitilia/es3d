@@ -1,9 +1,6 @@
-// Deterministic pseudo random numbers.
-//
-// ES3D procedural elements (<scatter>) must produce the same result in every
-// implementation, so the generator is part of the format specification:
-// mulberry32 seeded with the 32-bit unsigned integer `seed`, returning floats in
-// [0, 1) as (state >>> 0) / 2^32 exactly as implemented below.
+// Deterministic pseudo random numbers. <scatter> must give the same result everywhere,
+// so the generator is part of the specification: mulberry32 seeded with the unsigned
+// 32-bit `seed`, returning (state >>> 0) / 2^32 in [0, 1).
 
 export function mulberry32(seed) {
   let a = seed >>> 0;

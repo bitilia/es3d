@@ -34,7 +34,8 @@ test('SVG shapes become extrusions with materials, flipped to y up and centred',
 
 test('SVG transforms: similarity transforms keep arcs, skews turn them into curves', () => {
   const t = parseSvgTransform('translate(10,20) rotate(90) scale(2)');
-  const [x, y] = [t[0] * 1 + t[2] * 0 + t[4], t[1] * 1 + t[3] * 0 + t[5]];
+  const apply = ([a, b, c, d, e, f], px, py) => [a * px + c * py + e, b * px + d * py + f];
+  const [x, y] = apply(t, 1, 0);
   assert.ok(Math.abs(x - 10) < 1e-12 && Math.abs(y - 22) < 1e-12);
   assert.equal(parseSvgTransform('rotate(30'), null);
   const similar = svgToES3D(svg('<circle cx="50" cy="50" r="40" transform="rotate(30 50 50)"/>'));

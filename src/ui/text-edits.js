@@ -1,9 +1,6 @@
-// Lossless source edits for the inspector and the scene tree.
-//
-// Instead of re-serializing the whole document after a change (which would
-// reformat the user's text and drop their layout), edits are computed against
-// the attribute and element ranges recorded by the parsers and applied as
-// minimal text replacements. Works for both the markup and compact syntaxes.
+// Lossless source edits for the inspector and the scene tree: the smallest text
+// replacement, from the ranges the parsers recorded, so the user's layout stays. Works
+// for markup and compact syntax.
 
 import { attrSpec } from '../format/schema.js';
 

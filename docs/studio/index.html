@@ -3,97 +3,209 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>ES3D Studio</title>
-    <meta name="description" content="ES3D Studio: edit an ES3D scene and see it render in the browser, with WebGPU or WebGL2. No plugin." />
+    <meta name="description" content="ES3D Studio: write a 3D scene as text or build it from points and shapes, with the result beside it. Opens and saves ES3D, glTF, OBJ, STL, STEP and more, in the browser." />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../site/app.css" />
   </head>
-  <body>
+  <body data-mode="code">
     <header class="topbar">
       <h1 class="visually-hidden">ES3D Studio</h1>
-      <a class="brand" href="../" title="ES3D home page"><img class="wordmark" src="../favicon.svg" alt="ES3D" width="72" height="22"><span class="tag">Studio</span></a>
-      <div class="file"><span id="file-name">untitled.es3d</span><span id="syntax-label" class="pill"></span></div>
-      <nav class="toolbar">
-        <select id="examples" title="Load an example scene" aria-label="Example scene"></select>
-        <button id="btn-open" title="Open .es3d, .svg, .obj, .stl, .step, .gltf, .glb, .x3d, .x3dv, .usda or .scad (or drop a file anywhere)">Open…</button>
-        <input type="file" id="file-input" accept=".es3d,.svg,.svgz,.obj,.stl,.step,.stp,.p21,.gltf,.glb,.json,.gz,.x3d,.x3dv,.usda,.scad" hidden />
-        <button id="btn-format" title="Pretty-print the document">Format</button>
-        <button id="btn-convert" title="Convert between markup and compact syntax">To compact</button>
-        <button id="btn-optimize" title="Deduplicate, extract repeated parts, detect patterns">Optimise</button>
-        <div class="menu-wrap">
-          <button id="btn-export" title="Export">Export ▾</button>
-          <div id="export-menu" class="menu">
-            <button data-export="source">Save source (.es3d)</button>
-            <button data-export="xml-pretty">ES3D markup, formatted</button>
-            <button data-export="xml-min">ES3D markup, minified</button>
-            <button data-export="compact-pretty">ES3D compact syntax</button>
-            <button data-export="compact-min">ES3D compact, minified</button>
-            <button data-export="json">ES3D JSON</button>
-            <hr />
-            <button data-export="obj">OBJ + MTL (flattened)</button>
-            <button data-export="step">STEP, tessellated (.step)</button>
-            <button data-export="glb">glTF binary (GLB)</button>
-            <button data-export="glb-inst">GLB with GPU instancing</button>
-            <button data-export="glb-q">GLB, instanced + quantized (KHR_mesh_quantization)</button>
-            <hr />
-            <button data-export="x3dv">X3D Classic (.x3dv)</button>
-            <button data-export="usda">USD ASCII (.usda)</button>
-            <button data-export="scad">OpenSCAD (.scad)</button>
-            <button data-export="js">three.js module (.js)</button>
-            <hr />
-            <button data-export="png">PNG screenshot</button>
-          </div>
+      <a class="brand" href="../" title="ES3D home page"><img src="../favicon.svg" alt="ES3D" width="72" height="22" /><span>Studio</span></a>
+      <div class="segmented modes" role="group" aria-label="How to edit">
+        <button id="mode-code" type="button" aria-pressed="true" title="Write the scene as text">Code</button>
+        <button id="mode-build" type="button" aria-pressed="false" title="Build the scene from points, planes and shapes">Build</button>
+      </div>
+      <input type="text" id="file-name" class="file-name" aria-label="File name" spellcheck="false" autocomplete="off" />
+      <div class="toolbar">
+        <button id="btn-undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
+        <button id="btn-redo" type="button" title="Redo (Ctrl+Shift+Z)">Redo</button>
+        <span class="gap"></span>
+        <button type="button" class="menu-button" data-menu="open-menu">Open</button>
+        <div id="open-menu" class="menu" popover="auto">
+          <button id="btn-open" type="button">Open a file… <small>or drop one anywhere</small></button>
+          <button id="btn-new" type="button">New, empty</button>
+          <hr />
+          <div class="menu-group">Examples</div>
+          <div id="examples"></div>
+          <button id="btn-example" type="button">Little house <small>points and planes</small></button>
         </div>
-        <a class="button" href="../convert/" title="Convert SVG, OBJ, STL, STEP, glTF, X3D, USDA and OpenSCAD to ES3D">Converter</a>
-        <a class="button" href="../modeller/" title="Build a low-poly model from points and planes">Modeller</a>
-      </nav>
-      <div id="backend-label" class="backend">…</div>
+        <input type="file" id="file-input" accept=".es3d,.svg,.svgz,.obj,.stl,.step,.stp,.p21,.gltf,.glb,.json,.gz,.x3d,.x3dv,.usda,.scad" hidden />
+        <button type="button" class="menu-button primary" data-menu="export-menu">Save</button>
+        <div id="export-menu" class="menu" popover="auto">
+          <button type="button" data-export="source">ES3D, as written <small>Ctrl+S</small></button>
+          <button type="button" data-export="copy">Copy the source</button>
+          <button type="button" data-export="png">Picture (.png)</button>
+          <hr />
+          <div class="menu-group">ES3D, rewritten</div>
+          <button type="button" data-export="xml-pretty">Markup</button>
+          <button type="button" data-export="xml-min">Markup, minified</button>
+          <button type="button" data-export="compact-pretty">Compact syntax</button>
+          <button type="button" data-export="compact-min">Compact syntax, minified</button>
+          <button type="button" data-export="json">JSON</button>
+          <hr />
+          <div class="menu-group">Other formats</div>
+          <button type="button" data-export="glb">glTF (.glb)</button>
+          <button type="button" data-export="glb-inst">glTF, GPU instancing</button>
+          <button type="button" data-export="glb-q">glTF, instanced and quantized</button>
+          <button type="button" data-export="obj">OBJ and MTL</button>
+          <button type="button" data-export="step">STEP, tessellated</button>
+          <button type="button" data-export="x3dv">X3D Classic (.x3dv)</button>
+          <button type="button" data-export="usda">USD (.usda)</button>
+          <button type="button" data-export="scad">OpenSCAD (.scad)</button>
+          <button type="button" data-export="js">three.js module (.js)</button>
+          <hr />
+          <a href="../convert/">Convert a file without opening it</a>
+        </div>
+      </div>
     </header>
+
     <main id="layout" class="layout">
-      <section class="pane editor-pane">
+      <!-- left: the text, or the points and planes -->
+      <section class="pane editor-pane" data-in="code" aria-label="Source">
+        <div class="pane-bar">
+          <span id="syntax-label" class="syntax"></span>
+          <button id="btn-format" type="button" class="quiet" title="Lay the source out neatly">Format</button>
+          <button id="btn-convert" type="button" class="quiet" title="Switch between markup and the compact syntax">To compact</button>
+          <button id="btn-optimize" type="button" class="quiet" title="Share repeated parts and drop what is not needed">Optimise</button>
+        </div>
         <div id="editor" class="editor-host"></div>
-        <div id="diagnostics" class="diagnostics">
-          <div id="diag-head" class="diag-head"><span>Problems</span><span id="diag-count">No problems</span></div>
+        <div id="diagnostics" class="diagnostics collapsed">
+          <button id="diag-head" type="button" class="diag-head" aria-expanded="false" aria-controls="diag-list"><span>Problems</span><span id="diag-count">No problems</span></button>
           <div id="diag-list" class="diag-list"></div>
         </div>
       </section>
-      <div class="splitter" data-side="left" title="Drag to resize"></div>
-      <section class="pane viewport-pane">
-        <div class="viewport-wrap">
-          <canvas id="viewport"></canvas>
-          <div class="viewport-toolbar">
-            <label title="W"><input type="checkbox" id="tg-wireframe" /> Wireframe</label>
-            <label title="N"><input type="checkbox" id="tg-normals" /> Normals</label>
-            <label title="B"><input type="checkbox" id="tg-bbox" /> Bounds</label>
-            <label title="L: automatic level of detail"><input type="checkbox" id="tg-lod" checked /> Auto LOD</label>
-            <label title="Space"><input type="checkbox" id="tg-play" checked /> Animate</label>
-            <label id="scroll-wrap" title="Scroll timeline: what a visitor sees at this point of the page" hidden>Scroll <input type="range" id="scroll-progress" min="0" max="1" step="0.001" value="0" /></label>
-            <label title="Apply the document's &lt;controls&gt; limits and collision to the free camera"><input type="checkbox" id="tg-limits" checked /> Limits</label>
-            <select id="quality" title="Tessellation quality" aria-label="Tessellation quality">
-              <option value="0.5">Low detail</option>
-              <option value="1" selected>Normal detail</option>
-              <option value="2">High detail</option>
-            </select>
-            <select id="camera-select" title="Camera" aria-label="Camera"><option value="free">Free camera</option></select>
-            <button id="btn-frame" class="small" title="F: frame the whole scene">Frame</button>
+
+      <section class="pane points-pane" data-in="build" aria-label="Points and planes">
+        <section class="panel points-panel">
+          <h2><span>Points <span id="point-count" class="count"></span></span><button id="btn-delete-points" type="button" class="quiet danger" title="Delete every point, and the planes made of them" disabled>Delete all</button></h2>
+          <form id="add-point" class="add-point" autocomplete="off">
+            <label>X <input type="number" step="any" id="in-x" value="0" required /></label>
+            <label>Y <input type="number" step="any" id="in-y" value="0" required /></label>
+            <label>Z <input type="number" step="any" id="in-z" value="0" required /></label>
+            <button type="submit" title="Enter">Add point</button>
+          </form>
+          <details class="paste">
+            <summary>Paste a list of points</summary>
+            <textarea id="paste-text" rows="4" spellcheck="false" aria-label="Points, one per line" placeholder="One point per line: x, y, z&#10;1, 0, 2&#10;1 0 -2&#10;P3: 0, 1.5, 0"></textarea>
+            <div class="row"><button id="btn-paste" type="button">Add these points</button><span id="paste-note" class="note" role="status"></span></div>
+          </details>
+          <div class="panel-body">
+            <table class="points-table">
+              <thead><tr><th><span class="visually-hidden">Pick</span></th><th>Point</th><th>X</th><th>Y</th><th>Z</th><th><span class="visually-hidden">Delete</span></th></tr></thead>
+              <tbody id="points"></tbody>
+            </table>
+            <p id="points-empty" class="empty">No points yet. Type X, Y and Z above.</p>
           </div>
-          <div id="hud" class="hud">–</div>
-          <div id="stale" class="stale">The source has errors. This is the last scene that compiled.</div>
-          <div class="hint">Drag to orbit. Right drag or Shift to pan. Wheel to zoom. Click to select. Double click to focus.</div>
+        </section>
+        <section class="panel planes-panel">
+          <h2><span>Planes <span id="plane-count" class="count"></span></span></h2>
+          <div class="make-plane">
+            <button id="btn-plane" type="button" title="Enter or P" disabled>Make plane</button>
+            <button id="btn-clear" type="button" class="quiet" title="Esc" disabled>Clear picks</button>
+            <span id="pick-note" class="note">Pick 3 or more points in order around the outline.</span>
+          </div>
+          <div class="panel-body">
+            <ol id="planes" class="planes-list"></ol>
+            <p id="planes-empty" class="empty">No planes yet. A plane is an outline through picked points.</p>
+          </div>
+        </section>
+      </section>
+
+      <div class="splitter" data-side="left" role="separator" aria-orientation="vertical" aria-label="Width of the left panel" tabindex="0"></div>
+
+      <!-- middle: one view for both -->
+      <section class="pane viewport-pane" aria-label="3D view">
+        <div class="viewport-bar">
+          <div class="segmented" role="group" aria-label="Tool" data-in="build">
+            <button id="tool-select" type="button" aria-pressed="true" title="V: pick points and planes, drag points to move them">Select</button>
+            <button id="tool-paint" type="button" aria-pressed="false" title="B: click planes to paint them with the current paint">Paint</button>
+          </div>
+          <label data-in="build" title="Dragged points land on this grid">Snap <select id="snap"><option value="0">off</option><option value="0.1">0.1</option><option value="0.25">0.25</option><option value="0.5" selected>0.5</option><option value="1">1</option></select></label>
+          <select id="camera-select" data-in="code" title="Camera" aria-label="Camera"><option value="free">Free camera</option></select>
+          <label title="Space"><input type="checkbox" id="tg-play" checked /> Animate</label>
+          <label id="scroll-wrap" title="What a visitor sees at this point of the page" hidden>Scroll <input type="range" id="scroll-progress" min="0" max="1" step="0.001" value="0" /></label>
+          <span class="gap"></span>
+          <button type="button" class="quiet menu-button" data-menu="view-menu">View</button>
+          <div id="view-menu" class="menu checks" popover="auto" data-stay>
+            <label data-in="build"><input type="checkbox" id="tg-edges" checked /> Edges</label>
+            <label data-in="build"><input type="checkbox" id="tg-labels" checked /> Point labels</label>
+            <label data-in="build"><input type="checkbox" id="tg-grid" checked /> Grid</label>
+            <hr data-in="build" />
+            <label><input type="checkbox" id="tg-shadows" checked /> Shadows <kbd data-in="code">S</kbd></label>
+            <label><input type="checkbox" id="tg-wireframe" /> Wireframe <kbd data-in="code">W</kbd></label>
+            <label><input type="checkbox" id="tg-normals" /> Normals <kbd data-in="code">N</kbd></label>
+            <label><input type="checkbox" id="tg-bbox" /> Bounds <kbd data-in="code">B</kbd></label>
+            <label><input type="checkbox" id="tg-lod" checked /> Automatic detail <kbd data-in="code">L</kbd></label>
+            <label data-in="code" title="Follow the limits and collision in the document's &lt;controls&gt;"><input type="checkbox" id="tg-limits" checked /> Camera limits</label>
+            <hr />
+            <label class="split">Detail <select id="quality"><option value="0.5">Low</option><option value="1" selected>Normal</option><option value="2">High</option></select></label>
+          </div>
+          <button id="btn-frame" type="button" class="quiet" title="F: fit the whole scene in the view">Fit</button>
+        </div>
+        <div class="viewport-wrap" id="viewport-wrap">
+          <canvas id="viewport"></canvas>
+          <div id="labels" class="labels" aria-hidden="true" data-in="build"></div>
+          <div id="empty-hint" class="empty-hint" data-in="build" hidden>
+            <p><strong>Start with points.</strong> Type X, Y and Z under Points, then <em>Add point</em>.</p>
+            <p>Pick three or more in order and press <em>Make plane</em>, or pick points and <em>Add</em> any shape under Elements.</p>
+          </div>
+          <div id="stale" class="stale" role="status">The scene has errors. This is the last view that worked.</div>
+          <div class="view-foot">
+            <span class="hint" data-in="code">Drag to orbit, right drag to pan, wheel to zoom. Click to select.</span>
+            <span class="hint" data-in="build">Click points to pick them. Drag one along the ground, or with Shift up and down.</span>
+            <span class="gap"></span>
+            <span id="hud" class="hud"></span>
+            <span id="backend-label" class="hud"></span>
+          </div>
         </div>
       </section>
-      <div class="splitter" data-side="right" title="Drag to resize"></div>
-      <aside class="pane side-pane">
+
+      <div class="splitter" data-side="right" role="separator" aria-orientation="vertical" aria-label="Width of the right panel" tabindex="0"></div>
+
+      <!-- right: what the scene is made of -->
+      <aside class="pane side-pane" data-in="code" aria-label="Scene">
         <section class="panel"><h2>Scene</h2><div id="tree" class="panel-body tree-host"></div></section>
         <section class="panel"><h2>Inspector</h2><div id="inspector" class="panel-body"></div></section>
         <section class="panel">
-          <h2>Statistics <button id="btn-compare" class="small">Compare formats</button></h2>
+          <h2>Statistics <button id="btn-compare" type="button" class="quiet">Compare formats</button></h2>
           <div id="stats" class="panel-body" tabindex="0" role="region" aria-label="Statistics"></div>
         </section>
       </aside>
+
+      <aside class="pane side-pane build-side" data-in="build" aria-label="Paints and elements">
+        <section class="panel">
+          <h2>Paint <span><button id="btn-material" type="button" class="quiet" title="Every attribute of this material">Material</button><button id="btn-add-paint" type="button" class="quiet">Add</button></span></h2>
+          <div class="panel-body">
+            <div id="palette" class="palette" role="listbox" aria-label="Paints"></div>
+            <div class="paint-edit">
+              <input type="color" id="paint-color" aria-label="Paint colour" />
+              <input type="text" id="paint-name" spellcheck="false" aria-label="Paint name" title="The material id in the file" />
+              <button id="btn-remove-paint" type="button" class="quiet danger" title="Remove this paint; its planes take the first paint">Remove</button>
+            </div>
+          </div>
+        </section>
+        <section class="panel elements-panel">
+          <h2><span>Elements <span id="element-count" class="count"></span></span>
+            <button type="button" class="quiet menu-button" data-menu="add-menu" title="Add a shape, placed from the picked points">Add</button>
+            <div id="add-menu" class="menu add-menu" popover="auto"></div>
+          </h2>
+          <div class="panel-body"><ul id="elements" class="elements-tree"></ul><p id="elements-empty" class="empty">Nothing but planes yet. Added shapes are placed from the points you pick, inside the selected group.</p></div>
+        </section>
+        <section class="panel">
+          <h2>
+            <span role="tablist" aria-label="Details" class="tabs"><button id="tab-inspector" type="button" class="tab" role="tab" aria-selected="true" aria-controls="model-inspector">Inspector</button><button id="tab-source" type="button" class="tab" role="tab" aria-selected="false" aria-controls="source">Source</button></span>
+            <span id="size" class="count"></span>
+          </h2>
+          <div id="model-inspector" class="panel-body" role="tabpanel" aria-labelledby="tab-inspector"></div>
+          <pre id="source" class="source" role="tabpanel" aria-labelledby="tab-source" tabindex="0" hidden></pre>
+        </section>
+      </aside>
     </main>
-    <div id="drop-overlay" class="drop-overlay"><div>Drop an .es3d, .svg, .obj, .stl, .step, .gltf, .glb, .x3d, .usda or .scad file</div></div>
-    <div id="toasts" class="toasts"></div>
+
+    <div id="drop-overlay" class="drop-overlay"><div>Drop to open<small>ES3D, SVG, OBJ, STL, STEP, glTF, X3D, USDA or OpenSCAD</small></div></div>
+    <div id="toasts" class="toasts" role="status"></div>
     <script type="module" src="../site/studio.js"></script>
   </body>
 </html>

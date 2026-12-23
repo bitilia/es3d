@@ -2,7 +2,7 @@
 
 import {
   MAT_FLAG_MAP, MAT_FLAG_NORMAL_MAP, MAT_FLAG_UNLIT, MAT_FLAG_DOUBLE_SIDED, MAT_FLAG_MR_MAP,
-  MAT_FLAG_OCCLUSION, MAT_FLAG_EMISSIVE_MAP, MAT_FLAG_ALPHA_MASK,
+  MAT_FLAG_OCCLUSION, MAT_FLAG_EMISSIVE_MAP, MAT_FLAG_ALPHA_MASK, LIGHT_SHADOWED, MAX_CASCADES,
 } from '../lighting.js';
 
 const STRUCTS = /* wgsl */ `
@@ -17,6 +17,9 @@ struct Frame {
   lightDir: array<vec4f, 16>,
   lightColor: array<vec4f, 16>,
   lightExtra: array<vec4f, 16>,
+  shadowMatrix: array<mat4x4f, ${MAX_CASCADES}>,
+  shadowInfo: vec4f,
+  shadowTexel: vec4f,
 };
 struct Material {
   baseColor: vec4f,
@@ -126,12 +129,9 @@ fn shade(N: vec3f, V: vec3f, L: vec3f, radiance: vec3f, NdotV: f32, f0: vec3f, d
 `;
 
 /**
- * Shader module for one material feature set (MAT_FLAG_* bits) and one light
- * setup (lightTypes() of the frame), as meshFragmentShader() in
- * glsl.js: everything the material does not use is compiled out, and the
- * light loop is unrolled. Textures are sampled in uniform control flow (the
- * double-sided normal flip is a select, not a branch); after an alpha-mask
- * discard, lookups use explicit gradients taken before it.
+ * Shader module for one material feature set and one light setup, as meshFragmentShader() in
+ * glsl.js. Textures are sampled in uniform control flow (the double-sided flip is a select, not a
+ * branch); after an alpha-mask discard, lookups use gradients taken before it.
  */
 export function meshShader(flags, lights) {
   const has = (f) => (flags & f) !== 0;
@@ -141,7 +141,8 @@ export function meshShader(flags, lights) {
   const grad = has(MAT_FLAG_ALPHA_MASK);
   const sample = (tex) => (grad ? `textureSampleGrad(${tex}, samp, uv, ddx, ddy)` : `textureSample(${tex}, samp, uv)`);
   const L = [STRUCTS, meshVertex(textured)];
-  if (!has(MAT_FLAG_UNLIT)) L.push(BRDF);
+  const shadowed = lights.includes(LIGHT_SHADOWED);
+  if (!has(MAT_FLAG_UNLIT)) L.push(BRDF, shadowed ? SHADOW : '');
   L.push('@fragment', 'fn fs_main(inp: VSOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {');
   if (textured) L.push('  let uv = inp.uv * material.uvScale.xy;');
   if ((textured && grad) || normalMap) L.push('  let ddx = dpdx(uv);', '  let ddy = dpdy(uv);');
@@ -161,6 +162,7 @@ export function meshShader(flags, lights) {
   }
   L.push('  var N = normalize(inp.normal);');
   if (has(MAT_FLAG_DOUBLE_SIDED)) L.push('  N = select(-N, N, frontFacing);');
+  if (shadowed) L.push('  let surface = N;');
   if (normalMap) {
     L.push(`  let dp2perp = cross(dp2, N);
   let dp1perp = cross(N, dp1);
@@ -204,10 +206,48 @@ export function meshShader(flags, lights) {
   return L.join('\n');
 }
 
-/** WGSL for light i of a known type (lighting.js: 0 directional, 1 point, 2 spot, 3 ambient, 4 hemisphere). */
+/** How much of the key light reaches a point, as SHADOW in glsl.js. */
+const SHADOW = /* wgsl */ `
+@group(0) @binding(1) var shadowMap: texture_depth_2d_array;
+@group(0) @binding(2) var shadowSampler: sampler_comparison;
+fn shadowFilter(at: vec2f, layer: i32, depth: f32) -> f32 {
+  let uv = at * frame.shadowInfo.y;
+  let base = floor(uv + 0.5);
+  let f = uv + 0.5 - base;
+  let wu = vec3f(4.0 - 3.0 * f.x, 7.0, 1.0 + 3.0 * f.x);
+  let wv = vec3f(4.0 - 3.0 * f.y, 7.0, 1.0 + 3.0 * f.y);
+  let du = vec3f((3.0 - 2.0 * f.x) / wu.x - 2.0, (3.0 + f.x) / 7.0, f.x / wu.z + 2.0);
+  let dv = vec3f((3.0 - 2.0 * f.y) / wv.x - 2.0, (3.0 + f.y) / 7.0, f.y / wv.z + 2.0);
+  var sum = 0.0;
+  for (var j = 0; j < 3; j++) {
+    for (var i = 0; i < 3; i++) {
+      let p = (base - 0.5 + vec2f(du[i], dv[j])) / frame.shadowInfo.y;
+      sum += wu[i] * wv[j] * textureSampleCompareLevel(shadowMap, shadowSampler, p, layer, depth);
+    }
+  }
+  return sum / 144.0;
+}
+fn shadow(world: vec3f, surface: vec3f, L: vec3f) -> f32 {
+  let slope = 1.0 - max(dot(surface, L), 0.0);
+  let pixel = distance(frame.cameraPos.xyz, world) * frame.shadowInfo.z + frame.shadowInfo.w;
+  let count = i32(frame.shadowInfo.x);
+  for (var i = 0; i < count; i++) {
+    let at = world + surface * (frame.shadowTexel[i] * (1.0 + 2.0 * slope) + pixel);
+    let p = (frame.shadowMatrix[i] * vec4f(at, 1.0)).xyz;
+    let edge = abs(p.xy - 0.5);
+    if (max(edge.x, edge.y) < 0.5 - 3.0 / frame.shadowInfo.y) {
+      return shadowFilter(p.xy, i, min(p.z, 1.0));
+    }
+  }
+  return 1.0;
+}
+`;
+
+/** WGSL for light i of a known type (lighting.js: 0 directional, 1 point, 2 spot, 3 ambient, 4 hemisphere, 5 shadowed). */
 function lightTerm(type, i) {
   if (type === 3) return `  ambient = ambient + frame.lightColor[${i}].rgb;`;
   if (type === 4) return `  ambient = ambient + mix(frame.lightExtra[${i}].yzw, frame.lightColor[${i}].rgb, N.y * 0.5 + 0.5);`;
+  if (type === LIGHT_SHADOWED) return `  color = color + shade(N, V, -frame.lightDir[${i}].xyz, frame.lightColor[${i}].rgb * PI, NdotV, f0, diffuse, a) * shadow(inp.world, surface, -frame.lightDir[${i}].xyz);`;
   if (type === 0) return `  color = color + shade(N, V, -frame.lightDir[${i}].xyz, frame.lightColor[${i}].rgb * PI, NdotV, f0, diffuse, a);`;
   return `  {
     let Lv = frame.lightPos[${i}].xyz - inp.world;
@@ -247,6 +287,21 @@ fn vs_depth(inp: VSIn) -> DepthOut {
 @fragment
 fn fs_depth() -> @location(0) vec4f {
   return vec4f(0.0);
+}
+`;
+
+/** Depth of the surfaces that cast shadows, seen from the light. */
+export const SHADOW_WGSL = /* wgsl */ `
+@group(0) @binding(0) var<uniform> lightViewProj: mat4x4f;
+@vertex
+fn vs_shadow(
+  @location(0) position: vec3f,
+  @location(3) m0: vec4f,
+  @location(4) m1: vec4f,
+  @location(5) m2: vec4f,
+  @location(6) m3: vec4f,
+) -> @builtin(position) vec4f {
+  return lightViewProj * (mat4x4f(m0, m1, m2, m3) * vec4f(position, 1.0));
 }
 `;
 
