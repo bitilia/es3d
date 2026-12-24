@@ -54,7 +54,7 @@ The stage is documented in [docs/STAGE.md](docs/STAGE.md), the format in [docs/S
 
 - **[ES3D Studio](https://es3d.org/studio/)**: write a scene as text, with located errors and suggestions, or build it from points, planes and shapes. The 3D view is beside it either way.
 - **[File converter](https://es3d.org/convert/)**: SVG, OBJ, STL, STEP, glTF, X3D, USDA and OpenSCAD to ES3D, and back to most of them. It runs in the browser; nothing is uploaded.
-- **[Ask AI](https://es3d.org/ask-ai/)**: a prompt that has an AI assistant suggest where a scene helps your site, and build it.
+- **[Ask AI](https://es3d.org/ask-ai/)**: a prompt that has an AI assistant suggest where a scene helps your site, and build it. The [prompt bank](https://es3d.org/ask-ai/prompts/) has prompts for whole scenes.
 
 ## Demos
 
@@ -67,7 +67,7 @@ The stage is documented in [docs/STAGE.md](docs/STAGE.md), the format in [docs/S
   <img src="docs/images/demo-spoke-tour.jpg" width="49%" alt="Spoke's scroll tour, stopped at the chainring of a red bicycle">
 </p>
 
-[The demo sites](https://es3d.org/demo/) are built with the library: a castle flight drawn from ES3D or from glTF, a medieval village, a gift box from CAD, a bicycle and a lamp room. Each states the size of its file.
+[The demo sites](https://es3d.org/demo/) are built with the library: a castle flight drawn from ES3D or from glTF, a medieval village, a gift box from CAD, a bicycle, and a dragon that uncoils as you scroll. Each states the size of its file.
 
 ## Results
 

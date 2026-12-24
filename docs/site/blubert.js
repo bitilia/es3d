@@ -2,14 +2,14 @@
 //
 // His canvas lies under the page panel and is cleared to the background colour, so he
 // shows only where he steps out past the panel's edge. Now and then he peeks, waves,
-// strolls, sits, hops, tumbles or rises. Come close and he hurries back; click beside
+// strolls, sits, hops, tumbles, juggles or rises. Come close and he hurries back; click beside
 // him and he waves.
 //
 // site.js loads this file only when the browser is idle, motion is allowed and the
 // margin is wide enough. Remove that call and he is gone.
 //
-// ?blubert=all shows every routine in turn; =peek, stroll, sit, hop, tumble, rise or
-// thrown repeats one; =lean repeats the home page's climb over the top edge
+// ?blubert=all shows every routine in turn; =peek, stroll, sit, hop, tumble, juggle,
+// rise or thrown repeats one; =lean repeats the home page's climb over the top edge
 // (leanOverTop, home.js); =off hides him.
 
 import { createStage } from '../../src/render/stage.js';
@@ -40,6 +40,9 @@ const DOLL = `<es3d version="1">
   <material id="blue" color="#0a4bff" roughness="0.55"/>
   <material id="eye" color="#0b1d4a" roughness="0.3"/>
   <material id="star" color="#ffd23f" emissive="#ffd23f" emissiveIntensity="0.4" roughness="0.5"/>
+  <material id="red" color="#ff3131" roughness="0.4"/>
+  <material id="green" color="#00bf63" roughness="0.4"/>
+  <material id="orange" color="#ff751f" roughness="0.4"/>
   <group id="doll">
     <group id="body" position="${BASE.body}">
       <group id="legL" position="${BASE.legL}">
@@ -72,6 +75,10 @@ const DOLL = `<es3d version="1">
       </group>
     </group>
   </group>
+  <!-- for juggling, in the logo's other colours; parked below the window otherwise -->
+  <sphere id="ball0" radius="7" segments="24" position="0,-2000,0" material="red"/>
+  <sphere id="ball1" radius="7" segments="24" position="0,-2000,0" material="green"/>
+  <sphere id="ball2" radius="7" segments="24" position="0,-2000,0" material="orange"/>
 </es3d>`;
 
 // --- matrices (column-major, as setTransforms takes them) ------------------------
@@ -205,6 +212,61 @@ const hop = (height = 34) => ({
   },
 });
 
+// --- juggling: a three-ball cascade ---------------------------------------------------
+
+const BALL = 7; // radius
+const BEAT = 0.3; // seconds between throws, the hands taking turns
+const HOLD = 1.1; // beats a ball rests in a hand; it is thrown again three beats after the last throw
+const THROWS = 18; // the last three go too high
+const TOSS = 3.4; // beats a ball takes from the page to his hand
+const ARRIVE = [-6.5, -2.8, 3 - HOLD - 1]; // the beat each one gets there; the third joins the pattern in flight
+
+/**
+ * How the arm on side `h` (0 left, 1 right) is turned at a beat: thrown inside, caught outside.
+ * Held out and still until just before the first throw.
+ */
+function jugglingArm(h, beat) {
+  const a = (((beat - h) / 2) % 1) * Math.PI * 2;
+  const k = smooth(clamp((beat + 2) / 2));
+  return { x: -60 - 16 * k * Math.sin(a), z: (h ? 1 : -1) * (48 - 10 * k * Math.cos(a)) };
+}
+
+/** Where a ball in that hand is, from the point between his feet. */
+function inHand(h, beat) {
+  const arm = jugglingArm(h, beat);
+  const down = 31 * Math.cos(arm.z * D);
+  const shoulder = h ? BASE.armR : BASE.armL;
+  return [
+    shoulder[0] + 31 * Math.sin(arm.z * D),
+    BASE.body[1] + shoulder[1] - down * Math.cos(arm.x * D) + BALL,
+    -down * Math.sin(arm.x * D) + 4,
+  ];
+}
+
+/** A point on an arc from a to b that rises `height` above the straight line. */
+const arc = (a, b, height, u) => [lerp(a[0], b[0], u), lerp(a[1], b[1], u) + 4 * height * u * (1 - u), lerp(a[2], b[2], u)];
+
+/**
+ * Ball i at a beat, or null once it has come down on his head. `source` is where the balls are
+ * tossed in from. Ball i is thrown at beats i, i + 3, i + 6 and so on.
+ */
+function juggledBall(i, beat, source) {
+  const n = i + 3 * Math.floor((beat - i) / 3); // its last throw
+  const since = beat - n;
+  const catchAt = n + 3 - HOLD;
+  if (n < 0) {
+    // not thrown yet: on its way in, then waiting in the hand
+    const u = clamp((beat - (ARRIVE[i] - TOSS)) / TOSS);
+    return u < 1 ? arc(source, inHand(i % 2, ARRIVE[i]), 105, u) : inHand(i % 2, beat);
+  }
+  if (n >= THROWS - 3) {
+    const u = since / 2.8;
+    return u < 1 ? arc(inHand(n % 2, n), [0, 117 + BALL, 0], 106, u) : null;
+  }
+  const u = since / (3 - HOLD);
+  return u < 1 ? arc(inHand(n % 2, n), inHand((n + 1) % 2, catchAt), 98, u) : inHand((n + 1) % 2, beat);
+}
+
 // --- the stage ----------------------------------------------------------------------
 
 /**
@@ -231,6 +293,8 @@ export async function startBlubert(opts = {}) {
   let pointer = { x: -1e4, y: -1e4 };
   let dirty = true;
   let floor = 0;
+  let held = []; // positions of the balls he is juggling, by number
+  let loose = []; // balls that bounce and roll away: { i, at, v }
 
   const stage = await createStage(canvas, {
     background: true,
@@ -354,6 +418,78 @@ export async function startBlubert(opts = {}) {
         to(0, { y: -400 }),
       ]);
     },
+    // three balls are tossed to him from behind the page; he juggles them, throws too high,
+    // and they come down on his head one after another
+    juggle(L, s) {
+      const lead = TOSS - ARRIVE[0] + 1; // beats before the first throw: the balls come one at a time
+      const last = THROWS + 2.2; // just after the third bump
+      let bumpAt = -Infinity;
+      return run([
+        to(0, { x: behind(L, s), y: 0, lean: 0 }),
+        walk(() => out(layout(), s)),
+        stand(),
+        // hands out, ready
+        to(0.3, { armLx: jugglingArm(0, -lead).x, armRx: jugglingArm(1, -lead).x, armL: jugglingArm(0, -lead).z, armR: jugglingArm(1, -lead).z, headY: -s * 30 }),
+        {
+          dur: (lead + last) * BEAT,
+          start() {
+            bumpAt = -Infinity;
+          },
+          set(q, u, from, t) {
+            const beat = t / BEAT - lead;
+            // just inside the page's edge, so each ball is seen from the start of its rise
+            const source = [edge(layout(), s) - s * (BALL + 3) - q.x, 30, 20];
+            for (let i = 0; i < 3; i++) {
+              if (loose.some((b) => b.i === i)) continue;
+              const at = juggledBall(i, beat, source);
+              if (at) {
+                held[i] = [q.x + at[0], at[1], at[2]];
+              } else {
+                // off his head and back towards the page
+                held[i] = null;
+                loose.push({ i, at: [q.x, 117 + BALL, 0], v: [-s * (75 + 25 * (i % 2)), 130, 95] });
+                bumpAt = beat;
+              }
+            }
+            // the hands rest once the last ball is in the air, and he watches it come
+            const done = smooth(clamp((beat - (THROWS - 1)) / 1.2));
+            const [l, r] = [jugglingArm(0, beat), jugglingArm(1, beat)];
+            q.armLx = lerp(l.x, 0, done);
+            q.armRx = lerp(r.x, 0, done);
+            q.armL = lerp(l.z, -22, done);
+            q.armR = lerp(r.z, 22, done);
+            q.legL = Math.sin(beat * Math.PI) * 5;
+            q.legR = -q.legL;
+            const bump = Math.exp(-(beat - bumpAt) * 2.2);
+            const settled = smooth(clamp((beat + 1) / 1.5));
+            q.headY = lerp(-s * 30, Math.sin(beat * Math.PI) * 9, settled);
+            q.headX = lerp(-14 - 14 * smooth(clamp(beat - (THROWS - 4))), 24, bump);
+            q.bob = Math.abs(Math.sin(beat * Math.PI)) * 1.6 - 6 * bump;
+          },
+        },
+        // seeing stars
+        {
+          dur: 1.5,
+          set(q, u, from, t) {
+            const fade = Math.min(1, t * 4, (1.5 - t) * 4);
+            q.stars = fade;
+            q.starTurn = t * 280;
+            q.headX = lerp(from.headX, 0, clamp(t * 5));
+            q.headY = 0;
+            q.headZ = Math.sin(t * 6) * 13 * fade;
+            q.lean = Math.sin(t * 3) * 5 * fade;
+            q.legL = q.legR = q.bob = 0;
+          },
+        },
+        // well, almost: a shrug
+        to(0.25, { stars: 0, lean: 0, armL: -72, armR: 72, armLx: -20, armRx: -20, headZ: -s * 14, bob: 3 }),
+        wait(0.55),
+        stand(0.3),
+        walk(() => behind(layout(), s), 70),
+        stand(0.1),
+        to(0, { y: -400 }),
+      ]);
+    },
     // flung out from behind the middle of the page: he flies over the panel's
     // edge, spinning and flailing, lands in a heap, gets up dazed with stars
     // circling his head, shakes it off and runs back
@@ -420,15 +556,38 @@ export async function startBlubert(opts = {}) {
     },
   };
 
+  // the balls fall where they are and roll back behind the page
+  const dropBalls = () => {
+    held.forEach((at, i) => at && loose.push({ i, at: [...at], v: [-side * (60 + 30 * i), 40, 0] }));
+    held = [];
+  };
+
+  const rollBalls = (dt) => {
+    const L = layout();
+    const step = Math.min(dt, 0.04);
+    loose = loose.filter((b) => {
+      b.v[1] -= 900 * step;
+      for (let k = 0; k < 3; k++) b.at[k] += b.v[k] * step;
+      if (b.at[2] > 30) b.v[2] = 0;
+      if (b.at[1] < BALL) {
+        b.at[1] = BALL;
+        b.v[1] = Math.abs(b.v[1]) > 60 ? -b.v[1] * 0.55 : 0;
+      }
+      return (b.at[0] - edge(L, side)) * side > -BALL * 2; // gone once the page covers it
+    });
+  };
+
   // he hurries back behind the panel
-  const flee = () =>
-    run([
+  const flee = () => {
+    dropBalls();
+    return run([
       to(0.15, { sit: 0, y: 0, lean: 0, spin: 0, stars: 0, legL: 0, legR: 0, headX: 0, headY: 0 }),
       hop(22),
       walk(() => behind(layout(), side), 150),
       stand(0.05),
       to(0, { y: -400 }),
     ]);
+  };
 
   const begin = () => {
     const L = layout();
@@ -436,11 +595,17 @@ export async function startBlubert(opts = {}) {
     side = Math.random() < 0.5 ? -1 : 1;
     // rising from below the window needs the panel to reach the window's edge
     const all = Object.keys(routines).filter((n) => n !== 'rise' || L.covered);
-    let names = L.covered ? ['peek', 'peek', 'stroll', 'stroll', 'sit', 'hop', 'tumble', 'thrown', 'rise'] : all;
+    let names = L.covered ? ['peek', 'peek', 'stroll', 'stroll', 'sit', 'hop', 'tumble', 'juggle', 'thrown', 'rise'] : all;
     if (showcase === 'all') names = [all[next++ % all.length]];
     else if (routines[showcase] && (showcase !== 'rise' || L.covered)) names = [showcase];
     floor = L.floor;
     routine = routines[pick(names)](L, side);
+  };
+
+  const ballPose = (i) => {
+    const b = loose.find((l) => l.i === i);
+    const at = b ? b.at : held[i];
+    return pose(at ? [at[0], at[1] + floor, at[2]] : [0, -2000, 0]);
   };
 
   const apply = () => {
@@ -454,20 +619,27 @@ export async function startBlubert(opts = {}) {
       ['head', pose(BASE.head, p.headX, p.headY, p.headZ)],
       ['eyes', pose(BASE.eyes, 0, 0, 0, p.blink)],
       ['stars', p.stars > 0.01 ? pose([BASE.stars[0], BASE.stars[1] + (1 - p.stars) * 12, 0], 0, p.starTurn) : pose([0, -2000, 0])],
+      ['ball0', ballPose(0)],
+      ['ball1', ballPose(1)],
+      ['ball2', ballPose(2)],
     ]);
   };
 
   function frame(dt) {
     const now = performance.now();
     // follow the panel's bottom edge while the page scrolls
-    if (routine || p.y > -100) {
+    if (routine || loose.length || p.y > -100) {
       const f = layout().floor;
       if (f !== floor) {
         floor = f;
         dirty = true;
       }
     }
-    if (!routine && now > idleUntil) begin();
+    if (loose.length) {
+      rollBalls(dt);
+      dirty = true;
+    }
+    if (!routine && !loose.length && now > idleUntil) begin();
     if (routine) {
       // too close: back behind the panel
       const L = layout();

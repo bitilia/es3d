@@ -153,6 +153,22 @@ test('site navigation: a menu button for phones, and no New badges', () => {
   assert.doesNotMatch(nav, /class="new"|>New</);
 });
 
+test('site navigation: pages below an entry come from the page list', () => {
+  const nav = expandPage('<!--#set var="page" value="ask-ai" --><!--#include virtual="top.html" -->', { ROOT: '../../', PAGE_DIR: 'ask-ai/prompts' });
+  const panel = (of) => new RegExp(`id="subpages-${of}"><ul>(.*?)</ul>`).exec(nav)[1];
+  const children = (of) => PAGES.filter((p) => p.sitemap !== false && new RegExp(`^${of}/[^/]+/index\\.html$`).test(p.file));
+  for (const of of ['demo', 'media', 'ask-ai']) {
+    assert.ok(children(of).length > 0);
+    for (const p of children(of)) assert.ok(panel(of).includes(`href="../../${p.file.replace('index.html', '')}"`), p.file);
+  }
+  assert.match(panel('demo'), /href="\.\.\/\.\.\/examples\/"/);
+  assert.doesNotMatch(panel('demo'), /castle\/es3d/);
+  // one current page: the subpage, with the entry above it marked as leading there
+  assert.equal(nav.match(/aria-current="page"/g).length, 1);
+  assert.match(panel('ask-ai'), /aria-current="page">Prompt bank</);
+  assert.match(nav, /ask-ai\/" aria-current="true">Ask AI</);
+});
+
 const ARTICLE_TYPES = new Set(['Article', 'NewsArticle', 'BlogPosting', 'ScholarlyArticle', 'TechArticle', 'Report']);
 const SOFTWARE_TYPES = new Set(['SoftwareApplication', 'WebApplication', 'MobileApplication']);
 

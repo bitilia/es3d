@@ -179,7 +179,7 @@ body {
   background: color-mix(in srgb, var(--heading) 14%, var(--page));
 }
 
-.nav a[aria-current='page'] {
+.nav a[aria-current] {
   background: color-mix(in srgb, var(--heading) 12%, var(--page));
   color: var(--heading);
   font-weight: 650;
@@ -212,6 +212,84 @@ body {
   padding: 6px 16px;
   font-weight: bold;
   font-size: 15px;
+}
+
+/* pages below an entry, in a panel beside it (site.js opens it); phones list the main pages only */
+.flyout,
+.flyout-toggle {
+  display: none;
+}
+
+@media (min-width: 761px) {
+  .nav {
+    z-index: 2;
+  }
+
+  .nav li {
+    position: relative;
+  }
+
+  .has-flyouts .flyout-toggle {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .flyout-toggle::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    margin-left: -3px;
+    border: solid currentColor;
+    border-width: 1.5px 1.5px 0 0;
+    transform: rotate(45deg);
+  }
+
+  .flyout-toggle:hover,
+  .flyout-open > .flyout-toggle {
+    color: var(--heading);
+  }
+
+  .flyout-open > a:not([aria-current]) {
+    background: color-mix(in srgb, var(--heading) 8%, var(--page));
+  }
+
+  .flyout-open > .flyout {
+    display: block;
+    position: absolute;
+    top: -7px;
+    left: calc(100% + 6px);
+    width: max-content;
+    min-width: 170px;
+    max-width: 280px;
+    padding: 6px;
+    background: var(--page);
+    border: 1px solid color-mix(in srgb, var(--heading) 16%, transparent);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(14, 61, 58, 0.16);
+  }
+
+  /* the pointer crosses the gap without leaving the entry */
+  .flyout::before {
+    content: "";
+    position: absolute;
+    inset: 0 100% 0 auto;
+    width: 8px;
+  }
+
+  .flyout li:last-child {
+    margin: 0;
+  }
 }
 
 .nav .counter-box {
@@ -1563,7 +1641,7 @@ textarea.code {
     background: var(--face);
   }
 
-  .nav.collapsible.open a[aria-current='page'] {
+  .nav.collapsible.open a[aria-current] {
     background: color-mix(in srgb, var(--heading) 12%, var(--page));
   }
 
@@ -1706,4 +1784,30 @@ pre.prompt {
   white-space: pre-wrap;
   overflow-wrap: break-word;
   line-height: 1.6;
+}
+
+.prompt-entry {
+  margin-top: 56px;
+}
+
+.prompt-entry pre.prompt {
+  max-height: 26em;
+}
+
+.prompt-shot {
+  display: block;
+}
+
+.prompt-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+.prompt-shot span {
+  display: inline-block;
+  margin-top: 8px;
 }

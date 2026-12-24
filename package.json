@@ -58,6 +58,7 @@
     "screenshots": "node scripts/make-screenshots.mjs",
     "sizes": "node scripts/measure-sizes.mjs",
     "parcel": "node scripts/make-parcel.mjs",
+    "dragon": "node scripts/make-dragon.mjs",
     "wasm": "node scripts/build-wasm.mjs",
     "build:stage": "node scripts/build-stage.mjs",
     "build:browser": "node scripts/build-browser.mjs",

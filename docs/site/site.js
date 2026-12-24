@@ -55,7 +55,7 @@ function phoneMenu() {
   const nav = document.querySelector('.nav');
   const button = nav && nav.querySelector('.nav-toggle');
   if (!button) return;
-  const current = nav.querySelector('a[aria-current="page"]');
+  const current = nav.querySelector('a[aria-current]');
   const label = button.querySelector('.nav-toggle-current');
   if (current && label) {
     const name = current.firstChild.textContent.trim();
@@ -73,6 +73,85 @@ function phoneMenu() {
       setOpen(false);
       button.focus();
     }
+  });
+}
+
+/**
+ * On wide screens a navigation entry with pages below it shows them beside it: on hover with a
+ * mouse, or with its arrow button from a keyboard or by touch. The entry itself stays a link.
+ */
+function flyouts() {
+  const nav = document.querySelector('.nav');
+  if (!nav) return;
+  let open = null; // { item, pinned }
+  let timer = 0;
+  let waiting = null; // what the pointer has set off, not done yet
+  const cancel = () => {
+    clearTimeout(timer);
+    waiting = null;
+  };
+  const later = (run, ms) => {
+    cancel();
+    waiting = () => later(run, ms);
+    timer = setTimeout(() => {
+      waiting = null;
+      run();
+    }, ms);
+  };
+  const close = () => {
+    cancel();
+    if (!open) return;
+    open.item.classList.remove('flyout-open');
+    open.item.querySelector('.flyout-toggle').setAttribute('aria-expanded', 'false');
+    open = null;
+  };
+  const show = (item, pinned) => {
+    cancel();
+    if (open && open.item === item) {
+      open.pinned ||= pinned;
+      return;
+    }
+    close();
+    item.classList.add('flyout-open');
+    item.querySelector('.flyout-toggle').setAttribute('aria-expanded', 'true');
+    open = { item, pinned };
+  };
+  for (const button of nav.querySelectorAll('.flyout-toggle')) {
+    const item = button.closest('li');
+    // a short wait, so that a pointer passing by opens nothing and one cutting a corner keeps the panel
+    item.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'touch') return;
+      later(() => show(item, false), 90);
+    });
+    item.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'touch') return;
+      cancel();
+      if (open && !open.pinned) later(close, 220);
+    });
+    button.addEventListener('click', () => {
+      if (open && open.item === item && open.pinned) close();
+      else show(item, true);
+    });
+    item.addEventListener('focusout', (e) => {
+      if (open && open.item === item && e.relatedTarget && !item.contains(e.relatedTarget)) close();
+    });
+  }
+  // while the pointer heads for the open panel, the entries it crosses do not close or replace it
+  let lastX = 0;
+  nav.addEventListener('pointermove', (e) => {
+    if (open && waiting && e.clientX > lastX) waiting();
+    lastX = e.clientX;
+  });
+  nav.classList.add('has-flyouts');
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !open) return;
+    const { item } = open;
+    const inside = item.querySelector('.flyout').contains(document.activeElement);
+    close();
+    if (inside) item.querySelector('.flyout-toggle').focus();
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (open && !open.item.contains(e.target)) close();
   });
 }
 
@@ -127,5 +206,6 @@ function openFoldsForLinks() {
 
 focusableScrollers();
 phoneMenu();
+flyouts();
 openFoldsForLinks();
 blubert();

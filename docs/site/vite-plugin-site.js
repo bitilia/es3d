@@ -7,6 +7,7 @@
 //   <!--#echo var="VERSION" -->                                   also LAST_MODIFIED
 //   <!--#markdown file="docs/SPEC.md" toc="2" -->
 //   <!--#examples -->
+//   <!--#subpages of="demo" also="examples" label="Demos" -->     navigation flyout, from pages.js
 //   <!--#releases -->                                             the release history (releases.js)
 //   <!--#filesize of="docs/public/es3d-logo.es3d" -->            size line: ES3D file, gzipped
 //   <!--#filesize of="demo/ashby" part="gzip" -->                one figure: es3d or gzip
@@ -22,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { renderMarkdown, tableOfContents, escapeHtml } from './markdown.js';
 import { sizeHtml, formatBytes } from './filesize.js';
 import { releaseHistory } from './releases.js';
-import { PREVIEW_IMAGES, breadcrumbItems, pageFor, pageUrl, previewImage, siteDate, siteDateTime, sitemapXml } from './pages.js';
+import { PREVIEW_IMAGES, breadcrumbItems, childPages, pageDir, pageFor, pageUrl, previewImage, siteDate, siteDateTime, sitemapXml } from './pages.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOCS = path.resolve(HERE, '..');
@@ -171,6 +172,19 @@ function examplesGallery(root = '') {
   return `<div class="table-wrap"><table class="gallery">\n<tbody>\n${rows.join('\n')}\n</tbody></table></div>`;
 }
 
+/** The pages below a navigation entry: a button and a panel that site.js opens beside it. */
+function subpagesFlyout({ of, also, label }, env) {
+  const pages = [...childPages(of), ...(also ? also.split(' ').map((dir) => pageFor(`${dir}/index.html`)) : [])];
+  const id = `subpages-${of}`;
+  const links = pages.map((p) => {
+    const dir = pageDir(p.file);
+    const current = env.PAGE_DIR === dir ? ' aria-current="page"' : '';
+    return `<li><a href="${env.ROOT || ''}${dir}/" data-subpage${current}>${escapeHtml(p.name)}</a></li>`;
+  });
+  return `<button class="flyout-toggle" type="button" aria-expanded="false" aria-controls="${id}" aria-label="${escapeHtml(label)}: pages"></button>`
+    + `<div class="flyout" id="${id}"><ul>${links.join('')}</ul></div>`;
+}
+
 /** Expand the directives in one page. */
 export function expandPage(html, vars = {}) {
   const env = {
@@ -213,6 +227,8 @@ export function expandPage(html, vars = {}) {
           const out = h1 ? folded.slice(0, h1.index + h1[0].length) + '\n' + toc + folded.slice(h1.index + h1[0].length) : toc + folded;
           return `<div class="doc">\n${out}\n</div>`;
         }
+        case 'subpages':
+          return subpagesFlyout(a, env);
         case 'examples':
           return examplesGallery(env.ROOT || '');
         case 'releases':
@@ -225,7 +241,9 @@ export function expandPage(html, vars = {}) {
     });
   };
   let out = expand(html, 0);
-  if (env.page) out = out.replaceAll(`data-nav="${env.page}"`, 'aria-current="page"');
+  // on a page listed in a flyout, that link is the page and the one above it only leads to it
+  const inFlyout = out.includes('data-subpage aria-current="page"');
+  if (env.page) out = out.replaceAll(`data-nav="${env.page}"`, `aria-current="${inFlyout ? 'true' : 'page'}"`);
   return out;
 }
 

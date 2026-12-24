@@ -16,7 +16,7 @@ export const PREVIEW_IMAGES = {
   'demo-ashby.jpg': { width: 1600, height: 1000, alt: 'Ashby: fields, a river and a palisaded medieval village with its church and keep' },
   'demo-parcel.jpg': { width: 1600, height: 1000, alt: 'Parcel: a red gift box with an ivory ribbon and bow' },
   'demo-spoke.jpg': { width: 1600, height: 1000, alt: 'Spoke: a red bicycle with eight-spoke wheels' },
-  'demo-helio.jpg': { width: 1600, height: 1000, alt: 'Helio: a dark room with three lamps lighting a table' },
+  'demo-dragon.jpg': { width: 1600, height: 1000, alt: 'Brood: a purple dragon with wings like petals, bowed over the ES3D logo in her arms' },
   'demo-castle.jpg': { width: 1600, height: 900, alt: 'A moonlit flight toward a wizard’s castle on a floating island' },
 };
 
@@ -34,7 +34,7 @@ export const PAGES = [
   { file: 'demo/ashby/index.html', name: 'Ashby', image: 'demo-ashby.jpg' },
   { file: 'demo/parcel/index.html', name: 'Parcel', image: 'demo-parcel.jpg' },
   { file: 'demo/spoke/index.html', name: 'Spoke', image: 'demo-spoke.jpg' },
-  { file: 'demo/helio/index.html', name: 'Helio', image: 'demo-helio.jpg' },
+  { file: 'demo/dragon/index.html', name: 'Brood', image: 'demo-dragon.jpg' },
   { file: 'demo/castle/index.html', name: 'Castle', image: 'demo-castle.jpg' },
   { file: 'demo/castle/es3d/index.html', name: 'Castle, ES3D', image: 'demo-castle.jpg' },
   { file: 'demo/castle/glTF/index.html', name: 'Castle, glTF', image: 'demo-castle.jpg' },
@@ -65,6 +65,7 @@ export const PAGES = [
   },
   { file: 'download/index.html', name: 'Download' },
   { file: 'ask-ai/index.html', name: 'Ask AI' },
+  { file: 'ask-ai/prompts/index.html', name: 'Prompt bank', image: 'demo-dragon.jpg' },
   { file: 'history/index.html', name: 'Release history' },
   { file: 'faq/index.html', name: 'FAQ' },
   { file: 'benchmark-devices/index.html', name: 'Benchmarks', image: 'studio-forest.jpg' },
@@ -85,6 +86,16 @@ export function pageDir(file) {
 /** The page entry for a file relative to docs/, or undefined. */
 export function pageFor(file) {
   return PAGES.find((p) => p.file === file);
+}
+
+/** The public pages one level below a directory, in list order. */
+export function childPages(dir) {
+  return PAGES.filter((p) => p.sitemap !== false && parentDir(pageDir(p.file)) === dir);
+}
+
+/** The directory above a directory: 'demo/castle/es3d' → 'demo/castle', 'demo' → null. */
+function parentDir(dir) {
+  return dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : null;
 }
 
 /** The published address of a page. */

@@ -1,0 +1,116 @@
+/* Everything here is purple, so the logo in her arms is the only other colour. */
+:root {
+  --void: #d9cbfb; /* the scene's own background, so the canvas has no edge */
+  --ink: #2a0f63;
+  --soft: #51349a;
+  --violet: #5b22c4;
+}
+* { box-sizing: border-box; }
+html { background: var(--void); }
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: Outfit, "Segoe UI", sans-serif;
+}
+
+header {
+  position: fixed;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 1rem 1.4rem 2.2rem;
+  background: linear-gradient(to bottom, rgba(217, 203, 251, 0.94) 35%, rgba(217, 203, 251, 0));
+  pointer-events: none;
+}
+header a { pointer-events: auto; }
+.word {
+  font-family: Fraunces, Georgia, serif;
+  font-weight: 600;
+  font-size: 1.6rem;
+  letter-spacing: -0.02em;
+  color: inherit;
+  text-decoration: none;
+}
+nav { display: flex; gap: 1.1rem; flex-wrap: wrap; justify-content: flex-end; }
+nav a { color: var(--soft); text-decoration: none; font-size: 0.92rem; }
+nav a:hover { color: var(--ink); }
+
+/* the canvas stays while the page scrolls; each paragraph is a stop of the camera */
+.tour { position: relative; }
+.stage { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; }
+/* she stands right of the words, and fades out before she reaches them */
+.view {
+  position: absolute;
+  inset: 0 -15vw 0 15vw;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 22vw);
+  mask-image: linear-gradient(to right, transparent, #000 22vw);
+}
+.view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.stage-status { position: absolute; left: 50%; bottom: 1.4rem; margin: 0; color: var(--soft); font-size: 0.9rem; }
+.stage-status[hidden], .stage-error[hidden] { display: none; }
+.stage-error {
+  position: absolute; inset: 4rem 18vw 1rem 10vw; margin: 0; padding: 1rem; overflow: auto; z-index: 2;
+  background: #fff; color: #111; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap;
+}
+.progress { position: absolute; top: 0; bottom: 0; right: 0; width: 4px; }
+.progress span { display: block; height: 100%; background: var(--violet); transform-origin: top; transform: scaleY(0); }
+
+.copy { position: relative; margin-top: -100vh; margin-top: -100svh; padding: 0 1.4rem 0 5vw; pointer-events: none; }
+.copy article {
+  min-height: 130vh;
+  min-height: 130svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  max-width: 25rem;
+}
+.copy article:first-child, .copy article:last-child { min-height: 100vh; min-height: 100svh; }
+.copy article > * { pointer-events: auto; }
+/* her wings fill the middle of this view, so the words go under them */
+.copy .reveal { justify-content: flex-end; padding-bottom: 21vh; padding-bottom: 21svh; max-width: 20rem; }
+h1, h2 {
+  margin: 0;
+  font-family: Fraunces, Georgia, serif;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 0.95;
+  text-wrap: balance;
+}
+h1 { font-size: clamp(3.4rem, 6.6vw, 6.2rem); }
+h2 { font-size: clamp(2.8rem, 5vw, 4.6rem); }
+.copy p { margin: 1.1rem 0 0; font-size: 1.15rem; line-height: 1.5; color: var(--soft); max-width: 21rem; }
+.copy p a { color: var(--violet); }
+
+.stats { display: flex; flex-wrap: wrap; gap: 1rem 2rem; margin: 1.6rem 0 0; }
+.stats div { display: flex; flex-direction: column-reverse; }
+.stats dt { color: var(--soft); font-size: 0.88rem; }
+.stats dd { margin: 0; font-family: Fraunces, Georgia, serif; font-weight: 600; font-size: 1.8rem; letter-spacing: -0.02em; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1.8rem; }
+button {
+  font: inherit;
+  cursor: pointer;
+  color: var(--ink);
+  background: transparent;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  padding: 0.6rem 1.15rem;
+}
+button:hover { background: rgba(42, 15, 99, 0.1); }
+.solid { background: var(--ink); color: #f3eaff; }
+.solid:hover { background: var(--violet); border-color: var(--violet); }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--violet); outline-offset: 3px; }
+
+@media (max-width: 800px) {
+  nav a:not(:first-child):not(:nth-child(2)) { display: none; }
+  /* she keeps the top of the screen, the words the bottom */
+  .view { inset: 0 0 34% 0; -webkit-mask-image: linear-gradient(to top, transparent, #000 14%); mask-image: linear-gradient(to top, transparent, #000 14%); }
+  .copy { padding: 0 1.4rem; }
+  .copy article, .copy .reveal { justify-content: flex-end; padding-bottom: 22vh; padding-bottom: 22svh; max-width: none; }
+  .copy article:first-child, .copy article:last-child { padding-bottom: 6vh; padding-bottom: 6svh; }
+  .copy p { font-size: 1.05rem; margin-top: 0.7rem; }
+}

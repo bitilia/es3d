@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brood — a dragon unfurls</title>
+  <meta name="description" content="Brood: a purple dragon asleep in a spiral. Scroll, and she uncoils, opens her wings and shows you what she is holding. One ES3D file, drawn live.">
+  <meta name="theme-color" content="#d9cbfb">
+  <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../fonts.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <a class="word" href="./">Brood</a>
+    <nav>
+      <a href="../../">ES3D</a>
+      <a href="../">All demos</a>
+      <a href="../ashby/">Ashby</a>
+      <a href="../parcel/">Parcel</a>
+      <a href="../spoke/">Spoke</a>
+      <a href="../castle/">Castle</a>
+    </nav>
+  </header>
+
+  <main class="tour" id="tour">
+    <div class="stage">
+      <div class="view">
+        <canvas id="view" aria-label="A purple dragon asleep, coiled in a spiral. As you scroll she uncoils, raises her head, opens wings made of petals, and shows the ES3D logo held in her arms."></canvas>
+        <p class="stage-status">Starting the renderer…</p>
+        <pre class="stage-error" hidden></pre>
+      </div>
+      <div class="progress" aria-hidden="true"><span id="progress"></span></div>
+    </div>
+
+    <div class="copy">
+      <article data-es3d-stop="0">
+        <h1>Shh. She’s asleep.</h1>
+        <p>Scroll gently.</p>
+      </article>
+      <article data-es3d-stop="0.2">
+        <h2>Too late.</h2>
+        <p>The tail lets go first, from the tip. Each joint waits for the one before it.</p>
+      </article>
+      <article data-es3d-stop="0.46">
+        <h2>She’s seen you.</h2>
+        <p>One scale, drawn once, covers her from the crown of her head to the end of the tail.</p>
+      </article>
+      <article data-es3d-stop="0.64">
+        <h2>Don’t run.</h2>
+        <p>Her wings are two fans, ten petals each. They were folded over something.</p>
+      </article>
+      <article class="reveal" data-es3d-stop="0.84">
+        <h2>Oh. It’s a baby.</h2>
+        <p>The ES3D logo, the same four letters as on <a href="../../">the home page</a>. It has its mother’s file format.</p>
+      </article>
+      <article data-es3d-stop="1">
+        <h2>That’s all of her.</h2>
+        <dl class="stats">
+          <div><dt>One ES3D file</dt><dd><!--#filesize of="demo/dragon" part="es3d" --></dd></div>
+          <div><dt>Gzipped</dt><dd><!--#filesize of="demo/dragon" part="gzip" --></dd></div>
+          <div><dt>Shapes placed</dt><dd data-stat="instances">–</dd></div>
+        </dl>
+        <div class="actions">
+          <button type="button" class="solid" id="sleep">Put her back to sleep</button>
+          <button type="button" id="open-studio">Open her in Studio</button>
+        </div>
+        <p>Want your own? <a href="../../ask-ai/prompts/#dragon">Copy the prompt</a>.</p>
+      </article>
+    </div>
+  </main>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

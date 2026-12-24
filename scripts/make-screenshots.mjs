@@ -30,7 +30,7 @@ const SHOTS = [
   { name: 'studio-errors', url: 'studio/?example=errors&renderer=webgl2&paused', size: STUDIO, wait: 3000 },
   { name: 'demo-parcel', url: 'demo/parcel/', size: DEMO, wait: 5000, reducedMotion: true },
   { name: 'demo-spoke', url: 'demo/spoke/', size: DEMO, wait: 3500, reducedMotion: true },
-  { name: 'demo-helio', url: 'demo/helio/', size: DEMO, wait: 4000, reducedMotion: true },
+  { name: 'demo-dragon', url: 'demo/dragon/', size: DEMO, wait: 4000, reducedMotion: true, before: (page) => scrollToStop(page, '0.84', 4000) },
   {
     name: 'demo-spoke-tour',
     url: 'demo/spoke/',

@@ -71,8 +71,8 @@
     "es3d": 4219,
     "gzip": 1140
   },
-  "demo/helio": {
-    "es3d": 2361,
-    "gzip": 782
+  "demo/dragon": {
+    "es3d": 75952,
+    "gzip": 14423
   }
 }

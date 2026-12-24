@@ -1,0 +1,14 @@
+READ FIRST
+- Specification: https://es3d.org/spec/
+- Every element and attribute, with types and defaults: https://es3d.org/reference/
+- Putting a scene on a page: https://es3d.org/stage/
+The same three are plain Markdown at https://cdn.jsdelivr.net/npm/@es3d/es3d/docs/ with SPEC.md, REFERENCE.md or STAGE.md at the end.
+Use only elements and attributes you found there. If you cannot open these pages, tell me and stop.
+
+RULES FOR EVERY SCENE
+- Nothing passes through anything else, at rest or on the move. Do not judge this by eye. Write a short script that poses the scene at 40 or more points along its timeline and tests points on each part's surface against the other parts. Fix what it finds and run it again.
+- No two surfaces lie on or just above each other, because they flicker as the camera moves. Leave a clear gap, let one cross the other steeply, or make them share an edge.
+- Attached parts stay attached in every frame. Resting parts touch what they rest on.
+- Draw a repeated part once in defs and place it with use, repeat or scatter.
+- Finish with: npx @es3d/es3d validate scene.es3d. Fix every error and warning.
+- Look at the result from the front, the side and close up, at every stop, on a wide and a narrow screen. If you cannot see it, say so.

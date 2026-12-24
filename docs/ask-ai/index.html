@@ -12,63 +12,75 @@
 <h1>Ask AI to add ES3D to your site</h1>
 <p>An ES3D scene is text, so an AI assistant can write one. Copy this prompt into the assistant you use, best one that can open your project's files. Fill in the three lines at the end first.</p>
 <p>It suggests places and waits for your answer before it changes anything.</p>
+<p>Already know what you want? The <a href="prompts/">prompt bank</a> has prompts for whole scenes, from a product that opens to a dragon.</p>
 
 <p class="copy-row"><button type="button" class="button" data-copy="prompt">Copy the prompt</button> <span class="copy-note" role="status"></span></p>
-<pre id="prompt" class="prompt">Where can I use ES3D (@es3d/es3d) on my site to help convey the site's message? Suggest places first, then build the one I choose.
+<pre id="prompt" class="prompt">Where can ES3D (@es3d/es3d) help my site say what it means? Suggest places first, then build the one I choose.
 
-ES3D is an open, text-based format for 3D scenes. It works the way SVG does: you write shapes, materials, lights and a camera as markup, and the viewer builds the triangles. It draws with WebGPU or WebGL2 and needs no plugin.
+ES3D is a text format for 3D scenes that works like SVG: you write shapes, materials, lights and a camera as markup. It draws with WebGPU or WebGL2, no plugin.
 
 READ FIRST
 - Specification: https://es3d.org/spec/
-- Every element and attribute, with types and defaults: https://es3d.org/reference/
-- Putting a scene on a page: https://es3d.org/stage/
-- Example files: https://es3d.org/examples/
-The first three are also plain Markdown: https://cdn.jsdelivr.net/npm/@es3d/es3d/docs/ with SPEC.md, REFERENCE.md or STAGE.md at the end.
-Use only elements and attributes you found there. If you cannot open these pages, tell me and stop. Do not guess names, and do not fall back on three.js or glTF habits.
+- Elements and attributes: https://es3d.org/reference/
+- Scenes on a page: https://es3d.org/stage/
+- Examples: https://es3d.org/examples/
+The first three as Markdown: https://cdn.jsdelivr.net/npm/@es3d/es3d/docs/ plus SPEC.md, REFERENCE.md or STAGE.md.
+Use only names you found there, not three.js or glTF habits. If you cannot open these pages, tell me and stop.
 
 STEP 1: UNDERSTAND THE SITE
-Read its pages and code. Tell me in two or three sentences what the site says, to whom, and what a visitor should do or remember. Note the colours, type, spacing, framework and content security policy. Ask me only what you cannot find out.
+Read its pages and code. In two or three sentences, tell me what it says, to whom, and what a visitor should do or remember. Note its colours, type, spacing, framework and content security policy. Ask only what you cannot find out.
 
 STEP 2: SUGGEST, THEN WAIT
-Suggest up to three places, best first. For each one:
-- the page and the exact position on it
-- the one idea the scene gets across, in a sentence
-- what the visitor sees, and what moves, if anything
-- why 3D says it better there than a picture or a sentence would
+Suggest up to three places, best first. For each:
+- the page and exact position
+- the one idea it gets across
+- what the visitor sees and what moves
+- why 3D beats a picture or a sentence there
 - what it replaces, and how it looks on a phone
-Prefer scenes that show the subject itself: the product, how its parts fit, a quantity, a place, a process. Leave out decoration that could sit on any site, such as floating shapes, glowing spheres and spinning logos. Name the places where 3D would get in the way. If none of it would help, say so.
+Show the subject itself: the product, its parts, a quantity, a place, a process. No decoration that could sit on any site, and not the first idea anybody would have. Say where 3D would get in the way, or if none of it would help.
 Recommend one and wait for my answer before writing code.
 
-STEP 3: BUILD THE ONE I CHOOSE
+STEP 3: BUILD IT
 The scene (one .es3d file):
-- The y axis points up and angles are in degrees. Boxes, spheres, cylinders and cones are centred on their position, so a box 2 high that stands on the ground has y = 1. An extrusion grows from its position along z.
-- Nothing may collide. Work out from size, position, rotation and scale how much room each shape takes, and leave a clear gap or a deliberate contact between neighbours. Check every step of an animation the same way.
-- Two faces on the same plane flicker. Move one of them, or make the parts overlap where nobody sees it.
-- Things that rest on something touch it. They neither float nor sink in.
-- Give the document a title, named materials in the site's own colours, a camera that frames the subject with some room around it, and lights.
-- Define a repeated part once in defs. Place it with use, repeat or scatter.
-- Write shapes, not mesh data. Aim for a few kilobytes and a short comment on each part.
+- Y is up, angles are in degrees. Boxes, spheres, cylinders and cones are centred on their position; an extrusion grows from it along z.
+- Nothing collides, at rest or moving. Work out the room each part takes. Resting parts touch what they rest on; attached parts share a group and stay attached.
+- Surfaces on or just above each other flicker, curved ones too. Leave a clear gap, cross them steeply or share an edge. Never stack thin sheets for bands of colour.
+- Detail goes where the eye should go; the rest stays smooth.
+- Finish the surroundings or leave them out. The page's own colour is a good background.
+- Include a title, lights, named materials in the site's colours, and a camera that leaves room around the subject.
+- Define a repeated part once in defs; place it with use, repeat or scatter.
+- Use shapes. Use a mesh only for what shapes cannot do. Aim for a few kilobytes, with short comments.
+- Too many parts to place by hand? Generate the file with a small script and keep the script.
+
+Movement, if any:
+- Whatever is in the way moves first. Use all three axes: parts that unfold in one plane hit each other.
+- Rotations blend one axis at a time, so large turns swing wide. Add key values in between.
+- Bend a body by turning nested joints, so it never stretches. Elements nest at most 64 deep, and each use counts as a level.
+- For scrolling, use timeline="scroll". It must read well backwards.
 
 The page:
 - npm install @es3d/es3d, then import { createStage } from '@es3d/es3d/stage'. Without a build step, import https://cdn.jsdelivr.net/npm/@es3d/es3d@<!--#echo var="VERSION" -->/browser/es3d-stage.min.js as a module.
-- The canvas takes the size of its parent. Give the parent a size in CSS, so the page does not jump when the scene appears.
-- The scene must not collide with the page either: it covers no text, link, menu or cookie notice at any width, and no text sits on it without enough contrast.
-- Scrolling belongs to the page. Pass interactive: false unless turning the scene helps the visitor.
-- Load it when it comes near the screen. Put a still picture or plain text in its place until then, and keep that if createStage throws or onError is called.
-- Everything the scene says must also be in text. Give the canvas role="img" and an aria-label, or aria-hidden="true" if it only repeats the text beside it.
-- The stage holds its clock still under prefers-reduced-motion. Make sure the still view makes sense by itself.
+- The canvas fills its parent. Size the parent in CSS so the page does not jump.
+- The scene never covers text, links, menus or notices, at any width or point of the movement. Text on top of it needs enough contrast.
+- Pass interactive: false unless turning the scene helps the visitor. The page must still scroll.
+- Load it near the screen. Show a still picture or text until then, and keep it if createStage throws or onError is called.
+- Say everything in text too. Give the canvas role="img" and an aria-label, or aria-hidden="true" if it repeats the text beside it.
+- The clock stops under prefers-reduced-motion. The still view must make sense.
 - Call stage.dispose() when a single-page app removes the scene.
-- Add nothing else: no other library, no tracking, no unrelated changes.
+- Add no other library, tracking or unrelated change.
 
 STEP 4: CHECK, THEN REPORT
 - Run npx @es3d/es3d validate scene.es3d and fix every error and warning.
-- Look at the page at 360, 768 and 1440 pixels wide, with a keyboard, with reduced motion and with WebGL switched off. If you cannot see it, say so and list what I should look at.
-- Then tell me which files you changed, how large the scene is, which lines set its colours, and how to take it out again.
+- Measure collisions with a script: at 40 or more points of the movement, test points on each part's surface against the other parts. Fix and repeat.
+- Test for flicker: draw a view twice with the camera moved by a hair. Colour that changes inside a surface, not at its outline, is two surfaces competing.
+- Look from the front, side, back and close up, at several points of the movement.
+- Look at the page at 360, 768 and 1440 pixels, by keyboard, with reduced motion and without WebGL.
+- Report the files changed, the scene's size, the lines that set its colours, how to remove it, and anything you could not check.
 
 MY SITE
 - Address or project folder:
 - What it should say, and to whom:
-- Anything to keep away from (pages, colours, frameworks):
+- Keep away from (pages, colours, frameworks):
 </pre>
 
 <h2>After that</h2>

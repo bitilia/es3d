@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!--#include virtual="head.html" -->
+<title>Prompt bank: 3D scenes to ask an AI for - ES3D</title>
+<meta name="description" content="Prompts to copy into an AI assistant, one for each kind of ES3D scene: a dragon that unfurls as you scroll, a place to fly through, a product that opens, a machine explained.">
+</head>
+<body>
+<!--#set var="page" value="ask-ai" -->
+<!--#set var="title" value="Prompt bank" -->
+<!--#include virtual="top.html" -->
+<h1>Prompt bank</h1>
+<p>Prompts for whole scenes. Copy one, put your own words between the square brackets, and give it to an assistant that can write files and run commands.</p>
+<p>Each prompt was written from a finished demo on this site, so you can see what it is aiming for. Expect a first draft, not a copy of the demo. The dragon took many rounds.</p>
+<p>Not sure what your site needs? <a href="../">Start with the general prompt</a>. It looks at your site and suggests a place for a scene.</p>
+<ul class="prompt-index">
+  <li><a href="#dragon">A dragon that unfurls as you scroll</a></li>
+  <li><a href="#village">A place you fly through</a></li>
+  <li><a href="#product">A product that opens</a></li>
+  <li><a href="#machine">A machine, explained as you scroll</a></li>
+</ul>
+
+<section class="prompt-entry" aria-labelledby="dragon">
+<h2 id="dragon">A dragon that unfurls as you scroll</h2>
+<a class="prompt-shot" href="../../demo/dragon/"><img src="../../images/demo-dragon.jpg" alt="A purple dragon with wings like petals, bowed over the ES3D logo in her arms" width="1600" height="1000" loading="lazy" decoding="async"><span>See the demo: Brood</span></a>
+<p>Change what she is holding, and the colours. The rest is what keeps her from tangling.</p>
+<p class="copy-row"><button type="button" class="button" data-copy="dragon-prompt" aria-describedby="dragon">Copy the prompt</button> <span class="copy-note" role="status"></span></p>
+<pre id="dragon-prompt" class="prompt">Build a dragon with ES3D (@es3d/es3d). She sleeps curled around something she is guarding. As the page scrolls she unfurls, looks at the visitor, opens her wings and shows what is in her arms.
+
+IN HER ARMS: [your logo, as extruded letters or shapes]
+COLOURS: [deep violet scales, pale lilac belly, petals from dark violet to near white, on a flat lilac page]
+
+THE DRAGON
+- A long, slender body with one continuous curve from the head to the end of the tail. Overlapping scales on the back and sides, wide smooth plates down the belly, a row of fins along the spine.
+- Wings like flowers: two fans of ten petals. Each petal has four bands of colour that follow its outline.
+- A smooth face with large eyes and slit pupils, thin branching antlers, long whiskers, and a small fan of petals behind each cheek.
+- No scenery at all. She floats on one flat colour, the same as the page.
+
+HOW TO BUILD HER
+- Write a script that writes the .es3d file. There is too much geometry to place by hand.
+- The body is two chains of nested groups that start at the hips, one up to the head and one down the tail. Each joint carries a ring or two of scales. Elements nest at most 64 deep, and each use counts as a level.
+- Describe each pose as a smooth curve in space. Work out the turn at every joint from it and animate only those turns, so the body bends and never stretches.
+- Scales stop where the belly plates begin, so none pokes through.
+- Build a petal as bands that share their edge points, not as sheets laid on top of each other. Space the petals of a fan apart along its axis.
+- An eye is a set of nested shells with a visible gap between each: white, iris, pupil, eyelid.
+- Each wing hangs from a bone, and the fan turns on the end of that bone.
+
+THE UNFURLING
+Tie all of it to the scroll with timeline="scroll", so it also runs backwards. Use smooth easing.
+1. Asleep in a loose spiral: tail outside, neck inside, wings shut over her flanks, eyes closed, hands closed over the treasure.
+2. The tail moves first. It swings out sideways, towards the viewer, before anything else moves. Use all three axes: a spiral that opens flat runs into itself.
+3. Only when the tail is clear, the body and neck rise. Antlers, mane and fins are small while she sleeps and grow as she gets room.
+4. The eyes open and the camera comes close to her face.
+5. The shut wings swing out around her arms, then behind her, and only then open, one petal after another.
+6. She holds out what she was guarding and bows her head over it. The hands stay below it, so that it can be read.
+7. The camera steps back to show all of her. After this, only a slow breath and a sway.
+
+THE PAGE
+A full-screen canvas that stays in place while six short captions scroll past on the left. No caption sits on top of her.
+
+<!--#include virtual="prompt-rules.html" --></pre>
+</section>
+
+<section class="prompt-entry" aria-labelledby="village">
+<h2 id="village">A place you fly through</h2>
+<a class="prompt-shot" href="../../demo/ashby/"><img src="../../images/demo-ashby.jpg" alt="A river, fields and a palisaded medieval village with its church and keep" width="1600" height="1000" loading="lazy" decoding="async"><span>See the demo: Ashby</span></a>
+<p>Good for a town, a campus, a venue or a resort. Name the real landmarks.</p>
+<p class="copy-row"><button type="button" class="button" data-copy="village-prompt" aria-describedby="village">Copy the prompt</button> <span class="copy-note" role="status"></span></p>
+<pre id="village-prompt" class="prompt">Build a small place with ES3D (@es3d/es3d) and fly the visitor through it as the page scrolls.
+
+THE PLACE: [a medieval village inside a palisade, with a river, fields, a church and a keep]
+LANDMARKS, IN THE ORDER WE PASS THEM: [the bridge, the gate, the market, the church, the keep]
+TIME AND WEATHER: [a clear early morning, long shadows]
+
+THE SCENE
+- Draw the plan first: ground, water, roads, then plots. Give me the plan in a few lines before you write any markup.
+- Three or four kinds of house, defined once each and placed many times with different sizes, turns and colours. Every door faces a road.
+- Scatter trees, fences and field rows, and keep them off the roads, the water and the buildings.
+- Give the landmarks the detail. Everything else stays simple.
+- The land has an edge that looks intended. No house stands half over it.
+
+THE FLIGHT
+- One smooth camera path on timeline="scroll", with one key view per landmark. The camera slows near each one.
+- The camera never passes through a roof, a tree or the ground. Test the path against them in your script.
+- One caption per landmark, beside it and never on top of it.
+- A little life on its own clock: smoke, a turning mill wheel, water. Nothing that pulls the eye from the landmark.
+
+<!--#include virtual="prompt-rules.html" --></pre>
+</section>
+
+<section class="prompt-entry" aria-labelledby="product">
+<h2 id="product">A product that opens</h2>
+<a class="prompt-shot" href="../../demo/parcel/"><img src="../../images/demo-parcel.jpg" alt="A red gift box with an ivory ribbon and bow" width="1600" height="1000" loading="lazy" decoding="async"><span>See the demo: Parcel</span></a>
+<p>Good for packaging, cases, appliances and anything with a lid.</p>
+<p class="copy-row"><button type="button" class="button" data-copy="product-prompt" aria-describedby="product">Copy the prompt</button> <span class="copy-note" role="status"></span></p>
+<pre id="product-prompt" class="prompt">Build my product with ES3D (@es3d/es3d), true to its measurements, and let the visitor open it.
+
+THE PRODUCT: [a gift box, 200 x 200 x 120 mm, with a hinged lid, a ribbon and a bow]
+FINISHES TO CHOOSE FROM: [red with ivory, forest green with gold, navy with silver]
+INSIDE: [tissue paper and a card]
+
+THE SCENE
+- Ask me for drawings, a CAD file or photographs before you guess a size. List every size you had to assume.
+- Model wall thickness, folds and small rounded edges. These are what make it look real.
+- One named material per finish, so that a change of colour is a change of one attribute.
+- Plain background, a soft shadow under the product, one main light.
+
+THE MOVEMENT
+- The lid turns on its actual hinge line. Whatever ties it shut comes off first and goes somewhere the lid will not pass.
+- Opening takes about a second and a half, eases at both ends, and runs backwards to close.
+- The contents fit inside the shut box, with room to spare.
+
+THE PAGE
+- The product on one side; its name, the finishes and an Open button on the other. The buttons are real buttons and work from a keyboard.
+- Dragging turns the product. It does not stop the page from scrolling.
+
+<!--#include virtual="prompt-rules.html" --></pre>
+</section>
+
+<section class="prompt-entry" aria-labelledby="machine">
+<h2 id="machine">A machine, explained as you scroll</h2>
+<a class="prompt-shot" href="../../demo/spoke/"><img src="../../images/demo-spoke.jpg" alt="A red bicycle with eight-spoke wheels" width="1600" height="1000" loading="lazy" decoding="async"><span>See the demo: Spoke</span></a>
+<p>Good for bicycles, watches, engines and tools: anything whose parts have a job.</p>
+<p class="copy-row"><button type="button" class="button" data-copy="machine-prompt" aria-describedby="machine">Copy the prompt</button> <span class="copy-note" role="status"></span></p>
+<pre id="machine-prompt" class="prompt">Build a working machine with ES3D (@es3d/es3d) and explain it part by part as the page scrolls.
+
+THE MACHINE: [a bicycle with a 28-tooth chainring and a 14-tooth cog]
+THE PARTS TO EXPLAIN, IN ORDER: [frame, chainring, chain, cog, wheel]
+
+THE SCENE
+- Get the mechanism right before the looks. Write down the ratios and centre distances first, and show them to me.
+- Use gear for gears and give the tooth counts. Meshing teeth share a pitch and sit between each other.
+- Everything that turns does so about its own axle, at the speed the ratio gives. The loop closes without a jump.
+- Tubes and rods meet at their joints, with no gaps and no ends poking out.
+
+THE TOUR
+- One camera path on timeline="scroll", with one key view per part. The part being explained fills about half of the screen.
+- The rest of the machine stays in view, so that the visitor knows where they are.
+- One caption per part: its name, and one sentence on what it does.
+- End on the whole machine, running.
+
+<!--#include virtual="prompt-rules.html" --></pre>
+</section>
+
+<!--#include virtual="bottom.html" -->
+<script type="module" src="../../site/copy.js"></script>
+</body>
+</html>
