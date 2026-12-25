@@ -166,6 +166,38 @@ test('command line: OpenSCAD import reads nested include/use companions inside i
   }
 });
 
+test('command line: OpenSCAD import reads use and STL companions, including file= after other arguments', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-scad-stl-'));
+  try {
+    const stl = 'solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid t\n';
+    fs.writeFileSync(path.join(dir, 'gem.stl'), stl);
+    fs.writeFileSync(path.join(dir, 'lib.scad'), 'module part() cube(4);\n');
+    fs.writeFileSync(path.join(dir, 'use.scad'), 'use <lib.scad>\npart();\n');
+    fs.writeFileSync(path.join(dir, 'plain.scad'), 'import("gem.stl");\n');
+    fs.writeFileSync(path.join(dir, 'named.scad'), 'import(convexity=3, file="gem.stl");\n');
+
+    const run = (file) =>
+      spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', path.join(dir, file)], {
+        cwd: path.join(import.meta.dirname, '..'),
+        encoding: 'utf8',
+      });
+
+    const used = run('use.scad');
+    assert.equal(used.status, 0, used.stderr);
+    assert.match(used.stdout, /size="4 4 4"/);
+    assert.doesNotMatch(used.stderr, /Missing included file/);
+
+    for (const file of ['plain.scad', 'named.scad']) {
+      const imported = run(file);
+      assert.equal(imported.status, 0, imported.stderr);
+      assert.match(imported.stdout, /<mesh\b/, file);
+      assert.doesNotMatch(imported.stderr, /import\(\) was omitted/, file);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
 test('OpenSCAD: rands, search and division by zero', async () => {
   const programs = {
     'cube(search("c", "abcd")[0]);': 2,

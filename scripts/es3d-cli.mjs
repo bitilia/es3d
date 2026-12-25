@@ -374,6 +374,14 @@ const structured = (format) => async (opts, text) => {
   for (const note of out.notes || []) process.stderr.write(`${note}\n`);
 };
 
+/** The STL path named by an OpenSCAD `import()` call, positional or `file=`. */
+function scadImportFile(args) {
+  const named = /\bfile\s*=\s*["']([^"'\r\n]+)["']/.exec(args);
+  if (named) return named[1].trim();
+  const first = /^\s*["']([^"'\r\n]+)["']/.exec(args);
+  return first ? first[1].trim() : '';
+}
+
 /** Companion files (`include`, `use`, and STL `import()`) read beside an OpenSCAD program. */
 function scadCompanions(scadPath, bytes) {
   if (scadPath === '-') return [];
@@ -382,17 +390,17 @@ function scadCompanions(scadPath, bytes) {
   const visited = new Set([path.resolve(scadPath)]);
   const queue = [{ file: path.resolve(scadPath), text: new TextDecoder().decode(bytes) }];
   const refPatterns = [
-    /\b(?:include|use)\s*<([^>\r\n]+)>/g,
-    /\bimport\s*\(\s*(?:file\s*=\s*)?["']([^"'\r\n]+)["']/g,
+    { rx: /\b(?:include|use)\s*<([^>\r\n]+)>/g, file: (m) => m[1].trim() },
+    { rx: /\bimport\s*\(([^)]*)\)/g, file: (m) => scadImportFile(m[1]) },
   ];
   while (queue.length) {
     const cur = queue.shift();
     const curDir = path.dirname(cur.file);
-    for (const rx of refPatterns) {
+    for (const { rx, file } of refPatterns) {
       rx.lastIndex = 0;
       let m;
       while ((m = rx.exec(cur.text))) {
-        const raw = m[1].trim();
+        const raw = file(m);
         if (!raw) continue;
         const resolved = path.resolve(curDir, raw);
         const inside = path.relative(rootDir, resolved);
