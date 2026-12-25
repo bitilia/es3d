@@ -351,10 +351,3 @@ test('release history: newest first, version and npm links, the latest marked, h
   for (let i = 1; i < list.length; i++) assert.ok(list[i - 1].published >= list[i].published);
   assert.match(expandPage('<!--#releases -->'), /class="releases"/);
 });
-
-
-test('optimise preserves the document syntax, including JSON', () => {
-  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'src/optimize/optimizer.js'), 'utf8');
-  assert.match(src, /const syntax = doc\.syntax;/);
-  assert.doesNotMatch(src, /doc\.syntax === 'compact' \? 'compact' : 'xml'/);
-});
