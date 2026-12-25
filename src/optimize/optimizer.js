@@ -503,7 +503,7 @@ export function optimize(doc, options = {}) {
   if (opts.collapseGroups) collapseGroups(root, report);
   if (opts.removeUnused) removeUnused(root, report);
   const out = new Document({ root, syntax: doc.syntax, leading: doc.leading, trailing: doc.trailing });
-  const syntax = doc.syntax === 'compact' ? 'compact' : 'xml';
+  const syntax = doc.syntax;
   // Passes rewrite attributes without updating typed values, and new <repeat>/<use>
   // nodes have none, so serialize cannot quantize until the text is parsed again.
   let text = serialize(out, { syntax, pretty: true });

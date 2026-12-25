@@ -229,6 +229,24 @@ test('the optimizer preserves the rendered scene', () => {
   }
 });
 
+test('the optimizer keeps markup, compact and JSON syntax', () => {
+  const samples = {
+    xml: '<es3d version="1"><sphere radius="1"/></es3d>',
+    compact: 'es3d version=1 { sphere r=1 }',
+    json: '["es3d", {"version":"1"}, ["#comment", " keep me "], ["sphere", {"radius":"1"}]]',
+  };
+  for (const [syntax, src] of Object.entries(samples)) {
+    const doc = parse(src);
+    assert.ok(doc.ok, formatDiagnostics(doc));
+    assert.equal(doc.syntax, syntax);
+    const out = optimize(doc);
+    const again = parse(out.text);
+    assert.ok(again.ok, `${syntax}: ${formatDiagnostics(again)}\n${out.text}`);
+    assert.equal(again.syntax, syntax, syntax);
+  }
+  assert.match(optimize(parse(samples.json)).text, /"#comment"/);
+});
+
 test('the optimizer finds repeated parts and linear patterns', () => {
   const src = `<es3d version="1">
     <box position="0,0,0" size="1,2,3" color="#123456"/><box position="2,0,0" size="1,2,3" color="#123456"/>
