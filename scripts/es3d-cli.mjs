@@ -29,7 +29,7 @@ const HELP = `es3d <command> [options] <input>
 Commands
   validate   parse, validate and build the scene; print diagnostics (exit 1 on errors).
              Repeated warnings are grouped; --json lists every one
-  fmt        pretty-print, keeping the syntax (markup or compact)
+  fmt        pretty-print, keeping the syntax (markup, compact or JSON)
   minify     minified markup (short attribute aliases, no comments)
   compact    convert to the compact syntax           (--min for one line)
   markup     convert to the markup syntax            (--min for minified)
