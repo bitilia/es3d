@@ -843,9 +843,9 @@ table.gallery img {
 }
 
 /* Media: a bento of tiles, newest first. A wide tile spans two columns and a
-   tall one two rows; dense flow fills the gaps. Two themes: the author's own
-   pieces on mint paper, and pieces written outside the project on ink with an
-   amber "Independent" badge, so the difference never rests on colour alone. */
+   tall one two rows; dense flow fills the gaps. Every tile is light mint paper.
+   A piece written outside the project keeps that tile and adds an amber
+   "Independent" badge. */
 
 .media-list {
   display: grid;
@@ -887,25 +887,11 @@ table.gallery img {
     border-color 200ms ease;
 }
 
-.media-independent {
-  --tile-bg: #1d2427;
-  --tile-line: #1d2427;
-  --tile-line-hover: #f2c14e;
-  --tile-text: #e8eeec;
-  --tile-muted: #a9b5b2;
-  --tile-link: #ffffff;
-  --tile-shadow: rgba(0, 0, 0, 0.55);
-}
-
 .media-item:hover,
 .media-item:has(h2 a:focus-visible) {
   border-color: var(--tile-line-hover);
   transform: translateY(-3px);
   box-shadow: 0 12px 24px -14px var(--tile-shadow);
-}
-
-.media-independent :focus-visible {
-  outline-color: #f2c14e;
 }
 
 .media-item a,
