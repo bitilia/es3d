@@ -24,14 +24,14 @@
         <span class="gap"></span>
         <button type="button" class="menu-button" data-menu="open-menu">Open</button>
         <div id="open-menu" class="menu" popover="auto">
-          <button id="btn-open" type="button">Open a file… <small>or drop one anywhere</small></button>
+          <button id="btn-open" type="button">Open files… <small>or drop them anywhere</small></button>
           <button id="btn-new" type="button">New, empty</button>
           <hr />
           <div class="menu-group">Examples</div>
           <div id="examples"></div>
           <button id="btn-example" type="button">Little house <small>points and planes</small></button>
         </div>
-        <input type="file" id="file-input" accept=".es3d,.svg,.svgz,.obj,.stl,.step,.stp,.p21,.gltf,.glb,.json,.gz,.x3d,.x3dv,.usda,.scad" hidden />
+        <input type="file" id="file-input" multiple accept=".es3d,.svg,.svgz,.obj,.mtl,.stl,.step,.stp,.p21,.gltf,.glb,.bin,.json,.gz,.x3d,.x3dv,.usda,.scad" hidden />
         <button type="button" class="menu-button primary" data-menu="export-menu">Save</button>
         <div id="export-menu" class="menu" popover="auto">
           <button type="button" data-export="source">ES3D, as written <small>Ctrl+S</small></button>
@@ -204,7 +204,7 @@
       </aside>
     </main>
 
-    <div id="drop-overlay" class="drop-overlay"><div>Drop to open<small>ES3D, SVG, OBJ, STL, STEP, glTF, X3D, USDA or OpenSCAD</small></div></div>
+    <div id="drop-overlay" class="drop-overlay"><div>Drop to open<small>ES3D, SVG, OBJ (with its .mtl), STL, STEP, glTF (.glb, or .gltf with its .bin), X3D, USDA or OpenSCAD</small></div></div>
     <div id="toasts" class="toasts" role="status"></div>
     <script type="module" src="../site/studio.js"></script>
   </body>

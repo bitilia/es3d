@@ -217,8 +217,7 @@ export class App {
   bindFiles() {
     $('#btn-open').addEventListener('click', () => $('#file-input').click());
     $('#file-input').addEventListener('change', async (e) => {
-      const f = e.target.files[0];
-      if (f) await this.openFile(f);
+      if (e.target.files.length) await this.openFile(e.target.files);
       e.target.value = '';
     });
     $('#btn-new').addEventListener('click', () => this.openFile(new File([EMPTY], 'untitled.es3d')));
@@ -304,8 +303,7 @@ export class App {
     window.addEventListener('drop', async (e) => {
       e.preventDefault();
       enter(-Infinity);
-      const f = e.dataTransfer.files[0];
-      if (f) await this.openFile(f);
+      if (e.dataTransfer.files.length) await this.openFile(e.dataTransfer.files);
     });
   }
 
@@ -465,13 +463,15 @@ export class App {
     if (url.href !== location.href) history.replaceState(history.state, '', url);
   }
 
-  /** Open a file as the user's own document; whether it could be read. */
-  async openFile(file) {
+  /** Open a file, or a main file with its companions, as the user's own document; whether it could be read. */
+  async openFile(fileOrFiles) {
+    const files = fileOrFiles && typeof fileOrFiles.arrayBuffer === 'function' ? [fileOrFiles] : Array.from(fileOrFiles || []);
+    const file = files.find((f) => !/\.(mtl|bin|png|jpe?g|webp|gif|ktx2|dds|tga|bmp)$/i.test(f.name || '')) || files[0];
     let r;
     try {
-      r = await loadFile(file);
+      r = await loadFile(files);
     } catch (e) {
-      this.toast(`Could not open ${file.name}: ${e.message}`, 'error');
+      this.toast(`Could not open ${file?.name || 'the file'}: ${e.message}`, 'error');
       return false;
     }
     const text = r.text;
