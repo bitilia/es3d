@@ -68,6 +68,7 @@ export const PAGES = [
   { file: 'ask-ai/prompts/index.html', name: 'Prompt bank', image: 'demo-dragon.jpg' },
   { file: 'history/index.html', name: 'Release history' },
   { file: 'faq/index.html', name: 'FAQ' },
+  { file: 'infinite3d/index.html', name: 'Infinite3D Agent' },
   { file: 'benchmark-devices/index.html', name: 'Benchmarks', image: 'studio-forest.jpg' },
   { file: 'convert/index.html', name: 'File converter' },
   { file: 'studio/index.html', name: 'ES3D Studio' },

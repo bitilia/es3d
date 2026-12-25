@@ -1,5 +1,6 @@
 <!--
 Thank you. See CONTRIBUTING.md. Every pull request addresses an issue: open one first if there is none.
+Choose `development` as the base branch above, not `main`.
 -->
 
 Fixes #

@@ -2,7 +2,7 @@
 
 Thank you for helping. ES3D is a file format and its reference implementation, so a change is judged by two things: does it keep the format strict and readable, and does it keep every reader drawing the same picture. This page says how to report a problem and how to send a change that can be merged.
 
-Repository: [github.com/bitilia/es3d](https://github.com/bitilia/es3d) · Target branch: `main` · Documentation: [es3d.org](https://es3d.org)
+Repository: [github.com/bitilia/es3d](https://github.com/bitilia/es3d) · Target branch: `development` · Documentation: [es3d.org](https://es3d.org)
 
 ## Start with an issue
 
@@ -19,6 +19,8 @@ Large changes of any kind are discussed in their issue before work starts, so th
 
 **Every pull request addresses an issue and names it.** Write `Fixes #123` (or `Refs #123` when it does not close it) in the description. A pull request without an issue is asked to open one first, even for a small fix, so the problem is recorded apart from its solution.
 
+**Every pull request goes to `development`, not `main`.** Start your branch from `development`, and choose `development` as the base when you open the pull request: GitHub suggests `main`. Maintainers move tested changes from `development` to `main`, which is what [es3d.org](https://es3d.org) is built from. An issue may therefore stay open until its fix reaches `main`. If you opened a pull request against `main` by mistake, change its base with *Edit* next to the title; you do not need to open a new one.
+
 Keep a pull request to one change. Explain the problem, your approach, what you checked, and anything you were unsure about. Answer review comments in the thread, and push fixes as new commits.
 
 ### Set up
@@ -26,7 +28,8 @@ Keep a pull request to one change. Explain the problem, your approach, what you 
 You need Node.js 22 or newer and npm.
 
 ```bash
-# fork the repository on GitHub, then clone your fork and:
+# fork the repository on GitHub with all its branches (untick "Copy the main branch only"),
+# clone your fork, switch to the development branch and:
 npm install
 npx playwright install chromium      # for the render and shader checks
 npm run dev                          # the site, Studio, the converter and the demos at http://localhost:5173
@@ -83,6 +86,16 @@ So whatever tools you use:
 - **You are the author.** A commit has a person as its author. Your issue and pull request are in your words, or at least words you have read and stand behind.
 
 A pull request that looks like nobody checked it may be closed with a request to redo it. That is about care, never about the tool.
+
+## Infinite3D Agent
+
+[@infinite3d](https://github.com/infinite3d) is this project's own automation account, run by the maintainers. AI models write what it posts. It is a [limited beta](https://es3d.org/infinite3d/) and does not run all the time, so do not wait for it: a person can always review your work. It may comment on issues and pull requests, review changes, open issues, and open pull requests to `development`. It is allowed to author commits here, as an exception to the rule above that a commit has a person as its author. Apart from Dependabot, no other automated account may do so without asking the maintainers first.
+
+- **A person decides what is merged.** Infinite3D Agent never approves or merges a contributor's pull request. The only thing it merges is small package updates from Dependabot, into `development`, once every check has passed.
+- **You keep the credit for your work.** When a pull request has good code but cannot be merged as it is, the agent may open a new one that builds on it and close the original with a link to the new one. It does this when you agree or ask for help, or when you have not answered for at least a week. Your commits keep you as their author, and where your code was rewritten you are named as co-author.
+- **You can disagree with it.** Say so in the thread, or ask there for a person to look. If you want to finish your pull request yourself, say that too.
+
+**Report problems with Infinite3D Agent to [@bitilia](https://github.com/bitilia)**: a wrong or unhelpful comment, missing credit, a pull request closed by mistake, or anything else it should not have done. Mention @bitilia in the thread where it happened, or [open an issue](https://github.com/bitilia/es3d/issues/new/choose) that mentions @bitilia and links to it.
 
 ## Beyond code
 

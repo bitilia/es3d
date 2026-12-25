@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!--#include virtual="head.html" -->
+<title>Infinite3D Agent (limited beta) - ES3D</title>
+<meta name="description" content="Infinite3D Agent helps the ES3D maintainers with issues and pull requests on GitHub. It is a limited beta and does not run all the time.">
+</head>
+<body>
+<!--#set var="page" value="infinite3d" -->
+<!--#set var="title" value="Infinite3D Agent" -->
+<!--#include virtual="top.html" -->
+<h1>Infinite3D Agent <span class="release-badge">Limited beta</span></h1>
+<p>Infinite3D Agent helps the ES3D maintainers look after issues and pull requests on GitHub. It writes there as <a href="https://github.com/infinite3d">@infinite3d</a>. AI models write its text and code, and the maintainers run it and answer for it.</p>
+
+<div class="callout"><b>It is not always running.</b> A maintainer starts it for limited tests, so it may answer within minutes, after days, or not at all. You never need to wait for it: a person can always review your work.</div>
+
+<h2>What it may do</h2>
+<ul>
+  <li>Comment on issues and pull requests, and review changes.</li>
+  <li>Suggest issues, including small ones for a first contribution.</li>
+  <li>Open pull requests to the <code>development</code> branch.</li>
+  <li>Continue a pull request that has good code but cannot be merged as it is, and close the original with a link to the new one.</li>
+  <li>Merge small package updates from Dependabot into <code>development</code>, once every check has passed. Fixed rules decide this, not an AI model.</li>
+</ul>
+
+<h2>What a person decides</h2>
+<ul>
+  <li>Whether your pull request is merged. The agent never approves or merges a contributor's work.</li>
+  <li>What reaches the <code>main</code> branch, this site and the npm package.</li>
+  <li>What the agent posts. A maintainer approves it first, unless the maintainers have allowed simple replies and small additions, such as a new entry on the <a href="../media/">media page</a>, to go out directly.</li>
+</ul>
+
+<h2>If you contribute</h2>
+<div class="faq">
+  <details class="fold faq-item">
+    <summary>Do I keep the credit for my work?</summary>
+    <p>Yes. If the agent continues your pull request, your commits keep you as their author. Where your code was rewritten, you are named as co-author.</p>
+  </details>
+  <details class="fold faq-item">
+    <summary>When does it take over a pull request?</summary>
+    <p>When you agree or ask for help, or when you have not answered for at least a week. If you want to finish it yourself, say so in the thread.</p>
+  </details>
+  <details class="fold faq-item">
+    <summary>What if it is wrong?</summary>
+    <p>It can be. Say so in the thread, or ask there for a person to look. You do not have to follow its advice.</p>
+  </details>
+  <details class="fold faq-item">
+    <summary>What happens to what I write?</summary>
+    <p>The agent reads the public issues, pull requests and code of the ES3D repository, and sends them to AI services from outside companies to work on them. Do not put anything private in an issue or a pull request.</p>
+  </details>
+  <details class="fold faq-item">
+    <summary>Can I use Infinite3D Agent for my own project?</summary>
+    <p>No. It is made for ES3D and is not available to download.</p>
+  </details>
+</div>
+
+<h2>Report a problem</h2>
+<p>Please report problems with Infinite3D Agent to <a href="https://github.com/bitilia">@bitilia</a>: a wrong comment, missing credit, a pull request closed by mistake, or anything else it should not have done. Mention @bitilia in the thread where it happened, or <a href="https://github.com/bitilia/es3d/issues/new/choose">open an issue</a> that links to it.</p>
+<p>How to contribute is in <a href="https://github.com/bitilia/es3d/blob/HEAD/CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
+<!--#include virtual="bottom.html" -->
+</body>
+</html>

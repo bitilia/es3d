@@ -89,7 +89,7 @@ npm run dev     # the site, Studio, the converter and the demos at http://localh
 npm test        # the unit tests
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) explains how to report an issue, which checks a pull request runs, and how AI tools may be used. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code fits together and lists every script.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to report an issue, which branch to use (`development`), which checks a pull request runs, and how AI tools may be used. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code fits together and lists every script.
 
 ## License
 
@@ -97,4 +97,4 @@ Apache-2.0. See [LICENSE](LICENSE).
 
 ## Generative AI Use Disclaimer
 
-Generative AI was used throughout this project, including documentation, and contributors are welcome to use it too. A person reviewed and is responsible for every change; see [CONTRIBUTING.md](CONTRIBUTING.md#ai-tools-yes-please).
+Generative AI was used throughout this project, including documentation, and contributors are welcome to use it too. A person reviewed and is responsible for every change; see [CONTRIBUTING.md](CONTRIBUTING.md#ai-tools).

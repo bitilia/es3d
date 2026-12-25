@@ -1,10 +1,12 @@
 # Weekly pull requests for outdated development dependencies and workflow
 # actions. Minor and patch updates arrive grouped in one pull request; a new
-# major version gets a pull request of its own.
+# major version gets a pull request of its own. They go to development, like
+# every pull request; security updates always go to the default branch, main.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /
+    target-branch: development
     schedule:
       interval: weekly
     groups:
@@ -12,6 +14,7 @@ updates:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
+    target-branch: development
     schedule:
       interval: weekly
     groups:
