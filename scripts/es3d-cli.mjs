@@ -201,11 +201,12 @@ function compiled(input) {
 }
 
 /** Material library of an OBJ file: its mtllib, else <name>.mtl next to it. */
-function mtlFor(objPath, text) {
+function mtlFor(objPath, text, name = path.basename(objPath)) {
   if (objPath === '-') return '';
   const dir = path.dirname(objPath);
   const m = /^mtllib\s+(.+)$/m.exec(text);
-  const candidates = [m ? path.join(dir, m[1].trim()) : null, objPath.replace(/\.obj$/i, '') + '.mtl'].filter(Boolean);
+  const fallback = path.join(dir, name.replace(/\.obj$/i, '') + '.mtl');
+  const candidates = [m ? path.join(dir, m[1].trim()) : null, fallback].filter(Boolean);
   for (const c of candidates) if (fs.existsSync(c)) return fs.readFileSync(c, 'utf8');
   return '';
 }
@@ -439,7 +440,7 @@ function companionsOf(input, name, bytes) {
   if (kind === 'scad') return scadCompanions(input, bytes);
   if (kind !== 'obj') return [];
   const text = new TextDecoder().decode(bytes);
-  const mtl = mtlFor(input, text);
+  const mtl = mtlFor(input, text, name);
   if (!mtl) return [];
   const lib = (/^mtllib\s+(.+?)\s*$/m.exec(text) || [])[1] || name.replace(/\.obj$/i, '.mtl');
   return [{ name: lib.split(/[\\/]/).pop(), bytes: new TextEncoder().encode(mtl) }];
