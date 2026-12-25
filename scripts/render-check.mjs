@@ -84,6 +84,15 @@ function settled() {
 }
 
 /**
+ * The page has drawn everything, and its picture has arrived. A WebGPU frame reaches the page through
+ * a copy that finishes later; without waiting for it a slow machine photographs an empty canvas.
+ */
+async function drawnCompletely(page) {
+  await page.evaluate(settled);
+  await page.evaluate(() => window.es3d.renderer.finish());
+}
+
+/**
  * Draw test/render/fragments.html in both modes with every backend and
  * require identical pictures. Returns the number of failures.
  */
@@ -303,7 +312,7 @@ async function drawScene(browser, base, id, scene) {
     await page.goto(`${base}studio/?${q}`);
     // drawn, with every level of detail and texture in place
     await page.waitForFunction(() => window.__es3dReady || window.__es3dError, null, { timeout: 60000 });
-    await page.evaluate(settled);
+    await drawnCompletely(page);
     const label = await page.$eval('#backend-label', (el) => el.textContent);
     if (!/WebGL2|WebGPU/.test(label)) {
       console.log(`${scene.padEnd(12)} ${id.padEnd(7)} skipped: ${label}`);
@@ -313,7 +322,7 @@ async function drawScene(browser, base, id, scene) {
     const picture = await capture();
     if (scene !== RECOVERY_SCENE) return { picture };
     await page.evaluate(loseGpu);
-    await page.evaluate(settled);
+    await drawnCompletely(page);
     return { picture, recovered: await capture() };
   } finally {
     await page.close();
