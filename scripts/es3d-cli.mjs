@@ -423,7 +423,7 @@ function scadCompanions(scadPath, bytes) {
         if (visited.has(resolved) || !fs.existsSync(resolved)) continue;
         visited.add(resolved);
         const fileBytes = new Uint8Array(fs.readFileSync(resolved));
-        out.push({ name: path.basename(resolved), bytes: fileBytes });
+        out.push({ name: inside, bytes: fileBytes });
         if (/\.scad$/i.test(resolved)) {
           queue.push({ file: resolved, text: new TextDecoder().decode(fileBytes) });
         }
