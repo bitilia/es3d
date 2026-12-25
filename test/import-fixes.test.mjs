@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { importFiles, exportFormat, compile, parse, svgToES3D } from '../src/index.js';
 
@@ -131,6 +132,29 @@ test('command line: a glTF file cannot read outside its folder, and a stray % is
     assert.notEqual(run('out.gltf').status, 0);
     const inside = run('in.gltf');
     assert.equal(inside.status, 0, inside.stderr);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
+test('command line: gzipped OpenSCAD import matches unpacked import', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-scad-gz-'));
+  try {
+    const scad = 'cube(2);\n';
+    const plainPath = path.join(dir, 'cube.scad');
+    const gzPath = path.join(dir, 'cube.scad.gz');
+    fs.writeFileSync(plainPath, scad);
+    fs.writeFileSync(gzPath, zlib.gzipSync(scad));
+    const run = (file) =>
+      spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', file], {
+        cwd: path.join(import.meta.dirname, '..'),
+        encoding: 'utf8',
+      });
+    const plain = run(plainPath);
+    const gz = run(gzPath);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.equal(gz.status, 0, gz.stderr);
+    assert.equal(gz.stdout, plain.stdout);
   } finally {
     fs.rmSync(dir, { recursive: true });
   }

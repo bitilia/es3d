@@ -146,8 +146,15 @@ function readInput(file) {
   } catch (e) {
     fail(`cannot read ${file}: ${e.code === 'ENOENT' ? 'no such file' : e.message}`);
   }
-  if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = zlib.gunzipSync(bytes);
-  return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const gzipped = bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  if (gzipped) bytes = zlib.gunzipSync(bytes);
+  return { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), gzipped };
+}
+
+function unpackedName(name) {
+  if (/\.svgz$/i.test(name)) return name.replace(/\.svgz$/i, '.svg');
+  if (/\.gz$/i.test(name)) return name.slice(0, -3);
+  return name;
 }
 
 /** ES3D input as text (markup, compact or JSON). */
@@ -386,8 +393,9 @@ function companionsOf(input, name, bytes) {
   return [{ name: lib.split(/[\\/]/).pop(), bytes: new TextEncoder().encode(mtl) }];
 }
 
-async function importCommand(opts, bytes) {
-  const name = opts.input === '-' ? 'stdin' : path.basename(opts.input);
+async function importCommand(opts, bytes, gzipped = false) {
+  const rawName = opts.input === '-' ? 'stdin' : path.basename(opts.input);
+  const name = gzipped ? unpackedName(rawName) : rawName;
   const files = [{ name, bytes }, ...companionsOf(opts.input, name, bytes)];
   const mesh = { ...opts.mesh };
   if (Number.isFinite(opts.precision)) mesh.precision = opts.precision;
@@ -437,8 +445,8 @@ async function main() {
   const importing = opts.cmd === 'import';
   if (!importing && !Object.hasOwn(COMMANDS, opts.cmd)) fail(`unknown command '${opts.cmd}' (try --help)`);
   if (!opts.input) fail(`${opts.cmd}: missing input file (use - for stdin)`);
-  const bytes = readInput(opts.input);
-  if (importing) await importCommand(opts, bytes);
+  const { bytes, gzipped } = readInput(opts.input);
+  if (importing) await importCommand(opts, bytes, gzipped);
   else await COMMANDS[opts.cmd](opts, es3dInput(bytes));
 }
 
