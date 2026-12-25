@@ -26,6 +26,8 @@ const SQ = 39;
 const BANG = 33;
 const QM = 63;
 const AMP = 38;
+const LBRACK = 91;
+const RBRACK = 93;
 
 function isSpace(c) {
   return c === 32 || c === 10 || c === 9 || c === 13;
@@ -124,8 +126,7 @@ export class XmlTokenizer {
         return { type: Tok.CDATA, text: s.slice(start + 9, end), start, end: end + 3 };
       }
       if (s.startsWith('<!DOCTYPE', start) || s.startsWith('<!doctype', start)) {
-        const end = s.indexOf('>', start);
-        if (end < 0) this.fail('E_UNTERMINATED_DOCTYPE', "Unterminated DOCTYPE: missing '>'.", start, 9);
+        const end = this.scanDoctype(start);
         this.i = end + 1;
         return { type: Tok.DOCTYPE, start, end: end + 1 };
       }
@@ -159,6 +160,46 @@ export class XmlTokenizer {
     this.i = j;
     this.inTag = true;
     return { type: Tok.OPEN, name: s.slice(nameStart, j), start, nameStart, nameEnd: j };
+  }
+
+  scanDoctype(start) {
+    const s = this.s;
+    let i = start + 9;
+    let inSubset = false;
+    while (i < this.n) {
+      const c = s.charCodeAt(i);
+      if (c === DQ || c === SQ) {
+        const close = s.indexOf(c === DQ ? '"' : "'", i + 1);
+        if (close < 0) this.fail('E_UNTERMINATED_DOCTYPE', 'Unterminated DOCTYPE: missing closing quote.', start, 9);
+        i = close + 1;
+        continue;
+      }
+      if (inSubset) {
+        if (c === LT && s.startsWith('<!--', i)) {
+          const close = s.indexOf('-->', i + 4);
+          if (close < 0) this.fail('E_UNTERMINATED_DOCTYPE', "Unterminated DOCTYPE: missing '-->'.", start, 9);
+          i = close + 3;
+          continue;
+        }
+        if (c === LT && s.startsWith('<?', i)) {
+          const close = s.indexOf('?>', i + 2);
+          if (close < 0) this.fail('E_UNTERMINATED_DOCTYPE', "Unterminated DOCTYPE: missing '?>'.", start, 9);
+          i = close + 2;
+          continue;
+        }
+        if (c === RBRACK) inSubset = false;
+        i++;
+        continue;
+      }
+      if (c === LBRACK) {
+        inSubset = true;
+        i++;
+        continue;
+      }
+      if (c === GT) return i;
+      i++;
+    }
+    this.fail('E_UNTERMINATED_DOCTYPE', "Unterminated DOCTYPE: missing '>'.", start, 9);
   }
 
   nextInTag() {
