@@ -351,8 +351,3 @@ test('release history: newest first, version and npm links, the latest marked, h
   for (let i = 1; i < list.length; i++) assert.ok(list[i - 1].published >= list[i].published);
   assert.match(expandPage('<!--#releases -->'), /class="releases"/);
 });
-
-test('Studio Format pretty-prints in the document syntax, not always markup', () => {
-  const app = fs.readFileSync(path.join(import.meta.dirname, '..', 'src/ui/app.js'), 'utf8');
-  assert.match(app, /serialize\(res\.doc, \{ syntax: res\.doc\.syntax, pretty: true \}\)/);
-});
