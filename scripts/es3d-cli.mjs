@@ -374,10 +374,50 @@ const structured = (format) => async (opts, text) => {
   for (const note of out.notes || []) process.stderr.write(`${note}\n`);
 };
 
-/** The files that an OBJ or glTF file refers to, read from next to it. */
+/** Companion files (`include`, `use`, and STL `import()`) read beside an OpenSCAD program. */
+function scadCompanions(scadPath, bytes) {
+  if (scadPath === '-') return [];
+  const rootDir = path.resolve(path.dirname(scadPath));
+  const out = [];
+  const visited = new Set([path.resolve(scadPath)]);
+  const queue = [{ file: path.resolve(scadPath), text: new TextDecoder().decode(bytes) }];
+  const refPatterns = [
+    /\b(?:include|use)\s*<([^>\r\n]+)>/g,
+    /\bimport\s*\(\s*(?:file\s*=\s*)?["']([^"'\r\n]+)["']/g,
+  ];
+  while (queue.length) {
+    const cur = queue.shift();
+    const curDir = path.dirname(cur.file);
+    for (const rx of refPatterns) {
+      rx.lastIndex = 0;
+      let m;
+      while ((m = rx.exec(cur.text))) {
+        const raw = m[1].trim();
+        if (!raw) continue;
+        const resolved = path.resolve(curDir, raw);
+        const inside = path.relative(rootDir, resolved);
+        if (inside.startsWith('..') || path.isAbsolute(inside)) {
+          process.stderr.write(`warning: companion ${raw} is outside the model's folder and was not read\n`);
+          continue;
+        }
+        if (visited.has(resolved) || !fs.existsSync(resolved)) continue;
+        visited.add(resolved);
+        const fileBytes = new Uint8Array(fs.readFileSync(resolved));
+        out.push({ name: path.basename(resolved), bytes: fileBytes });
+        if (/\.scad$/i.test(resolved)) {
+          queue.push({ file: resolved, text: new TextDecoder().decode(fileBytes) });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** The files that an OBJ, glTF, or OpenSCAD file refers to, read from next to it. */
 function companionsOf(input, name, bytes) {
   const kind = detectKind(name, bytes);
   if (kind === 'gltf') return gltfCompanions(input, bytes);
+  if (kind === 'scad') return scadCompanions(input, bytes);
   if (kind !== 'obj') return [];
   const text = new TextDecoder().decode(bytes);
   const mtl = mtlFor(input, text);
