@@ -236,6 +236,26 @@ test('optimize and expand quantize numbers only when precision is set', () => {
   assert.doesNotMatch(rounded, /0\.12345|1\.23456/);
 });
 
+test('optimize --precision rounds a document the optimizer rewrites', () => {
+  const materials = parse('<es3d version="1"><material id="a" color="#ff0000"/><material id="b" color="#ff0000"/><box material="a"/><box material="b" position="1.23456,0,0"/></es3d>');
+  assert.ok(materials.ok, formatDiagnostics(materials));
+  const merged = optimize(materials, { precision: 1 });
+  assert.match(merged.text, /material="a"/);
+  assert.doesNotMatch(merged.text, /material="b"|id="b"/);
+  assert.match(merged.text, /position="1\.2,0,0"/);
+  const mesh = parse('<es3d version="1"><mesh positions="0.12345 0 0 1 0 0 0 1 0 0.12345 0 0" indices="0 1 2 3 1 2"/></es3d>');
+  assert.ok(mesh.ok, formatDiagnostics(mesh));
+  const welded = optimize(mesh, { precision: 1 });
+  assert.match(welded.text, /positions="0\.1 0 0 1 0 0 0 1 0"/);
+  assert.match(welded.text, /indices="0 1 2 0 1 2"/);
+  assert.doesNotMatch(welded.text, /0\.12345/);
+  const boxes = parse('<es3d version="1"><box position="0,0,0" size="1,2,3"/><box position="1.23456,0,0" size="1,2,3"/><box position="2.46912,0,0" size="1,2,3"/></es3d>');
+  assert.ok(boxes.ok, formatDiagnostics(boxes));
+  const patterned = optimize(boxes, { precision: 1 });
+  assert.match(patterned.text, /step="translate\(1\.2,0,0\)"/);
+  assert.doesNotMatch(patterned.text, /1\.23456/);
+});
+
 test('procedural expansion is equivalent and much larger', () => {
   const r0 = compile(fs.readFileSync(new URL('04-forest.es3d', examples), 'utf8'));
   const expanded = expandProcedural(r0.doc);

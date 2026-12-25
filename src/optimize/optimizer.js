@@ -503,8 +503,18 @@ export function optimize(doc, options = {}) {
   if (opts.collapseGroups) collapseGroups(root, report);
   if (opts.removeUnused) removeUnused(root, report);
   const out = new Document({ root, syntax: doc.syntax, leading: doc.leading, trailing: doc.trailing });
+  const syntax = doc.syntax === 'compact' ? 'compact' : 'xml';
+  // Passes rewrite attributes without updating typed values, and new <repeat>/<use>
+  // nodes have none, so serialize cannot quantize until the text is parsed again.
+  let text = serialize(out, { syntax, pretty: true });
   const precision = Number.isFinite(opts.precision) ? opts.precision : null;
-  const text = serialize(out, { syntax: doc.syntax === 'compact' ? 'compact' : 'xml', pretty: true, precision });
+  if (precision !== null) {
+    const rewritten = parse(text);
+    if (!rewritten.ok) {
+      throw new Error(`Optimizer produced an invalid document: ${rewritten.errors[0].message}`);
+    }
+    text = serialize(rewritten, { syntax, pretty: true, precision });
+  }
   const reparsed = parse(text);
   if (!reparsed.ok) {
     throw new Error(`Optimizer produced an invalid document: ${reparsed.errors[0].message}`);

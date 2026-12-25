@@ -106,6 +106,22 @@ test('es3d CLI: optimize and expand honour --precision', () => {
   assert.match(expandedRounded.stdout, /0\.1/);
   assert.match(expandedRounded.stdout, /1\.2/);
   assert.doesNotMatch(expandedRounded.stdout, /0\.12345|1\.23456/);
+  const materials = '<es3d version="1"><material id="a" color="#ff0000"/><material id="b" color="#ff0000"/><box material="a"/><box material="b" position="1.23456,0,0"/></es3d>\n';
+  const merged = run(['optimize', '-', '--precision', '1'], materials);
+  assert.equal(merged.status, 0, merged.stderr);
+  assert.match(merged.stdout, /material="a"/);
+  assert.doesNotMatch(merged.stdout, /material="b"|id="b"/);
+  assert.match(merged.stdout, /position="1\.2,0,0"/);
+  const mesh = '<es3d version="1"><mesh positions="0.12345 0 0 1 0 0 0 1 0 0.12345 0 0" indices="0 1 2 3 1 2"/></es3d>\n';
+  const welded = run(['optimize', '-', '--precision', '1'], mesh);
+  assert.equal(welded.status, 0, welded.stderr);
+  assert.match(welded.stdout, /positions="0\.1 0 0 1 0 0 0 1 0"/);
+  assert.match(welded.stdout, /indices="0 1 2 0 1 2"/);
+  const boxes = '<es3d version="1"><box position="0,0,0" size="1,2,3"/><box position="1.23456,0,0" size="1,2,3"/><box position="2.46912,0,0" size="1,2,3"/></es3d>\n';
+  const patterned = run(['optimize', '-', '--precision', '1'], boxes);
+  assert.equal(patterned.status, 0, patterned.stderr);
+  assert.match(patterned.stdout, /step="translate\(1\.2,0,0\)"/);
+  assert.doesNotMatch(patterned.stdout, /1\.23456/);
 });
 
 test('es3d CLI: fmt keeps the JSON syntax', () => {
