@@ -146,6 +146,8 @@ test('command line: OpenSCAD import reads nested include/use companions inside i
     fs.writeFileSync(path.join(dir, 'proj', 'lib.scad'), 'include <parts/dim.scad>\n');
     fs.writeFileSync(path.join(dir, 'proj', 'main.scad'), 'include <lib.scad>\ncube(s);\n');
     fs.writeFileSync(path.join(dir, 'proj', 'escape.scad'), 'include <../secret.scad>\ncube(s);\n');
+    fs.writeFileSync(path.join(dir, 'proj', 'parts', 'lib.scad'), 'module other() cube(9);\n');
+    fs.writeFileSync(path.join(dir, 'proj', 'both.scad'), 'include <lib.scad>\ninclude <parts/lib.scad>\ncube(s); other();\n');
 
     const run = (file) =>
       spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', path.join(dir, 'proj', file)], {
@@ -155,6 +157,10 @@ test('command line: OpenSCAD import reads nested include/use companions inside i
 
     const ok = run('main.scad');
     assert.equal(ok.status, 0, ok.stderr);
+    const both = run('both.scad');
+    assert.equal(both.status, 0, both.stderr);
+    assert.match(both.stdout, /size="4 4 4"/, both.stderr);
+    assert.match(both.stdout, /size="9 9 9"/, both.stderr);
     assert.match(ok.stdout, /size="4 4 4"/);
     assert.doesNotMatch(ok.stderr, /Missing included file/);
 
@@ -240,6 +246,17 @@ test('OpenSCAD: rands, search and division by zero', async () => {
   for (const [program, size] of Object.entries(programs)) assert.equal(await cube(program), size, program);
   const { notes } = await read('a.scad', 'cube(rands(1, 2, 1)[0]);');
   assert.ok(notes.some((note) => note.includes('rands()')), notes.join('\n'));
+});
+
+test('OpenSCAD: two folders can contain libraries with the same name', async () => {
+  const { text, notes } = await importFiles([
+    { name: 'main.scad', bytes: bytes('include <a/lib.scad>\ninclude <b/lib.scad>\nalpha(); beta();') },
+    { name: 'a/lib.scad', bytes: bytes('include <./parts/size.scad>\nmodule alpha() cube(s);') },
+    { name: 'a/parts/size.scad', bytes: bytes('s = 2;') },
+    { name: 'b/lib.scad', bytes: bytes('module beta() cube(9);') },
+  ]);
+  assert.match(text, /size="2 2 2"/, notes.join('\n'));
+  assert.match(text, /size="9 9 9"/, notes.join('\n'));
 });
 
 test('OpenSCAD: an included file name may hold spaces and dashes', async () => {

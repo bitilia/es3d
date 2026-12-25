@@ -37,7 +37,7 @@ export function importOpenSCAD(text, { files = [] } = {}) {
   const missing = new Set();
   const unknown = new Set();
   const lib = new Map();
-  for (const f of files) lib.set(baseName(f.name), f);
+  for (const f of files) lib.set(companionPath(f.name), f);
 
   const prog = parseProgram(text);
   const base = new Scope(null);
@@ -86,8 +86,21 @@ export function importOpenSCAD(text, { files = [] } = {}) {
   return { text: markup, notes };
 }
 
-function baseName(name) {
-  return String(name).replace(/\\/g, '/').split('/').pop();
+function companionPath(name, parent = '') {
+  const parts = parent.split('/').slice(0, -1);
+  for (const part of String(name).replace(/\\/g, '/').split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..' && parts.length && parts.at(-1) !== '..') parts.pop();
+    else parts.push(part);
+  }
+  return parts.join('/');
+}
+
+function companion(file, env) {
+  const path = companionPath(file, env.files.at(-1));
+  if (env.lib.has(path)) return path;
+  // A browser file picker may only supply the name, without its directory.
+  return path.split('/').pop();
 }
 
 function emitDocument(leaves) {
@@ -192,10 +205,11 @@ function withIncludes(stmts, env) {
 
 /** Run `work` on the statements of a companion file; null when it is missing or already being read. */
 function readFile(file, env, work) {
-  const hit = env.lib.get(baseName(file));
+  const path = companion(file, env);
+  const hit = env.lib.get(path);
   if (!hit) env.missing.add(file);
-  if (!hit || env.files.includes(file)) return null;
-  env.files.push(file);
+  if (!hit || env.files.includes(path)) return null;
+  env.files.push(path);
   const result = work(parseProgram(new TextDecoder('utf-8').decode(hit.bytes)).body);
   env.files.pop();
   return result;
@@ -585,7 +599,7 @@ function revolve(args, child, scope, out, env) {
 
 function importMesh(args, scope, out, env) {
   const file = String(arg(args, 'file', ''));
-  const hit = env.lib.get(baseName(file));
+  const hit = env.lib.get(companion(file, env));
   if (!hit || !/\.stl$/i.test(hit.name)) { env.add('import-skip'); return; }
   const parsed = parseSTL(hit.bytes);
   const welded = weldTriangles(parsed.positions);
