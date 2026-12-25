@@ -37,9 +37,10 @@ export function importOpenSCAD(text, { files = [] } = {}) {
   const missing = new Set();
   const unknown = new Set();
   const lib = new Map();
-  for (const f of files) lib.set(baseName(f.name), f);
+  for (const f of files) lib.set(companionPath(f.name), f);
 
   const prog = parseProgram(text);
+  stamp(prog.body, '');
   const base = new Scope(null);
   base.vars.set('$fn', 0);
   base.vars.set('$fa', 12);
@@ -86,8 +87,34 @@ export function importOpenSCAD(text, { files = [] } = {}) {
   return { text: markup, notes };
 }
 
-function baseName(name) {
-  return String(name).replace(/\\/g, '/').split('/').pop();
+function companionPath(name, parent = '') {
+  const parts = parent.split('/').slice(0, -1);
+  for (const part of String(name).replace(/\\/g, '/').split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..' && parts.length && parts.at(-1) !== '..') parts.pop();
+    else parts.push(part);
+  }
+  return parts.join('/');
+}
+
+function companion(file, env) {
+  const path = companionPath(file, env.files.at(-1) ?? env.lookupFrom);
+  if (env.lib.has(path)) return path;
+  // A browser file picker may only supply the name, without its directory.
+  return path.split('/').pop();
+}
+
+/** Remember which file a statement came from, so later include, use and import lookups stay in that folder. */
+function stamp(node, file) {
+  if (!node || node === NOTHING || node.from !== undefined) return;
+  node.from = file;
+  if (Array.isArray(node)) {
+    for (const stmt of node) stamp(stmt, file);
+    return;
+  }
+  stamp(node.body, file);
+  stamp(node.else, file);
+  stamp(node.child, file);
 }
 
 function emitDocument(leaves) {
@@ -192,11 +219,14 @@ function withIncludes(stmts, env) {
 
 /** Run `work` on the statements of a companion file; null when it is missing or already being read. */
 function readFile(file, env, work) {
-  const hit = env.lib.get(baseName(file));
+  const path = companion(file, env);
+  const hit = env.lib.get(path);
   if (!hit) env.missing.add(file);
-  if (!hit || env.files.includes(file)) return null;
-  env.files.push(file);
-  const result = work(parseProgram(new TextDecoder('utf-8').decode(hit.bytes)).body);
+  if (!hit || env.files.includes(path)) return null;
+  env.files.push(path);
+  const body = parseProgram(new TextDecoder('utf-8').decode(hit.bytes)).body;
+  stamp(body, path);
+  const result = work(body);
   env.files.pop();
   return result;
 }
@@ -245,8 +275,14 @@ const STATEMENTS = {
 
 function evalStmt(stmt, scope, out, env) {
   if (!stmt) return;
-  if (stmt.t === 'module' || stmt.t === 'function' || stmt.t === 'assign') execute([stmt], childScope(scope), out, env);
-  else if (Object.hasOwn(STATEMENTS, stmt.t)) STATEMENTS[stmt.t](stmt, scope, out, env);
+  const prev = env.lookupFrom;
+  if (stmt.from !== undefined) env.lookupFrom = stmt.from;
+  try {
+    if (stmt.t === 'module' || stmt.t === 'function' || stmt.t === 'assign') execute([stmt], childScope(scope), out, env);
+    else if (Object.hasOwn(STATEMENTS, stmt.t)) STATEMENTS[stmt.t](stmt, scope, out, env);
+  } finally {
+    env.lookupFrom = prev;
+  }
 }
 
 /** * and % leave a statement out, ! keeps only it, and # only highlights it. */
@@ -585,7 +621,7 @@ function revolve(args, child, scope, out, env) {
 
 function importMesh(args, scope, out, env) {
   const file = String(arg(args, 'file', ''));
-  const hit = env.lib.get(baseName(file));
+  const hit = env.lib.get(companion(file, env));
   if (!hit || !/\.stl$/i.test(hit.name)) { env.add('import-skip'); return; }
   const parsed = parseSTL(hit.bytes);
   const welded = weldTriangles(parsed.positions);

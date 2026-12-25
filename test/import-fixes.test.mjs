@@ -146,6 +146,15 @@ test('command line: OpenSCAD import reads nested include/use companions inside i
     fs.writeFileSync(path.join(dir, 'proj', 'lib.scad'), 'include <parts/dim.scad>\n');
     fs.writeFileSync(path.join(dir, 'proj', 'main.scad'), 'include <lib.scad>\ncube(s);\n');
     fs.writeFileSync(path.join(dir, 'proj', 'escape.scad'), 'include <../secret.scad>\ncube(s);\n');
+    fs.writeFileSync(path.join(dir, 'proj', 'parts', 'lib.scad'), 'module other() cube(9);\n');
+    fs.writeFileSync(path.join(dir, 'proj', 'both.scad'), 'include <lib.scad>\ninclude <parts/lib.scad>\ncube(s); other();\n');
+    fs.writeFileSync(path.join(dir, 'proj', 'parts', 'helper.scad'), 'module helper() cube(3);\n');
+    fs.writeFileSync(path.join(dir, 'proj', 'parts', 'used.scad'), 'use <helper.scad>\nhelper();\n');
+    fs.writeFileSync(path.join(dir, 'proj', 'nested-use.scad'), 'include <parts/used.scad>\n');
+    const stl = 'solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid t\n';
+    fs.writeFileSync(path.join(dir, 'proj', 'parts', 'gem.stl'), stl);
+    fs.writeFileSync(path.join(dir, 'proj', 'parts', 'mesh.scad'), 'import("gem.stl");\n');
+    fs.writeFileSync(path.join(dir, 'proj', 'nested-stl.scad'), 'include <parts/mesh.scad>\n');
 
     const run = (file) =>
       spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', path.join(dir, 'proj', file)], {
@@ -155,6 +164,18 @@ test('command line: OpenSCAD import reads nested include/use companions inside i
 
     const ok = run('main.scad');
     assert.equal(ok.status, 0, ok.stderr);
+    const both = run('both.scad');
+    assert.equal(both.status, 0, both.stderr);
+    assert.match(both.stdout, /size="4 4 4"/, both.stderr);
+    assert.match(both.stdout, /size="9 9 9"/, both.stderr);
+    const nestedUse = run('nested-use.scad');
+    assert.equal(nestedUse.status, 0, nestedUse.stderr);
+    assert.match(nestedUse.stdout, /size="3 3 3"/, nestedUse.stderr);
+    assert.doesNotMatch(nestedUse.stderr, /Missing included file/);
+    const nestedStl = run('nested-stl.scad');
+    assert.equal(nestedStl.status, 0, nestedStl.stderr);
+    assert.match(nestedStl.stdout, /<mesh\b/, nestedStl.stderr);
+    assert.doesNotMatch(nestedStl.stderr, /import\(\) was omitted/);
     assert.match(ok.stdout, /size="4 4 4"/);
     assert.doesNotMatch(ok.stderr, /Missing included file/);
 
@@ -222,6 +243,35 @@ test('command line: gzipped OpenSCAD import matches unpacked import', () => {
   }
 });
 
+test('command line: gzipped OBJ import finds companion .mtl with and without mtllib', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-obj-gz-'));
+  try {
+    const mtl = 'newmtl red\nKd 1 0 0\n';
+    const objNoLib = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl red\nf 1 2 3\n';
+    const objWithLib = `mtllib cube.mtl\n${objNoLib}`;
+    fs.writeFileSync(path.join(dir, 'cube.mtl'), mtl);
+    fs.writeFileSync(path.join(dir, 'cube.obj'), objNoLib);
+    fs.writeFileSync(path.join(dir, 'cube.obj.gz'), zlib.gzipSync(objNoLib));
+    fs.writeFileSync(path.join(dir, 'named.obj.gz'), zlib.gzipSync(objWithLib));
+    const run = (file) =>
+      spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', path.join(dir, file)], {
+        cwd: path.join(import.meta.dirname, '..'),
+        encoding: 'utf8',
+      });
+    const plain = run('cube.obj');
+    const gzNoLib = run('cube.obj.gz');
+    const gzWithLib = run('named.obj.gz');
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.equal(gzNoLib.status, 0, gzNoLib.stderr);
+    assert.equal(gzWithLib.status, 0, gzWithLib.stderr);
+    assert.match(gzNoLib.stdout, /color="#ff0000"/);
+    assert.equal(gzNoLib.stdout, plain.stdout);
+    assert.match(gzWithLib.stdout, /color="#ff0000"/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
 test('OpenSCAD: rands, search and division by zero', async () => {
   const programs = {
     'cube(search("c", "abcd")[0]);': 2,
@@ -240,6 +290,34 @@ test('OpenSCAD: rands, search and division by zero', async () => {
   for (const [program, size] of Object.entries(programs)) assert.equal(await cube(program), size, program);
   const { notes } = await read('a.scad', 'cube(rands(1, 2, 1)[0]);');
   assert.ok(notes.some((note) => note.includes('rands()')), notes.join('\n'));
+});
+
+test('OpenSCAD: two folders can contain libraries with the same name', async () => {
+  const { text, notes } = await importFiles([
+    { name: 'main.scad', bytes: bytes('include <a/lib.scad>\ninclude <b/lib.scad>\nalpha(); beta();') },
+    { name: 'a/lib.scad', bytes: bytes('include <./parts/size.scad>\nmodule alpha() cube(s);') },
+    { name: 'a/parts/size.scad', bytes: bytes('s = 2;') },
+    { name: 'b/lib.scad', bytes: bytes('module beta() cube(9);') },
+  ]);
+  assert.match(text, /size="2 2 2"/, notes.join('\n'));
+  assert.match(text, /size="9 9 9"/, notes.join('\n'));
+});
+
+test('OpenSCAD: include, use and import stay in the folder of the file that names them', async () => {
+  const stl = new TextEncoder().encode('solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid t\n');
+  const used = await importFiles([
+    { name: 'main.scad', bytes: bytes('include <parts/used.scad>\n') },
+    { name: 'parts/used.scad', bytes: bytes('use <helper.scad>\nhelper();') },
+    { name: 'parts/helper.scad', bytes: bytes('module helper() cube(3);') },
+  ]);
+  assert.match(used.text, /size="3 3 3"/, used.notes.join('\n'));
+  const imported = await importFiles([
+    { name: 'main.scad', bytes: bytes('include <parts/mesh.scad>\n') },
+    { name: 'parts/mesh.scad', bytes: bytes('import("gem.stl");') },
+    { name: 'parts/gem.stl', bytes: stl },
+  ]);
+  assert.match(imported.text, /<mesh\b/, imported.notes.join('\n'));
+  assert.doesNotMatch(imported.notes.join('\n'), /import\(\) was omitted/);
 });
 
 test('OpenSCAD: an included file name may hold spaces and dashes', async () => {

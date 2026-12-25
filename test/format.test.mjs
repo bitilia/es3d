@@ -123,6 +123,19 @@ test('entities are decoded', () => {
   assert.equal(doc.root.children[0].text, 'A & B ☺');
 });
 
+test('DOCTYPE declarations with internal subsets and quoted > are ignored without expanding entities', () => {
+  ok('<!DOCTYPE es3d><es3d version="1"><box/></es3d>');
+  ok('<!DOCTYPE es3d [<!ELEMENT es3d ANY>]><es3d version="1"><box/></es3d>');
+  ok('<!DOCTYPE es3d SYSTEM "foo>bar.dtd"><es3d version="1"><box/></es3d>');
+  ok('<!DOCTYPE es3d [<!-- ignore ]> --> <!ENTITY x "boom]>">]><es3d version="1"><box/></es3d>');
+  assert.equal(
+    errors('<!DOCTYPE es3d [<!ENTITY x "boom">]><es3d version="1"><title>&x;</title></es3d>')[0].code,
+    'E_BAD_ENTITY',
+  );
+  assert.equal(errors('<!DOCTYPE es3d [<!ELEMENT es3d ANY><es3d version="1"><box/></es3d>')[0].code, 'E_UNTERMINATED_DOCTYPE');
+  assert.equal(errors('<!DOCTYPE es3d SYSTEM "foo>bar.dtd')[0].code, 'E_UNTERMINATED_DOCTYPE');
+});
+
 test('version 1.x is accepted; a new attribute or a new value is not', () => {
   const doc = ok('<es3d version="1.1"><box size="1"/></es3d>');
   assert.equal(doc.warnings.length, 0);
