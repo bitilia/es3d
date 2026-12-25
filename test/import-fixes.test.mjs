@@ -222,6 +222,35 @@ test('command line: gzipped OpenSCAD import matches unpacked import', () => {
   }
 });
 
+test('command line: gzipped OBJ import finds companion .mtl with and without mtllib', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-obj-gz-'));
+  try {
+    const mtl = 'newmtl red\nKd 1 0 0\n';
+    const objNoLib = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl red\nf 1 2 3\n';
+    const objWithLib = `mtllib cube.mtl\n${objNoLib}`;
+    fs.writeFileSync(path.join(dir, 'cube.mtl'), mtl);
+    fs.writeFileSync(path.join(dir, 'cube.obj'), objNoLib);
+    fs.writeFileSync(path.join(dir, 'cube.obj.gz'), zlib.gzipSync(objNoLib));
+    fs.writeFileSync(path.join(dir, 'named.obj.gz'), zlib.gzipSync(objWithLib));
+    const run = (file) =>
+      spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', path.join(dir, file)], {
+        cwd: path.join(import.meta.dirname, '..'),
+        encoding: 'utf8',
+      });
+    const plain = run('cube.obj');
+    const gzNoLib = run('cube.obj.gz');
+    const gzWithLib = run('named.obj.gz');
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.equal(gzNoLib.status, 0, gzNoLib.stderr);
+    assert.equal(gzWithLib.status, 0, gzWithLib.stderr);
+    assert.match(gzNoLib.stdout, /color="#ff0000"/);
+    assert.equal(gzNoLib.stdout, plain.stdout);
+    assert.match(gzWithLib.stdout, /color="#ff0000"/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
 test('OpenSCAD: rands, search and division by zero', async () => {
   const programs = {
     'cube(search("c", "abcd")[0]);': 2,
