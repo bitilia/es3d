@@ -137,6 +137,68 @@ test('command line: a glTF file cannot read outside its folder, and a stray % is
   }
 });
 
+test('command line: OpenSCAD import reads nested include/use companions inside its folder and blocks escapes', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-scad-inc-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'proj', 'parts'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'secret.scad'), 's = 99;\n');
+    fs.writeFileSync(path.join(dir, 'proj', 'parts', 'dim.scad'), 's = 4;\n');
+    fs.writeFileSync(path.join(dir, 'proj', 'lib.scad'), 'include <parts/dim.scad>\n');
+    fs.writeFileSync(path.join(dir, 'proj', 'main.scad'), 'include <lib.scad>\ncube(s);\n');
+    fs.writeFileSync(path.join(dir, 'proj', 'escape.scad'), 'include <../secret.scad>\ncube(s);\n');
+
+    const run = (file) =>
+      spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', path.join(dir, 'proj', file)], {
+        cwd: path.join(import.meta.dirname, '..'),
+        encoding: 'utf8',
+      });
+
+    const ok = run('main.scad');
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /size="4 4 4"/);
+    assert.doesNotMatch(ok.stderr, /Missing included file/);
+
+    const esc = run('escape.scad');
+    assert.equal(esc.status, 0, esc.stderr);
+    assert.doesNotMatch(esc.stdout, /size="99 99 99"/);
+    assert.match(esc.stderr, /outside the model's folder/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
+test('command line: OpenSCAD import reads use and STL companions, including file= after other arguments', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-scad-stl-'));
+  try {
+    const stl = 'solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid t\n';
+    fs.writeFileSync(path.join(dir, 'gem.stl'), stl);
+    fs.writeFileSync(path.join(dir, 'lib.scad'), 'module part() cube(4);\n');
+    fs.writeFileSync(path.join(dir, 'use.scad'), 'use <lib.scad>\npart();\n');
+    fs.writeFileSync(path.join(dir, 'plain.scad'), 'import("gem.stl");\n');
+    fs.writeFileSync(path.join(dir, 'named.scad'), 'import(convexity=3, file="gem.stl");\n');
+
+    const run = (file) =>
+      spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', path.join(dir, file)], {
+        cwd: path.join(import.meta.dirname, '..'),
+        encoding: 'utf8',
+      });
+
+    const used = run('use.scad');
+    assert.equal(used.status, 0, used.stderr);
+    assert.match(used.stdout, /size="4 4 4"/);
+    assert.doesNotMatch(used.stderr, /Missing included file/);
+
+    for (const file of ['plain.scad', 'named.scad']) {
+      const imported = run(file);
+      assert.equal(imported.status, 0, imported.stderr);
+      assert.match(imported.stdout, /<mesh\b/, file);
+      assert.doesNotMatch(imported.stderr, /import\(\) was omitted/, file);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
 test('command line: gzipped OpenSCAD import matches unpacked import', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-scad-gz-'));
   try {
