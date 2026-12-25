@@ -486,6 +486,7 @@ export const DEFAULT_OPTIONS = {
 
 /**
  * Optimize a validated document.
+ * @param {{precision?: number|null}} [options] precision: decimals when serializing (null keeps source digits)
  * @returns {{doc: Document, report: {pass:string, detail:string}[], text: string}}
  */
 export function optimize(doc, options = {}) {
@@ -502,7 +503,18 @@ export function optimize(doc, options = {}) {
   if (opts.collapseGroups) collapseGroups(root, report);
   if (opts.removeUnused) removeUnused(root, report);
   const out = new Document({ root, syntax: doc.syntax, leading: doc.leading, trailing: doc.trailing });
-  const text = serialize(out, { syntax: doc.syntax === 'compact' ? 'compact' : 'xml', pretty: true });
+  const syntax = doc.syntax === 'compact' ? 'compact' : 'xml';
+  // Passes rewrite attributes without updating typed values, and new <repeat>/<use>
+  // nodes have none, so serialize cannot quantize until the text is parsed again.
+  let text = serialize(out, { syntax, pretty: true });
+  const precision = Number.isFinite(opts.precision) ? opts.precision : null;
+  if (precision !== null) {
+    const rewritten = parse(text);
+    if (!rewritten.ok) {
+      throw new Error(`Optimizer produced an invalid document: ${rewritten.errors[0].message}`);
+    }
+    text = serialize(rewritten, { syntax, pretty: true, precision });
+  }
   const reparsed = parse(text);
   if (!reparsed.ok) {
     throw new Error(`Optimizer produced an invalid document: ${reparsed.errors[0].message}`);
@@ -516,8 +528,9 @@ export function optimize(doc, options = {}) {
 /**
  * Replace every <repeat> and <scatter> outside <defs> by explicit copies.
  * The result renders identically but stores one element per instance.
+ * @param {{precision?: number|null}} [options] precision: decimals when serializing (null keeps source digits)
  */
-export function expandProcedural(doc) {
+export function expandProcedural(doc, options = {}) {
   const root = cloneWithOrigin(doc.root);
   const expandNode = (el) => {
     for (const c of elementsOf(el)) expandNode(c);
@@ -600,5 +613,11 @@ export function expandProcedural(doc) {
   };
   expandNode(root);
   const out = new Document({ root, syntax: 'xml' });
-  return serialize(out, { pretty: true });
+  const text = serialize(out, { pretty: true });
+  const precision = Number.isFinite(options.precision) ? options.precision : null;
+  if (precision === null) return text;
+  // cloned copies have no typed values, so serialize cannot quantize until the text is parsed again
+  const reparsed = parse(text);
+  if (!reparsed.ok) throw new Error(`Expansion produced an invalid document: ${reparsed.errors[0].message}`);
+  return serialize(reparsed, { pretty: true, precision });
 }

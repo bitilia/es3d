@@ -304,7 +304,7 @@ const outName = (opts, ext, fallback) => (opts.out ? path.basename(opts.out).rep
 
 /** Write the document again as text in another syntax. */
 function rewrite(opts, text, syntax, pretty) {
-  write(opts, serialize(parsed(text), { syntax, pretty, precision: Number.isFinite(opts.precision) ? opts.precision : null }));
+  write(opts, serialize(parsed(text), { syntax, pretty, precision: textPrecision(opts) }));
 }
 
 function validateCommand(opts, text) {
@@ -321,8 +321,12 @@ function validateCommand(opts, text) {
   process.exitCode = errors ? 1 : 0;
 }
 
+function textPrecision(opts) {
+  return Number.isFinite(opts.precision) ? opts.precision : null;
+}
+
 function optimizeCommand(opts, text) {
-  const out = optimize(parsed(text));
+  const out = optimize(parsed(text), { precision: textPrecision(opts) });
   for (const p of out.report) process.stderr.write(`${p.pass}: ${p.detail}\n`);
   write(opts, out.text);
 }
@@ -419,7 +423,7 @@ const COMMANDS = {
   xml: (opts, text) => rewrite(opts, text, 'xml', !opts.min),
   json: (opts, text) => rewrite(opts, text, 'json', opts.pretty),
   optimize: optimizeCommand,
-  expand: (opts, text) => write(opts, expandProcedural(parsed(text))),
+  expand: (opts, text) => write(opts, expandProcedural(parsed(text), { precision: textPrecision(opts) })),
   obj: objCommand,
   glb: glbCommand,
   stl: stlCommand,
