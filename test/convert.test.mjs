@@ -257,6 +257,13 @@ test('the converter detects, imports and exports every supported kind', async ()
   assert.throws(() => exportFormat('es3d version=1 { bx }', 'glb'), /1 error/);
 });
 
+test('the converter file picker lists .json ES3D files', () => {
+  const html = fs.readFileSync(`${root}docs/convert/index.html`, 'utf8');
+  const accept = /<input type="file" id="file"[^>]*\baccept="([^"]*)"/.exec(html);
+  assert.ok(accept, 'converter file input');
+  assert.ok(accept[1].split(',').includes('.json'), accept[1]);
+});
+
 test('the CLI imports SVG and exports STL', () => {
   const run = (...args) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', ...args], { cwd: root, encoding: 'utf8' });
   const r = run('import', 'docs/public/samples/es3d-badge.svg', '--flat');
