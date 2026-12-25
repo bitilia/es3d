@@ -51,6 +51,14 @@ test('JSON syntax parses', () => {
   assert.deepEqual(doc.root.children[0].values.size, [2, 2, 2]);
 });
 
+test('a leading UTF-8 BOM is skipped in markup, compact and JSON', () => {
+  assert.equal(ok('\uFEFF<es3d version="1"><box/></es3d>').syntax, 'xml');
+  assert.equal(ok('\uFEFFes3d version=1 { box }').syntax, 'compact');
+  const json = ok('\uFEFF["es3d",{"version":"1"},["box"]]');
+  assert.equal(json.syntax, 'json');
+  assert.equal(json.root.children[0].name, 'box');
+});
+
 test('unknown attribute reports line, column and a suggestion', () => {
   const src = '<es3d version="1">\n  <sphere raduis="1"/>\n</es3d>';
   const [e] = errors(src);

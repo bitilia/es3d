@@ -351,9 +351,3 @@ test('release history: newest first, version and npm links, the latest marked, h
   for (let i = 1; i < list.length; i++) assert.ok(list[i - 1].published >= list[i].published);
   assert.match(expandPage('<!--#releases -->'), /class="releases"/);
 });
-
-
-test('JSON parser skips a leading UTF-8 BOM', () => {
-  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'src/format/parse.js'), 'utf8');
-  assert.match(src, /charCodeAt\(0\) === 0xfeff/);
-});
