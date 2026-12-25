@@ -40,6 +40,7 @@ export function importOpenSCAD(text, { files = [] } = {}) {
   for (const f of files) lib.set(companionPath(f.name), f);
 
   const prog = parseProgram(text);
+  stamp(prog.body, '');
   const base = new Scope(null);
   base.vars.set('$fn', 0);
   base.vars.set('$fa', 12);
@@ -97,10 +98,23 @@ function companionPath(name, parent = '') {
 }
 
 function companion(file, env) {
-  const path = companionPath(file, env.files.at(-1));
+  const path = companionPath(file, env.files.at(-1) ?? env.lookupFrom);
   if (env.lib.has(path)) return path;
   // A browser file picker may only supply the name, without its directory.
   return path.split('/').pop();
+}
+
+/** Remember which file a statement came from, so later include, use and import lookups stay in that folder. */
+function stamp(node, file) {
+  if (!node || node === NOTHING || node.from !== undefined) return;
+  node.from = file;
+  if (Array.isArray(node)) {
+    for (const stmt of node) stamp(stmt, file);
+    return;
+  }
+  stamp(node.body, file);
+  stamp(node.else, file);
+  stamp(node.child, file);
 }
 
 function emitDocument(leaves) {
@@ -210,7 +224,9 @@ function readFile(file, env, work) {
   if (!hit) env.missing.add(file);
   if (!hit || env.files.includes(path)) return null;
   env.files.push(path);
-  const result = work(parseProgram(new TextDecoder('utf-8').decode(hit.bytes)).body);
+  const body = parseProgram(new TextDecoder('utf-8').decode(hit.bytes)).body;
+  stamp(body, path);
+  const result = work(body);
   env.files.pop();
   return result;
 }
@@ -259,8 +275,14 @@ const STATEMENTS = {
 
 function evalStmt(stmt, scope, out, env) {
   if (!stmt) return;
-  if (stmt.t === 'module' || stmt.t === 'function' || stmt.t === 'assign') execute([stmt], childScope(scope), out, env);
-  else if (Object.hasOwn(STATEMENTS, stmt.t)) STATEMENTS[stmt.t](stmt, scope, out, env);
+  const prev = env.lookupFrom;
+  if (stmt.from !== undefined) env.lookupFrom = stmt.from;
+  try {
+    if (stmt.t === 'module' || stmt.t === 'function' || stmt.t === 'assign') execute([stmt], childScope(scope), out, env);
+    else if (Object.hasOwn(STATEMENTS, stmt.t)) STATEMENTS[stmt.t](stmt, scope, out, env);
+  } finally {
+    env.lookupFrom = prev;
+  }
 }
 
 /** * and % leave a statement out, ! keeps only it, and # only highlights it. */
