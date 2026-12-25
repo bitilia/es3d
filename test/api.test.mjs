@@ -86,6 +86,28 @@ test('es3d CLI: bad option values fail instead of being ignored', () => {
   assert.match(one.stdout, /, 1 instance$/m);
 });
 
+test('es3d CLI: optimize and expand honour --precision', () => {
+  const run = (args, input) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', ...args], { cwd: root, encoding: 'utf8', input });
+  const box = '<es3d version="1"><box position="0.12345,0,0"/></es3d>\n';
+  const kept = run(['optimize', '-'], box);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.match(kept.stdout, /0\.12345/);
+  const rounded = run(['optimize', '-', '--precision', '1'], box);
+  assert.equal(rounded.status, 0, rounded.stderr);
+  assert.match(rounded.stdout, /position="0\.1,0,0"/);
+  assert.doesNotMatch(rounded.stdout, /0\.12345/);
+  const repeat = '<es3d version="1"><repeat count="2" step="translate(1.23456,0,0)"><box position="0.12345,0,0"/></repeat></es3d>\n';
+  const expanded = run(['expand', '-'], repeat);
+  assert.equal(expanded.status, 0, expanded.stderr);
+  assert.match(expanded.stdout, /0\.12345/);
+  assert.match(expanded.stdout, /1\.23456/);
+  const expandedRounded = run(['expand', '-', '--precision', '1'], repeat);
+  assert.equal(expandedRounded.status, 0, expandedRounded.stderr);
+  assert.match(expandedRounded.stdout, /0\.1/);
+  assert.match(expandedRounded.stdout, /1\.2/);
+  assert.doesNotMatch(expandedRounded.stdout, /0\.12345|1\.23456/);
+});
+
 test('es3d CLI: fmt keeps the JSON syntax', () => {
   const json = cli('json', 'docs/public/examples/02-primitives.es3d');
   const r = spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'fmt', '-'], { cwd: root, encoding: 'utf8', input: json.stdout });

@@ -220,6 +220,22 @@ test('the optimizer finds repeated parts and linear patterns', () => {
   assert.equal(signature(compile(out.text)), signature(r0));
 });
 
+test('optimize and expand quantize numbers only when precision is set', () => {
+  const box = parse('<es3d version="1"><box position="0.12345,0,0"/></es3d>');
+  assert.ok(box.ok, formatDiagnostics(box));
+  assert.match(optimize(box).text, /0\.12345/);
+  assert.match(optimize(box, { precision: 1 }).text, /position="0\.1,0,0"/);
+  const repeat = parse('<es3d version="1"><repeat count="2" step="translate(1.23456,0,0)"><box position="0.12345,0,0"/></repeat></es3d>');
+  assert.ok(repeat.ok, formatDiagnostics(repeat));
+  const kept = expandProcedural(repeat);
+  assert.match(kept, /0\.12345/);
+  assert.match(kept, /1\.23456/);
+  const rounded = expandProcedural(repeat, { precision: 1 });
+  assert.match(rounded, /0\.1/);
+  assert.match(rounded, /1\.2/);
+  assert.doesNotMatch(rounded, /0\.12345|1\.23456/);
+});
+
 test('procedural expansion is equivalent and much larger', () => {
   const r0 = compile(fs.readFileSync(new URL('04-forest.es3d', examples), 'utf8'));
   const expanded = expandProcedural(r0.doc);
