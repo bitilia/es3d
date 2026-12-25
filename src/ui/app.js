@@ -618,7 +618,7 @@ export class App {
   reformat() {
     const res = this.current;
     if (!res || !res.doc || !res.doc.root) return this.toast('Fix the syntax errors before formatting.', 'error');
-    const text = serialize(res.doc, { syntax: res.doc.syntax === 'compact' ? 'compact' : 'xml', pretty: true });
+    const text = serialize(res.doc, { syntax: res.doc.syntax, pretty: true });
     this.editor.replaceRange(0, this.editor.value.length, text);
     this.compileNow(false);
   }

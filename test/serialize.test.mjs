@@ -45,6 +45,31 @@ test('every example round-trips through every text syntax', () => {
   }
 });
 
+test('pretty-print keeps markup, compact and JSON syntax', () => {
+  const samples = {
+    xml: '<es3d version="1"><box size="2"/></es3d>',
+    compact: 'es3d version=1\nbox size=2',
+    json: '["es3d", {"version": "1"}, ["box", {"size": "2"}]]',
+  };
+  for (const [syntax, src] of Object.entries(samples)) {
+    const doc = parse(src);
+    assert.ok(doc.ok, formatDiagnostics(doc));
+    assert.equal(doc.syntax, syntax);
+    const pretty = serialize(doc, { syntax: doc.syntax, pretty: true });
+    const again = parse(pretty);
+    assert.ok(again.ok, formatDiagnostics(again));
+    assert.equal(again.syntax, syntax, syntax);
+  }
+});
+
+test('Studio Format pretty-prints with the document syntax', () => {
+  const app = fs.readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+  const start = app.indexOf('  reformat() {');
+  const end = app.indexOf('  convertSyntax() {');
+  assert.ok(start >= 0 && end > start, 'reformat() sits above convertSyntax()');
+  assert.match(app.slice(start, end), /serialize\(res\.doc, \{ syntax: res\.doc\.syntax, pretty: true \}\)/);
+});
+
 test('pretty markup output preserves comments and the original values', () => {
   const src = '<es3d version="1">\n  <!-- keep me -->\n  <box size="1.50" position="0, 1, 0"/>\n</es3d>\n';
   const out = serialize(parse(src), { pretty: true });
