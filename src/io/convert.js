@@ -57,6 +57,58 @@ export const OUTPUT_FORMATS = {
 
 /** Files that only accompany a main file (OBJ materials, glTF buffers and textures). */
 const COMPANION = /\.(mtl|bin|png|jpe?g|webp|gif|ktx2|dds|tga|bmp)$/i;
+const SCAD = /\.scad$/i;
+
+const fileKey = (name) => String(name || '').replace(/\\/g, '/').replace(/^\.\//, '');
+const baseName = (name) => {
+  const key = fileKey(name);
+  return key.slice(key.lastIndexOf('/') + 1);
+};
+
+/** Names a .scad file asks for with include, use or import(). */
+function scadRefs(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, '');
+  const refs = [];
+  for (const m of src.matchAll(/\b(?:include|use)\s*<([^>]+)>/g)) refs.push(m[1].trim());
+  for (const m of src.matchAll(/\bimport\s*\(([^)]*)\)/g)) {
+    const named = /\bfile\s*=\s*(['"])(.*?)\1/.exec(m[1]);
+    const first = named || /(['"])(.*?)\1/.exec(m[1]);
+    if (first) refs.push(first[2]);
+  }
+  return refs;
+}
+
+function namesFile(file, refs) {
+  const key = fileKey(file.name);
+  const base = baseName(key);
+  return refs.some((ref) => {
+    const want = fileKey(ref);
+    return key === want || base === baseName(want) || key.endsWith('/' + want);
+  });
+}
+
+/**
+ * The document among files given together: skip companions, and when several
+ * OpenSCAD files are present take the program that the others do not name.
+ * File order does not decide that. If more than one file could be the program,
+ * the first remaining file is kept.
+ */
+export function pickMainFile(files) {
+  const list = Array.from(files || []);
+  const pool = list.filter((f) => !COMPANION.test(f.name || ''));
+  const candidates = pool.length ? pool : list;
+  const scads = candidates.filter((f) => SCAD.test(f.name || ''));
+  if (scads.length > 1) {
+    const refs = [];
+    for (const f of scads) {
+      const bytes = f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(f.bytes || []);
+      refs.push(...scadRefs(new TextDecoder('utf-8').decode(bytes)));
+    }
+    const programs = scads.filter((f) => !namesFile(f, refs));
+    if (programs.length) return programs[0];
+  }
+  return candidates[0];
+}
 
 const decode = (bytes) => new TextDecoder('utf-8').decode(bytes).replace(/^﻿/, '');
 
@@ -226,7 +278,7 @@ export async function importFiles(files, opts = {}) {
     }
     list.push({ name, bytes });
   }
-  const main = list.find((f) => !COMPANION.test(f.name)) || list[0];
+  const main = pickMainFile(list);
   const companions = list.filter((f) => f !== main);
   const kind = detectKind(main.name, main.bytes);
   if (!kind) throw new Error(`${main.name}: unknown file type. The converter reads SVG, OBJ, STL, STEP (.step, .stp), glTF (.gltf, .glb), X3D (.x3d, .x3dv), USDA, OpenSCAD (.scad) and ES3D (.es3d) files.`);
