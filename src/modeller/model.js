@@ -444,7 +444,7 @@ function appendAids(root, model, view, resolved, fmt) {
 /**
  * The model as ES3D text.
  * @param {object} model
- * @param {{syntax?: 'xml'|'compact', pretty?: boolean}} [opts]
+ * @param {{syntax?: 'xml'|'compact'|'json', pretty?: boolean}} [opts]
  */
 export function toES3D(model, opts = {}) {
   return serialize(buildDocument(model), { syntax: opts.syntax || 'xml', pretty: opts.pretty !== false });

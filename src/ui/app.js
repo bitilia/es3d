@@ -37,7 +37,7 @@ const EMPTY = '<es3d version="1">\n  <title>Untitled</title>\n</es3d>\n';
 const VIEW_KEYS = { s: '#tg-shadows', w: '#tg-wireframe', n: '#tg-normals', b: '#tg-bbox', l: '#tg-lod' };
 
 const isTyping = (el) => Boolean(el) && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !['checkbox', 'button', 'color'].includes(el.type)));
-const hasComments = (text, compact) => (compact ? /^\s*(\/\/|\/\*)/m : /<!--/).test(text);
+const hasComments = (text, syntax) => (syntax === 'compact' ? /^\s*(\/\/|\/\*)/m : syntax === 'json' ? /"#comment"/ : /<!--/).test(text);
 
 function flip(id) {
   const box = $(id);
@@ -364,7 +364,7 @@ export class App {
       this.showMode('code');
       if (edited) {
         this.editor.replaceRange(0, before.length, text);
-        if (hasComments(before, this.editor.syntax === 'compact')) this.toast('Building rewrote the source, and its comments are gone from it. Undo brings them back.', 'warning', 9000);
+        if (hasComments(before, this.editor.syntax)) this.toast('Building rewrote the source, and its comments are gone from it. Undo brings them back.', 'warning', 9000);
       }
       this.compileNow(false);
     }
@@ -387,7 +387,7 @@ export class App {
   /** Read the source into the Build half. A source with errors stays in Code, where they are shown. */
   enterBuild(fresh) {
     try {
-      this.modeller.enter(this.editor.value, { fresh, compact: this.editor.syntax === 'compact' });
+      this.modeller.enter(this.editor.value, { fresh, syntax: this.editor.syntax });
       return true;
     } catch {
       this.toast('Fix the errors in the source first: Build needs a scene it can read.', 'error');
