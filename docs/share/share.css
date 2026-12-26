@@ -1,0 +1,287 @@
+/* The share page. Colours and type come from site/site.css. */
+
+.share-lead {
+  max-width: 38em;
+  text-wrap: pretty;
+}
+
+/* ------------------------------------------------------------ the scenes */
+
+.scenes {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin: 20px 0 14px;
+}
+
+.scene {
+  display: grid;
+  gap: 5px;
+  padding: 5px 5px 7px;
+  border: 1px solid var(--shadow);
+  border-radius: 12px;
+  background: var(--page);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.scene img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--face);
+}
+
+.scene:hover {
+  border-color: var(--heading);
+}
+
+.scene[aria-pressed='true'] {
+  border-color: var(--heading);
+  box-shadow: inset 0 0 0 1px var(--heading);
+  color: var(--heading);
+  font-weight: 650;
+}
+
+/* --------------------------------------------------- picture and post */
+
+.share {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  border: 1px solid var(--shadow);
+  border-radius: 14px;
+  overflow: clip;
+}
+
+.share-view {
+  position: relative;
+  min-height: 400px;
+  background: var(--term-bg);
+}
+
+.share-view canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.share-status {
+  position: absolute;
+  inset: auto 0 14px;
+  margin: 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--term-text);
+}
+
+.post {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 14px 16px;
+  background: var(--page);
+}
+
+.post-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.post-head label {
+  font-weight: 650;
+  color: var(--heading);
+}
+
+.count {
+  font-size: 14px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.count.over {
+  color: #a32018;
+  font-weight: 650;
+}
+
+.post textarea {
+  flex: 1;
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  resize: none;
+  background: transparent;
+  color: var(--code-text);
+  font: 14px/1.6 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+.post textarea:focus-visible {
+  outline: 2px solid var(--heading);
+  outline-offset: 6px;
+  border-radius: 2px;
+}
+
+.problem {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: #a32018;
+}
+
+.problem:empty {
+  display: none;
+}
+
+.post-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.chip {
+  padding: 5px 12px;
+  border: 1px solid var(--note-border);
+  border-radius: 999px;
+  background: var(--note-bg);
+  color: var(--heading);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.chip:hover {
+  border-color: var(--heading);
+}
+
+.chip:disabled {
+  background: var(--face);
+  color: var(--muted);
+  border-color: var(--shadow);
+  cursor: default;
+}
+
+/* -------------------------------------------------------------- sending */
+
+.send,
+.link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 0;
+}
+
+.send .button.big,
+.link-row .button.big {
+  padding: 10px 18px;
+  border-radius: 10px;
+  font-size: 16px;
+  text-align: center;
+}
+
+.button.plain {
+  background: var(--page);
+  color: var(--heading);
+}
+
+.button.plain:hover {
+  background: var(--note-bg);
+  color: var(--heading);
+}
+
+.net svg {
+  width: 1.1em;
+  height: 1.1em;
+  margin-inline-end: 8px;
+  vertical-align: -0.16em;
+  fill: currentColor;
+}
+
+.send.more {
+  gap: 4px 20px;
+  margin-top: 8px;
+}
+
+.net:not(.button) {
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-size: 16px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.copy {
+  position: relative;
+  display: inline-flex;
+}
+
+/* always there, so that screen readers announce what is written into it */
+.tip {
+  position: absolute;
+  inset: auto auto calc(100% + 6px) 50%;
+  translate: -50% 0;
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: var(--heading);
+  color: var(--page);
+  font-size: 14px;
+  white-space: nowrap;
+  transition: opacity 0.15s;
+}
+
+.tip:empty {
+  opacity: 0;
+}
+
+.link-row input {
+  flex: 0 1 260px;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--shadow);
+  border-radius: 10px;
+  background: var(--face);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.link-row .net {
+  margin-inline-start: 10px;
+}
+
+@media (max-width: 760px) {
+  .scenes {
+    grid-template-columns: repeat(5, 104px);
+    overflow-x: auto;
+    margin-inline: -4px;
+    padding: 4px;
+  }
+
+  .share {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .share-view {
+    min-height: 280px;
+  }
+
+  .post textarea {
+    font-size: 16px; /* smaller, and phones zoom in on it */
+    min-height: 15em;
+  }
+
+  .send:not(.more) > *,
+  .send .copy .button {
+    flex: 1 1 100%;
+  }
+}
