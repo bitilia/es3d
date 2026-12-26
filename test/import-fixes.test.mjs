@@ -243,6 +243,36 @@ test('command line: gzipped OpenSCAD import matches unpacked import', () => {
   }
 });
 
+const quotedObj = 'mtllib "my rock.mtl"\nusemtl red\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n';
+const magentaMtl = 'newmtl red\nKd 1 0 1\n';
+
+test('OBJ import chooses the quoted material library over the first companion', async () => {
+  const { text } = await importFiles([
+    { name: 'rock.obj', bytes: bytes(quotedObj) },
+    { name: 'other.mtl', bytes: bytes('newmtl red\nKd 0 1 0\n') },
+    { name: 'my rock.mtl', bytes: bytes(magentaMtl) },
+  ]);
+  assert.match(text, /color="#ff00ff"/);
+});
+
+test('command line: OBJ import reads a quoted library with a different basename', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-obj-quoted-'));
+  try {
+    const file = path.join(dir, 'rock.obj');
+    fs.writeFileSync(file, quotedObj);
+    fs.writeFileSync(path.join(dir, 'my rock.mtl'), magentaMtl);
+    const r = spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', file], {
+      cwd: path.join(import.meta.dirname, '..'),
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /color="#ff00ff"/);
+    assert.doesNotMatch(r.stderr, /was not given/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
 test('command line: gzipped OBJ import finds companion .mtl with and without mtllib', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-obj-gz-'));
   try {

@@ -7,7 +7,7 @@ import { isGzip, gunzip } from './compression.js';
 import { parse } from '../format/parse.js';
 import { serialize } from '../format/serializer.js';
 import { isGLB, glbToScene, gltfToScene, exportGLB } from './gltf.js';
-import { objToScene, exportOBJ } from './obj.js';
+import { objToScene, exportOBJ, materialLibraryName } from './obj.js';
 import { isBinarySTL, isAsciiSTL, stlToScene, exportSTL } from './stl.js';
 import { parseSTEP, isSTEP, stepToScene, exportSTEP } from './step.js';
 import { stepToExact } from './step-exact.js';
@@ -175,7 +175,7 @@ function findMtl(lib, companions) {
 
 function importObj({ main, companions, warnings, meshDocument }) {
   const text = decode(main.bytes);
-  const lib = (/^mtllib\s+(.+?)\s*$/m.exec(text) || [])[1];
+  const lib = materialLibraryName(text);
   const mtlFile = findMtl(lib, companions);
   const mtl = mtlFile ? decode(mtlFile.bytes) : '';
   if (lib && !mtlFile) warnings.push(`The material library ${lib} was not given; default colors are used. Select the .obj and .mtl files together to keep the materials.`);

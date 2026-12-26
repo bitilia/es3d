@@ -119,7 +119,7 @@ The public site lives in `docs/`. Each page is a folder with `index.html` (`conv
 | `npm run bench` | `scripts/bench.mjs`: sizes and load pipeline for every format, and ES3D against three.js in alternating rounds → `docs/benchmark-results.*` |
 | `npm run bench:lan` | `benchmark/server.mjs`: the same scenes on every device on the LAN. The formatted results are `docs/benchmark-devices.md` |
 | `npm run bench:lan:10` | the same, ten passes per device. `summary.csv` is the median and the mean |
-| `npm run es3d -- …` | `scripts/es3d-cli.mjs`: validate, convert, optimize, export (OBJ, glTF, STL, STEP, X3D, USD, OpenSCAD, three.js), import (SVG, OBJ, STL, STEP, glTF, X3D, USDA, OpenSCAD), stats |
+| `npm run es3d -- …` | `scripts/es3d-cli.mjs`: validate, fmt, minify, compact, markup, json (syntax conversions), optimize, expand, export (obj OBJ, glb glTF, stl STL, step STEP, x3d X3D, usd USD, scad OpenSCAD, js three.js), import (SVG, OBJ, STL, STEP, glTF, X3D, USDA, OpenSCAD), stats |
 | `npm run docs:reference` | regenerates `docs/REFERENCE.md` from the schema |
 | `npm run samples` | `scripts/make-samples.mjs`: the converter's sample files in `docs/public/samples/` |
 | `npm run thumbnails` | `scripts/make-thumbnails.mjs`: renders the example gallery pictures `docs/public/thumbs/*.jpg` with Playwright |

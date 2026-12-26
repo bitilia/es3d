@@ -16,7 +16,7 @@ import zlib from 'node:zlib';
 import { parse, detectSyntax, formatDiagnostics } from '../src/format/parse.js';
 import { serialize } from '../src/format/serializer.js';
 import { compile, generateGeometry, elementDiagnostic } from '../src/pipeline.js';
-import { exportOBJ } from '../src/io/obj.js';
+import { exportOBJ, materialLibraryName } from '../src/io/obj.js';
 import { exportSTL } from '../src/io/stl.js';
 import { exportSTEP } from '../src/io/step.js';
 import { decodedUri, exportGLB } from '../src/io/gltf.js';
@@ -35,7 +35,7 @@ Commands
   markup     convert to the markup syntax            (--min for minified)
   json       convert to the JsonML form              (--pretty for indentation)
   optimize   run the optimizer and print its report to stderr
-  expand     replace <repeat>/<scatter> with explicit elements
+  expand     replace <repeat>/<scatter> with explicit elements, keeping the input syntax
   obj        export Wavefront OBJ (+ .mtl next to -o) (--lod <0-3>)
   glb        export glTF binary                     (--lod <0-3>, --instancing, --quantize, --pack)
   stl        export STL for 3D printing, Z-up        (--lod <0-3>, --ascii)
@@ -211,12 +211,11 @@ function compiled(input) {
 }
 
 /** Material library of an OBJ file: its mtllib, else <name>.mtl next to it. */
-function mtlFor(objPath, text, name = path.basename(objPath)) {
+function mtlFor(objPath, lib, name = path.basename(objPath)) {
   if (objPath === '-') return '';
   const dir = path.dirname(objPath);
-  const m = /^mtllib\s+(.+)$/m.exec(text);
   const fallback = path.join(dir, name.replace(/\.obj$/i, '') + '.mtl');
-  const candidates = [m ? path.join(dir, m[1].trim()) : null, fallback].filter(Boolean);
+  const candidates = [lib ? path.join(dir, lib) : null, fallback].filter(Boolean);
   for (const c of candidates) if (fs.existsSync(c)) return fs.readFileSync(c, 'utf8');
   return '';
 }
@@ -452,10 +451,11 @@ function companionsOf(input, name, bytes) {
   if (kind === 'scad') return scadCompanions(input, bytes);
   if (kind !== 'obj') return [];
   const text = new TextDecoder().decode(bytes);
-  const mtl = mtlFor(input, text, name);
+  const lib = materialLibraryName(text);
+  const mtl = mtlFor(input, lib, name);
   if (!mtl) return [];
-  const lib = (/^mtllib\s+(.+?)\s*$/m.exec(text) || [])[1] || name.replace(/\.obj$/i, '.mtl');
-  return [{ name: lib.split(/[\\/]/).pop(), bytes: new TextEncoder().encode(mtl) }];
+  const filename = lib || name.replace(/\.obj$/i, '.mtl');
+  return [{ name: filename.split(/[\\/]/).pop(), bytes: new TextEncoder().encode(mtl) }];
 }
 
 async function importCommand(opts, bytes, gzipped = false) {
