@@ -120,7 +120,7 @@ async function setFiles(files, origin = '') {
   updateOptionGroups();
   populateFormats();
   if (!kind) {
-    setStatus(`${main.name} is not a file this converter reads. It reads SVG, OBJ, STL, STEP, glTF, X3D, USDA, OpenSCAD and ES3D.`, true);
+    setStatus(`${main.name} is not a file this converter reads. It reads SVG, OBJ, STL, STEP, glTF, X3D, USDA, OpenSCAD and ES3D (.es3d, .json).`, true);
     $('#result').hidden = true;
     return;
   }

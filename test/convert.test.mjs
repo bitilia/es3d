@@ -253,7 +253,7 @@ test('the converter detects, imports and exports every supported kind', async ()
   assert.equal(detectKind('model.json', new TextEncoder().encode('{"asset": {"version": "2.0"}}')), 'gltf');
   assert.equal(detectKind('x', new TextEncoder().encode('<?xml version="1.0"?><svg/>')), 'svg');
   assert.equal(detectKind('notes.md', new TextEncoder().encode('# hello')), null);
-  await assert.rejects(importFiles([{ name: 'notes.md', bytes: new TextEncoder().encode('# hello') }]), /unknown file type/);
+  await assert.rejects(importFiles([{ name: 'notes.md', bytes: new TextEncoder().encode('# hello') }]), /unknown file type.*\.json/);
   assert.throws(() => exportFormat('es3d version=1 { bx }', 'glb'), /1 error/);
 });
 
