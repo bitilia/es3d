@@ -61,11 +61,13 @@ export function parse(input, opts = {}) {
     else if (syntax === 'compact') doc = parseCompact(text, lineIndex);
     else if (syntax === 'json') {
       let tree;
+      const start = text.charCodeAt(0) === 0xfeff ? 1 : 0;
       try {
-        tree = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+        tree = JSON.parse(text.slice(start));
       } catch (e) {
         const m = /position (\d+)/.exec(e.message);
-        const d = new Diagnostic({ code: 'E_JSON', message: `Invalid JSON: ${e.message}`, offset: m ? Number(m[1]) : 0, length: 1 });
+        const offset = m ? start + Number(m[1]) : 0;
+        const d = new Diagnostic({ code: 'E_JSON', message: `Invalid JSON: ${e.message}`, offset, length: 1 });
         d.locate(lineIndex);
         throw new ES3DError([d], lineIndex);
       }
