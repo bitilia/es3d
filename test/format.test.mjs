@@ -59,6 +59,17 @@ test('a leading UTF-8 BOM is skipped in markup, compact and JSON', () => {
   assert.equal(json.root.children[0].name, 'box');
 });
 
+test('JSON syntax errors point to the offending character in the original text with or without a BOM', () => {
+  for (const prefix of ['', '\uFEFF']) {
+    const src = prefix + '["es3d" {"version":"1"}]';
+    const [d] = errors(src);
+    assert.equal(d.code, 'E_JSON');
+    assert.equal(d.offset, src.indexOf('{'));
+    assert.equal(d.line, 1);
+    assert.equal(d.column, d.offset + 1);
+  }
+});
+
 test('unknown attribute reports line, column and a suggestion', () => {
   const src = '<es3d version="1">\n  <sphere raduis="1"/>\n</es3d>';
   const [e] = errors(src);
