@@ -8,6 +8,7 @@ import { localMatrix } from '../src/transform/transform.js';
 import { mulberry32 } from '../src/math/random.js';
 import * as mat4 from '../src/math/mat4.js';
 import { Modeller } from '../src/modeller/app.js';
+import { highlight } from '../src/ui/highlight.js';
 import {
   createModel,
   addPoint,
@@ -253,7 +254,18 @@ test('saved editor state is checked when it is read back', () => {
   assert.equal(r.nextPoint, 2);
 });
 
-test('Build keeps JSON, compact and markup syntax through enter and leave', () => {
+test('Build keeps JSON, compact and markup syntax through enter and leave', (t) => {
+  const panel = { '#source': {}, '#size': {} };
+  globalThis.document = { querySelector: (selector) => panel[selector] };
+  t.after(() => { delete globalThis.document; });
+
+  function checkSource(modeller, text, syntax) {
+    modeller.renderSource();
+    assert.equal(modeller.source, text);
+    assert.equal(panel['#source'].innerHTML, highlight(text, syntax));
+    assert.equal(panel['#size'].textContent, `${new TextEncoder().encode(text).length} B`);
+  }
+
   const makeModeller = () => {
     const m = Object.create(Modeller.prototype);
     m.model = createModel();
@@ -265,6 +277,7 @@ test('Build keeps JSON, compact and markup syntax through enter and leave', () =
     m.synced = null;
     m.baseline = null;
     m.touched = false;
+    m.check = { errors: 0 };
     m.object = null;
     m.inspecting = 'object';
     m.contentBounds = null;
@@ -281,6 +294,7 @@ test('Build keeps JSON, compact and markup syntax through enter and leave', () =
   for (const { syntax, source } of cases) {
     const modeller = makeModeller();
     modeller.enter(source, { fresh: true, syntax });
+    checkSource(modeller, source, syntax);
     // leaving without an edit returns the original text unchanged
     const untouched = modeller.leave();
     assert.equal(untouched.edited, false, `${syntax}: untouched`);
@@ -289,6 +303,7 @@ test('Build keeps JSON, compact and markup syntax through enter and leave', () =
     // editing the model and leaving writes back in the same syntax
     modeller.enter(source, { fresh: false, syntax });
     modeller.model.objects[0].attrs.size = '2';
+    checkSource(modeller, modeller.currentText(), syntax);
     const edited = modeller.leave();
     assert.equal(edited.edited, true, `${syntax}: edited`);
     assert.equal(detectSyntax(edited.text), syntax, `${syntax}: preserved syntax`);

@@ -7,7 +7,7 @@
 // over the view, so dragging one does not move the camera.
 
 import { h, $, clear, formatBytes } from '../ui/dom.js';
-import { highlightXml } from '../ui/highlight.js';
+import { highlight } from '../ui/highlight.js';
 import { formatNumber } from '../format/value-format.js';
 import { indexTree } from '../format/ast.js';
 import { detectSyntax } from '../format/parse.js';
@@ -671,8 +671,8 @@ export class Modeller {
   }
 
   renderSource() {
-    this.source = M.toES3D(this.model);
-    $('#source').innerHTML = highlightXml(this.source);
+    this.source = this.currentText();
+    $('#source').innerHTML = highlight(this.source, this.syntax);
     const problems = this.check.errors ? ` · ${this.check.errors} error${this.check.errors === 1 ? '' : 's'}` : '';
     $('#size').textContent = `${formatBytes(new TextEncoder().encode(this.source).length)}${problems}`;
   }
