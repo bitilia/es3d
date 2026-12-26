@@ -36,6 +36,57 @@ export function detectSyntax(text) {
   return 'compact';
 }
 
+/** Find the first unexpected token when the JSON engine supplies no location. */
+function scanJsonError(text, start) {
+  const stack = [];
+  const token = /"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
+  const whitespace = /[ \t\r\n]*/y;
+  let i = start;
+  let expect = 'value';
+  while (i < text.length) {
+    whitespace.lastIndex = i;
+    whitespace.exec(text);
+    i = whitespace.lastIndex;
+    const c = text[i];
+    const close = stack.at(-1);
+    if (expect === 'separator') {
+      if (c === close) stack.pop();
+      else if (c === ',' && close) expect = close === '}' ? 'key' : 'value';
+      else return i;
+    } else if (expect === 'colon') {
+      if (c !== ':') return i;
+      expect = 'value';
+    } else if (expect === 'value' && (c === '[' || c === '{')) {
+      stack.push(c === '[' ? ']' : '}');
+      expect = c === '[' ? 'value' : 'key';
+      whitespace.lastIndex = i + 1;
+      whitespace.exec(text);
+      i = whitespace.lastIndex;
+      if (text[i] === stack.at(-1)) {
+        stack.pop();
+        expect = 'separator';
+      } else continue;
+    } else {
+      if (expect === 'key' && c !== '"') return i;
+      token.lastIndex = i;
+      if (!token.exec(text)) {
+        // Point inside a partially typed literal, or at the end of an unfinished string.
+        const literal = ({ t: 'true', f: 'false', n: 'null' })[c];
+        if (literal) {
+          let j = 0;
+          while (j < literal.length && text[i + j] === literal[j]) j++;
+          return i + j;
+        }
+        return c === '"' ? text.length : i;
+      }
+      i = token.lastIndex - 1;
+      expect = expect === 'key' ? 'colon' : 'separator';
+    }
+    i++;
+  }
+  return i;
+}
+
 function failedDocument(err, syntax, text, lineIndex) {
   const doc = new Document({ root: null, syntax, source: text });
   doc.lineIndex = lineIndex;
@@ -65,8 +116,14 @@ export function parse(input, opts = {}) {
       try {
         tree = JSON.parse(text.slice(start));
       } catch (e) {
-        const m = /position (\d+)/.exec(e.message);
-        const offset = m ? start + Number(m[1]) : 0;
+        const position = /position (\d+)(?: \(line \d+ column \d+\))?$/.exec(e.message);
+        const location = /line (\d+) column (\d+)\)?$/.exec(e.message);
+        let offset;
+        if (position) offset = start + Number(position[1]);
+        else if (location) {
+          const line = Number(location[1]);
+          offset = lineIndex.offsetOf(line, Number(location[2])) + (line === 1 ? start : 0);
+        } else offset = scanJsonError(text, start);
         const d = new Diagnostic({ code: 'E_JSON', message: `Invalid JSON: ${e.message}`, offset, length: 1 });
         d.locate(lineIndex);
         throw new ES3DError([d], lineIndex);
