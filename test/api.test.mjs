@@ -33,6 +33,30 @@ test('es3d CLI: validate exit codes and canonical diagnostics', () => {
   assert.equal(usage.status, 2);
 });
 
+test('es3d CLI: validate reports geometry errors such as a revolve that crosses the axis', () => {
+  const run = (args, input) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', ...args], { cwd: root, encoding: 'utf8', input });
+  const bad = '<es3d version="1"><revolve d="M-1,0 L1,0 L1,1 Z"/></es3d>';
+  const good = '<es3d version="1"><revolve d="M0.5,0 L1,0 L1,1 L0.5,1 Z"/></es3d>';
+  const text = run(['validate', '-'], bad);
+  assert.equal(text.status, 1, text.stderr);
+  assert.match(text.stderr, /The revolve profile crosses the axis/);
+  assert.match(text.stdout, /1 error/);
+  const json = run(['validate', '-', '--json'], bad);
+  assert.equal(json.status, 1, json.stderr);
+  const body = JSON.parse(json.stdout);
+  assert.equal(body.ok, false);
+  assert.equal(body.diagnostics[0].code, 'E_REVOLVE_AXIS');
+  const stats = run(['stats', '-'], bad);
+  assert.equal(stats.status, 1, stats.stderr);
+  assert.match(stats.stderr, /The revolve profile crosses the axis/);
+  const stl = run(['stl', '-', '--ascii'], bad);
+  assert.equal(stl.status, 1, stl.stderr);
+  assert.match(stl.stderr, /The revolve profile crosses the axis/);
+  const ok = run(['validate', '-'], good);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /0 errors/);
+});
+
 test('es3d CLI: repeated warnings group in text and stay in json', () => {
   const src = `<es3d version="1.1">${'<polygon points="0,0 1,0 0,1"><x-anchors nodes="a b c"/></polygon>'.repeat(4)}</es3d>`;
   const run = (args) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', ...args], { cwd: root, encoding: 'utf8', input: src });
