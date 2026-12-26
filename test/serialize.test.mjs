@@ -24,6 +24,14 @@ function signature(r) {
   return rows.sort().join('\n');
 }
 
+test('pretty JSON expands attribute aliases without changing the original values', () => {
+  const doc = parse('<es3d version="1"><sphere r="2.00" p="1,0,0"/></es3d>');
+  const pretty = JSON.parse(serialize(doc, { syntax: 'json', pretty: true }));
+  assert.deepEqual(pretty[2][1], { radius: '2.00', position: '1,0,0' });
+  const minified = JSON.parse(serialize(doc, { syntax: 'json', pretty: false }));
+  assert.deepEqual(minified[2][1], { r: '2', p: '1,0,0' });
+});
+
 test('every example round-trips through every text syntax', () => {
   for (const f of exampleFiles) {
     const text = fs.readFileSync(new URL(f, examples), 'utf8');
