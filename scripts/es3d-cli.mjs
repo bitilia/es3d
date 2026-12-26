@@ -35,7 +35,7 @@ Commands
   markup     convert to the markup syntax            (--min for minified)
   json       convert to the JsonML form              (--pretty for indentation)
   optimize   run the optimizer and print its report to stderr
-  expand     replace <repeat>/<scatter> with explicit elements
+  expand     replace <repeat>/<scatter> with explicit elements, keeping the input syntax
   obj        export Wavefront OBJ (+ .mtl next to -o) (--lod <0-3>)
   glb        export glTF binary                     (--lod <0-3>, --instancing, --quantize, --pack)
   stl        export STL for 3D printing, Z-up        (--lod <0-3>, --ascii)
