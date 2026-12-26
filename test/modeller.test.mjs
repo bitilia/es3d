@@ -2,11 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compile } from '../src/pipeline.js';
-import { parse } from '../src/format/parse.js';
+import { parse, detectSyntax } from '../src/format/parse.js';
 import { walk } from '../src/format/ast.js';
 import { localMatrix } from '../src/transform/transform.js';
 import { mulberry32 } from '../src/math/random.js';
 import * as mat4 from '../src/math/mat4.js';
+import { Modeller } from '../src/modeller/app.js';
 import {
   createModel,
   addPoint,
@@ -250,4 +251,50 @@ test('saved editor state is checked when it is read back', () => {
   assert.equal(r.planes.length, 0);
   assert.equal(r.paints[0].id, 'chalk');
   assert.equal(r.nextPoint, 2);
+});
+
+test('Build keeps JSON, compact and markup syntax through enter and leave', () => {
+  const makeModeller = () => {
+    const m = Object.create(Modeller.prototype);
+    m.model = createModel();
+    m.picked = [];
+    m.selected = new Set();
+    m.paint = m.model.paints[0].id;
+    m.undoStack = [];
+    m.redoStack = [];
+    m.synced = null;
+    m.baseline = null;
+    m.touched = false;
+    m.object = null;
+    m.inspecting = 'object';
+    m.contentBounds = null;
+    m.toast = () => {};
+    return m;
+  };
+
+  const cases = [
+    { syntax: 'json', source: '["es3d",{"version":"1"},["box",{"size":"1"}]]' },
+    { syntax: 'compact', source: 'es3d version=1\nbox size=1\n' },
+    { syntax: 'xml', source: '<es3d version="1"><box size="1"/></es3d>' },
+  ];
+
+  for (const { syntax, source } of cases) {
+    const modeller = makeModeller();
+    modeller.enter(source, { fresh: true, syntax });
+    // leaving without an edit returns the original text unchanged
+    const untouched = modeller.leave();
+    assert.equal(untouched.edited, false, `${syntax}: untouched`);
+    assert.equal(untouched.text, source, `${syntax}: untouched text`);
+
+    // editing the model and leaving writes back in the same syntax
+    modeller.enter(source, { fresh: false, syntax });
+    modeller.model.objects[0].attrs.size = '2';
+    const edited = modeller.leave();
+    assert.equal(edited.edited, true, `${syntax}: edited`);
+    assert.equal(detectSyntax(edited.text), syntax, `${syntax}: preserved syntax`);
+    const c = compile(edited.text);
+    assert.ok(c.ok, `${syntax}: ${c.diagnostics.map((d) => d.message).join('\n')}`);
+    assert.equal(c.doc.syntax, syntax, `${syntax}: parsed syntax`);
+    assert.deepEqual(c.scene.bounds, { min: [-1, -1, -1], max: [1, 1, 1] });
+  }
 });

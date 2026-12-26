@@ -10,6 +10,7 @@ import { h, $, clear, formatBytes } from '../ui/dom.js';
 import { highlightXml } from '../ui/highlight.js';
 import { formatNumber } from '../format/value-format.js';
 import { indexTree } from '../format/ast.js';
+import { detectSyntax } from '../format/parse.js';
 import { serialize } from '../format/serializer.js';
 import { raycast } from '../scene/picking.js';
 import { FLAG_NO_COLLIDE } from '../scene/flatten.js';
@@ -81,7 +82,7 @@ export class Modeller {
     /** the source this model was read from or last written to, and the model's ES3D at that moment */
     this.synced = null;
     this.baseline = null;
-    this.compact = false;
+    this.syntax = 'xml';
     /** whether this model was edited here, so it is the one to keep */
     this.touched = false;
     this.handles = new Map();
@@ -116,14 +117,14 @@ export class Modeller {
     this.replace(house ? M.exampleHouse() : kept || M.createModel());
     this.touched = Boolean(kept);
     if (kept && this.model.paints.some((p) => p.id === this.stored().paint)) this.paint = this.stored().paint;
-    this.compact = false;
+    this.syntax = 'xml';
     this.baseline = this.synced = M.toES3D(this.model);
     return { text: this.synced, name: this.model.title || 'model' };
   }
 
   /** Read a source, unless it is the one this model stands for. Throws when it has errors. */
-  enter(text, { fresh, compact }) {
-    this.compact = compact;
+  enter(text, { fresh, syntax, compact } = {}) {
+    this.syntax = syntax || (compact ? 'compact' : detectSyntax(text));
     if (text === this.synced && !fresh) return;
     const { model } = M.fromES3D(text);
     // edits made to the source are one step to undo; a document just opened starts anew
@@ -159,7 +160,7 @@ export class Modeller {
   /** The model as source text; the text it came from while nothing has changed. */
   currentText() {
     if (M.toES3D(this.model) === this.baseline) return this.synced;
-    return M.toES3D(this.model, { syntax: this.compact ? 'compact' : 'xml' });
+    return M.toES3D(this.model, { syntax: this.syntax });
   }
 
   leave() {
