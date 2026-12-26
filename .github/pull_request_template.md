@@ -14,11 +14,13 @@ Fixes #
 - [ ] `npm test`
 - [ ] `npm run test:render`
 - [ ] `npm run test:shaders`
-- [ ] `npm run build`, `npm run build:stage`, `npm run build:browser`
+- [ ] `npm run build`
 - [ ] `npm run sizes -- --check`
 - [ ] `npm run pack:check`
 - [ ] A bug fix has a test that fails without it
 - [ ] `docs/REFERENCE.md` regenerated with `npm run docs:reference` (schema changes only)
+
+`browser/es3d-stage.min.js` and `browser/es3d.min.js` are built for each release. They are not part of a pull request.
 
 ## Documentation
 
