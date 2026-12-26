@@ -4,6 +4,19 @@ import { createStage } from '../../src/render/stage.js';
 import { compile } from '../../src/pipeline.js';
 import { writeHandoff } from '../site/handoff.js';
 import { FIRST_LINE, SCENES, X_LIMIT, weight } from './scenes.js';
+import forestThumb from './thumbs/forest.jpg';
+import planetThumb from './thumbs/planet.jpg';
+import sunflowerThumb from './thumbs/sunflower.jpg';
+import stairsThumb from './thumbs/stairs.jpg';
+import dnaThumb from './thumbs/dna.jpg';
+
+const THUMBS = {
+  forest: forestThumb,
+  planet: planetThumb,
+  sunflower: sunflowerThumb,
+  stairs: stairsThumb,
+  dna: dnaThumb,
+};
 
 const $ = (id) => document.getElementById(id);
 const post = $('post');
@@ -66,7 +79,7 @@ for (const s of SCENES) {
   b.type = 'button';
   b.className = 'scene';
   b.dataset.id = s.id;
-  const img = Object.assign(new Image(120, 90), { src: new URL(`./thumbs/${s.id}.jpg`, import.meta.url).href, alt: '' });
+  const img = Object.assign(new Image(120, 90), { src: THUMBS[s.id], alt: '' });
   b.append(img, s.name);
   b.addEventListener('click', () => choose(s));
   $('scenes').append(b);
