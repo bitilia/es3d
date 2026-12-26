@@ -522,7 +522,7 @@ export class App {
     this.geometryDiagnostics = [];
     const res = compile(text, { cache: this.cache, time: this.time, progress: this.progress });
     this.current = res;
-    if (res.doc) this.editor.setSyntax(res.doc.syntax === 'compact' ? 'compact' : 'xml');
+    if (res.doc) this.editor.setSyntax(res.doc.syntax === 'binary' ? 'xml' : res.doc.syntax);
     $('#syntax-label').textContent = res.doc ? { xml: 'markup', compact: 'compact', json: 'JSON', binary: 'binary' }[res.doc.syntax] : '';
     $('#btn-convert').textContent = res.doc && res.doc.syntax === 'compact' ? 'To markup' : 'To compact';
     if (this.showScene(res)) {
