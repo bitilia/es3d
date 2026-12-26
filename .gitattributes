@@ -1,0 +1,2 @@
+# Built browser files are minified. They are not reviewed as text.
+browser/*.min.js binary
