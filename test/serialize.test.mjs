@@ -94,6 +94,15 @@ test('mesh arrays keep their authored digits', () => {
   assert.deepEqual(Array.from(doc.root.children[0].values.indices), [0, 1, 2]);
 });
 
+test('OBJ export quotes mtllib name when it contains spaces', () => {
+  const r = compile(fs.readFileSync(new URL('01-rotating-cube.es3d', examples), 'utf8'));
+  const meshOf = (e, l) => r.cache.mesh(e, l);
+  const quoted = exportOBJ(r.scene, meshOf, { name: 'my scene' });
+  assert.match(quoted.obj, /^# ES3D export: my scene\nmtllib "my scene\.mtl"\n/);
+  const plain = exportOBJ(r.scene, meshOf, { name: 'scene' });
+  assert.match(plain.obj, /^# ES3D export: scene\nmtllib scene\.mtl\n/);
+});
+
 test('OBJ and GLB exports re-import with the same geometry', () => {
   const r = compile(fs.readFileSync(new URL('02-primitives.es3d', examples), 'utf8'));
   const meshOf = (e, l) => r.cache.mesh(e, l);
