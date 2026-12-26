@@ -317,6 +317,16 @@ test('structured data on every public page is valid for Google rich results', ()
   }
 });
 
+test('independent media tiles stay light and keep the Independent badge', () => {
+  const docs = path.join(import.meta.dirname, '..', 'docs');
+  const html = fs.readFileSync(path.join(docs, 'media/index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(docs, 'site/site.css'), 'utf8');
+  assert.match(html, /class="media-item media-independent"/);
+  assert.match(html, /<span class="media-badge">Independent<\/span>/);
+  assert.doesNotMatch(css, /\.media-independent\s*\{/);
+  assert.match(css, /\.media-badge\s*\{/);
+});
+
 test('release history: newest first, version and npm links, the latest marked, headings under the release', async () => {
   const { releaseHistory, releaseVersion, loadReleases } = await import('../docs/site/releases.js');
   const html = releaseHistory([

@@ -51,6 +51,14 @@ test('JSON syntax parses', () => {
   assert.deepEqual(doc.root.children[0].values.size, [2, 2, 2]);
 });
 
+test('a leading UTF-8 BOM is skipped in markup, compact and JSON', () => {
+  assert.equal(ok('\uFEFF<es3d version="1"><box/></es3d>').syntax, 'xml');
+  assert.equal(ok('\uFEFFes3d version=1 { box }').syntax, 'compact');
+  const json = ok('\uFEFF["es3d",{"version":"1"},["box"]]');
+  assert.equal(json.syntax, 'json');
+  assert.equal(json.root.children[0].name, 'box');
+});
+
 test('unknown attribute reports line, column and a suggestion', () => {
   const src = '<es3d version="1">\n  <sphere raduis="1"/>\n</es3d>';
   const [e] = errors(src);
@@ -121,6 +129,19 @@ test('aliases resolve to canonical names and duplicates are caught', () => {
 test('entities are decoded', () => {
   const doc = ok('<es3d version="1"><title>A &amp; B &#x263A;</title></es3d>');
   assert.equal(doc.root.children[0].text, 'A & B ☺');
+});
+
+test('DOCTYPE declarations with internal subsets and quoted > are ignored without expanding entities', () => {
+  ok('<!DOCTYPE es3d><es3d version="1"><box/></es3d>');
+  ok('<!DOCTYPE es3d [<!ELEMENT es3d ANY>]><es3d version="1"><box/></es3d>');
+  ok('<!DOCTYPE es3d SYSTEM "foo>bar.dtd"><es3d version="1"><box/></es3d>');
+  ok('<!DOCTYPE es3d [<!-- ignore ]> --> <!ENTITY x "boom]>">]><es3d version="1"><box/></es3d>');
+  assert.equal(
+    errors('<!DOCTYPE es3d [<!ENTITY x "boom">]><es3d version="1"><title>&x;</title></es3d>')[0].code,
+    'E_BAD_ENTITY',
+  );
+  assert.equal(errors('<!DOCTYPE es3d [<!ELEMENT es3d ANY><es3d version="1"><box/></es3d>')[0].code, 'E_UNTERMINATED_DOCTYPE');
+  assert.equal(errors('<!DOCTYPE es3d SYSTEM "foo>bar.dtd')[0].code, 'E_UNTERMINATED_DOCTYPE');
 });
 
 test('version 1.x is accepted; a new attribute or a new value is not', () => {

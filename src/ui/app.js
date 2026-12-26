@@ -20,9 +20,10 @@ import { createRenderer, PROGRESSIVE_BUDGET_MS } from '../render/renderer.js';
 import { Camera } from '../render/camera.js';
 import { OrbitControls } from '../render/orbit-controls.js';
 import { loadFile } from '../io/file-loader.js';
+import { pickMainFile } from '../io/convert.js';
 import { readHandoff } from '../../docs/site/handoff.js';
 import { download } from '../io/download.js';
-import { gzip } from '../io/compression.js';
+import { gzip, gunzip, isGzip } from '../io/compression.js';
 import { optimize } from '../optimize/optimizer.js';
 import { openGeometryStore, persistGeometry } from '../cache/geometry-store.js';
 
@@ -217,8 +218,7 @@ export class App {
   bindFiles() {
     $('#btn-open').addEventListener('click', () => $('#file-input').click());
     $('#file-input').addEventListener('change', async (e) => {
-      const f = e.target.files[0];
-      if (f) await this.openFile(f);
+      if (e.target.files.length) await this.openFile(e.target.files);
       e.target.value = '';
     });
     $('#btn-new').addEventListener('click', () => this.openFile(new File([EMPTY], 'untitled.es3d')));
@@ -304,8 +304,7 @@ export class App {
     window.addEventListener('drop', async (e) => {
       e.preventDefault();
       enter(-Infinity);
-      const f = e.dataTransfer.files[0];
-      if (f) await this.openFile(f);
+      if (e.dataTransfer.files.length) await this.openFile(e.dataTransfer.files);
     });
   }
 
@@ -465,13 +464,25 @@ export class App {
     if (url.href !== location.href) history.replaceState(history.state, '', url);
   }
 
-  /** Open a file as the user's own document; whether it could be read. */
-  async openFile(file) {
+  /** Open a file, or a main file with its companions, as the user's own document; whether it could be read. */
+  async openFile(fileOrFiles) {
+    const files = fileOrFiles && typeof fileOrFiles.arrayBuffer === 'function' ? [fileOrFiles] : Array.from(fileOrFiles || []);
+    const unpacked = [];
+    for (const f of files) {
+      let bytes = new Uint8Array(await f.arrayBuffer());
+      let name = f.name || 'untitled.es3d';
+      if (isGzip(bytes)) {
+        bytes = await gunzip(bytes);
+        name = name.replace(/\.svgz$/i, '.svg').replace(/\.gz$/i, '');
+      }
+      unpacked.push({ name, bytes, file: f });
+    }
+    const file = (pickMainFile(unpacked) || unpacked[0] || {}).file;
     let r;
     try {
-      r = await loadFile(file);
+      r = await loadFile(files);
     } catch (e) {
-      this.toast(`Could not open ${file.name}: ${e.message}`, 'error');
+      this.toast(`Could not open ${file?.name || 'the file'}: ${e.message}`, 'error');
       return false;
     }
     const text = r.text;
@@ -618,7 +629,7 @@ export class App {
   reformat() {
     const res = this.current;
     if (!res || !res.doc || !res.doc.root) return this.toast('Fix the syntax errors before formatting.', 'error');
-    const text = serialize(res.doc, { syntax: res.doc.syntax === 'compact' ? 'compact' : 'xml', pretty: true });
+    const text = serialize(res.doc, { syntax: res.doc.syntax, pretty: true });
     this.editor.replaceRange(0, this.editor.value.length, text);
     this.compileNow(false);
   }

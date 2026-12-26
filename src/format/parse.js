@@ -62,20 +62,20 @@ export function parse(input, opts = {}) {
     else if (syntax === 'json') {
       let tree;
       try {
-        tree = JSON.parse(text);
+        tree = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
       } catch (e) {
         const m = /position (\d+)/.exec(e.message);
         const d = new Diagnostic({ code: 'E_JSON', message: `Invalid JSON: ${e.message}`, offset: m ? Number(m[1]) : 0, length: 1 });
         d.locate(lineIndex);
         throw new ES3DError([d], lineIndex);
       }
-      doc = fromJsonTree(tree);
-      doc.source = text;
+      doc = fromJsonTree(tree, text);
+      doc.lineIndex = lineIndex;
     } else throw new Error(`Unknown syntax '${syntax}'`);
   } catch (e) {
     return failedDocument(e, syntax, text, lineIndex);
   }
-  if (!doc.lineIndex && syntax !== 'json') doc.lineIndex = lineIndex;
+  if (!doc.lineIndex) doc.lineIndex = lineIndex;
   return opts.validate === false ? doc : validate(doc);
 }
 

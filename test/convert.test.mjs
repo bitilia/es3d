@@ -257,6 +257,25 @@ test('the converter detects, imports and exports every supported kind', async ()
   assert.throws(() => exportFormat('es3d version=1 { bx }', 'glb'), /1 error/);
 });
 
+test('the converter takes the OpenSCAD program, whichever file comes first', async () => {
+  const enc = new TextEncoder();
+  const main = { name: 'main.scad', bytes: enc.encode('include <bolt.scad>\nbolt();') };
+  const lib = { name: 'bolt.scad', bytes: enc.encode('module bolt() { sphere(r=2); }') };
+  for (const files of [[main, lib], [lib, main]]) {
+    const r = await importFiles(files);
+    assert.equal(r.name, 'main.scad');
+    assert.match(r.text, /radius="2"/, r.notes.join('\n'));
+    assert.doesNotMatch(r.notes.join('\n'), /Missing/);
+  }
+});
+
+test('the converter file picker lists .json ES3D files', () => {
+  const html = fs.readFileSync(`${root}docs/convert/index.html`, 'utf8');
+  const accept = /<input type="file" id="file"[^>]*\baccept="([^"]*)"/.exec(html);
+  assert.ok(accept, 'converter file input');
+  assert.ok(accept[1].split(',').includes('.json'), accept[1]);
+});
+
 test('the CLI imports SVG and exports STL', () => {
   const run = (...args) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', ...args], { cwd: root, encoding: 'utf8' });
   const r = run('import', 'docs/public/samples/es3d-badge.svg', '--flat');

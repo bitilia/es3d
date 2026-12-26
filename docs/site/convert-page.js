@@ -1,7 +1,7 @@
 // The converter page. Everything happens in the browser. The conversion itself is
 // src/io/convert.js, shared with the command line.
 
-import { importFiles, exportFormat, detectKind, INPUT_KINDS, OUTPUT_FORMATS } from '../../src/io/convert.js';
+import { importFiles, exportFormat, detectKind, pickMainFile, INPUT_KINDS, OUTPUT_FORMATS } from '../../src/io/convert.js';
 import { compile, generateGeometry } from '../../src/pipeline.js';
 import { exportableInstances } from '../../src/io/external-scene.js';
 import { gzip, gunzip, isGzip } from '../../src/io/compression.js';
@@ -97,12 +97,21 @@ function options() {
   };
 }
 
+async function unpackedFiles(files) {
+  return Promise.all(files.map(async (f) => {
+    const name = f.name.replace(/\.svgz$/i, '.svg').replace(/\.gz$/i, '');
+    const bytes = isGzip(f.bytes) ? await gunzip(f.bytes) : f.bytes;
+    return { name, bytes, file: f };
+  }));
+}
+
 async function setFiles(files, origin = '') {
   if (!files.length) return;
-  const main = files.find((f) => !/\.(mtl|bin|png|jpe?g|webp|gif|tga|bmp|ktx2|dds)$/i.test(f.name)) || files[0];
-  let bytes = main.bytes;
-  if (isGzip(bytes)) bytes = await gunzip(bytes);
-  const kind = detectKind(main.name.replace(/\.gz$/i, '').replace(/\.svgz$/i, '.svg'), bytes);
+  const unpacked = await unpackedFiles(files);
+  const picked = pickMainFile(unpacked) || unpacked[0];
+  const main = picked.file;
+  const bytes = picked.bytes;
+  const kind = detectKind(picked.name, bytes);
   state.files = files;
   state.kind = kind;
   const list = files.map((f) => `${f.name} (${fmtBytes(f.bytes.length)})`).join(', ');

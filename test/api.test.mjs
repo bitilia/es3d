@@ -33,6 +33,30 @@ test('es3d CLI: validate exit codes and canonical diagnostics', () => {
   assert.equal(usage.status, 2);
 });
 
+test('es3d CLI: validate reports geometry errors such as a revolve that crosses the axis', () => {
+  const run = (args, input) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', ...args], { cwd: root, encoding: 'utf8', input });
+  const bad = '<es3d version="1"><revolve d="M-1,0 L1,0 L1,1 Z"/></es3d>';
+  const good = '<es3d version="1"><revolve d="M0.5,0 L1,0 L1,1 L0.5,1 Z"/></es3d>';
+  const text = run(['validate', '-'], bad);
+  assert.equal(text.status, 1, text.stderr);
+  assert.match(text.stderr, /The revolve profile crosses the axis/);
+  assert.match(text.stdout, /1 error/);
+  const json = run(['validate', '-', '--json'], bad);
+  assert.equal(json.status, 1, json.stderr);
+  const body = JSON.parse(json.stdout);
+  assert.equal(body.ok, false);
+  assert.equal(body.diagnostics[0].code, 'E_REVOLVE_AXIS');
+  const stats = run(['stats', '-'], bad);
+  assert.equal(stats.status, 1, stats.stderr);
+  assert.match(stats.stderr, /The revolve profile crosses the axis/);
+  const stl = run(['stl', '-', '--ascii'], bad);
+  assert.equal(stl.status, 1, stl.stderr);
+  assert.match(stl.stderr, /The revolve profile crosses the axis/);
+  const ok = run(['validate', '-'], good);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /0 errors/);
+});
+
 test('es3d CLI: repeated warnings group in text and stay in json', () => {
   const src = `<es3d version="1.1">${'<polygon points="0,0 1,0 0,1"><x-anchors nodes="a b c"/></polygon>'.repeat(4)}</es3d>`;
   const run = (args) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', ...args], { cwd: root, encoding: 'utf8', input: src });
@@ -84,6 +108,44 @@ test('es3d CLI: bad option values fail instead of being ignored', () => {
   }
   const one = spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'validate', '-'], { cwd: root, encoding: 'utf8', input: 'es3d version=1 { box }' });
   assert.match(one.stdout, /, 1 instance$/m);
+});
+
+test('es3d CLI: optimize and expand honour --precision', () => {
+  const run = (args, input) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', ...args], { cwd: root, encoding: 'utf8', input });
+  const box = '<es3d version="1"><box position="0.12345,0,0"/></es3d>\n';
+  const kept = run(['optimize', '-'], box);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.match(kept.stdout, /0\.12345/);
+  const rounded = run(['optimize', '-', '--precision', '1'], box);
+  assert.equal(rounded.status, 0, rounded.stderr);
+  assert.match(rounded.stdout, /position="0\.1,0,0"/);
+  assert.doesNotMatch(rounded.stdout, /0\.12345/);
+  const repeat = '<es3d version="1"><repeat count="2" step="translate(1.23456,0,0)"><box position="0.12345,0,0"/></repeat></es3d>\n';
+  const expanded = run(['expand', '-'], repeat);
+  assert.equal(expanded.status, 0, expanded.stderr);
+  assert.match(expanded.stdout, /0\.12345/);
+  assert.match(expanded.stdout, /1\.23456/);
+  const expandedRounded = run(['expand', '-', '--precision', '1'], repeat);
+  assert.equal(expandedRounded.status, 0, expandedRounded.stderr);
+  assert.match(expandedRounded.stdout, /0\.1/);
+  assert.match(expandedRounded.stdout, /1\.2/);
+  assert.doesNotMatch(expandedRounded.stdout, /0\.12345|1\.23456/);
+  const materials = '<es3d version="1"><material id="a" color="#ff0000"/><material id="b" color="#ff0000"/><box material="a"/><box material="b" position="1.23456,0,0"/></es3d>\n';
+  const merged = run(['optimize', '-', '--precision', '1'], materials);
+  assert.equal(merged.status, 0, merged.stderr);
+  assert.match(merged.stdout, /material="a"/);
+  assert.doesNotMatch(merged.stdout, /material="b"|id="b"/);
+  assert.match(merged.stdout, /position="1\.2,0,0"/);
+  const mesh = '<es3d version="1"><mesh positions="0.12345 0 0 1 0 0 0 1 0 0.12345 0 0" indices="0 1 2 3 1 2"/></es3d>\n';
+  const welded = run(['optimize', '-', '--precision', '1'], mesh);
+  assert.equal(welded.status, 0, welded.stderr);
+  assert.match(welded.stdout, /positions="0\.1 0 0 1 0 0 0 1 0"/);
+  assert.match(welded.stdout, /indices="0 1 2 0 1 2"/);
+  const boxes = '<es3d version="1"><box position="0,0,0" size="1,2,3"/><box position="1.23456,0,0" size="1,2,3"/><box position="2.46912,0,0" size="1,2,3"/></es3d>\n';
+  const patterned = run(['optimize', '-', '--precision', '1'], boxes);
+  assert.equal(patterned.status, 0, patterned.stderr);
+  assert.match(patterned.stdout, /step="translate\(1\.2,0,0\)"/);
+  assert.doesNotMatch(patterned.stdout, /1\.23456/);
 });
 
 test('es3d CLI: fmt keeps the JSON syntax', () => {

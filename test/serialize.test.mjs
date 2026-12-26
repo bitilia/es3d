@@ -45,6 +45,31 @@ test('every example round-trips through every text syntax', () => {
   }
 });
 
+test('pretty-print keeps markup, compact and JSON syntax', () => {
+  const samples = {
+    xml: '<es3d version="1"><box size="2"/></es3d>',
+    compact: 'es3d version=1\nbox size=2',
+    json: '["es3d", {"version": "1"}, ["box", {"size": "2"}]]',
+  };
+  for (const [syntax, src] of Object.entries(samples)) {
+    const doc = parse(src);
+    assert.ok(doc.ok, formatDiagnostics(doc));
+    assert.equal(doc.syntax, syntax);
+    const pretty = serialize(doc, { syntax: doc.syntax, pretty: true });
+    const again = parse(pretty);
+    assert.ok(again.ok, formatDiagnostics(again));
+    assert.equal(again.syntax, syntax, syntax);
+  }
+});
+
+test('Studio Format pretty-prints with the document syntax', () => {
+  const app = fs.readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+  const start = app.indexOf('  reformat() {');
+  const end = app.indexOf('  convertSyntax() {');
+  assert.ok(start >= 0 && end > start, 'reformat() sits above convertSyntax()');
+  assert.match(app.slice(start, end), /serialize\(res\.doc, \{ syntax: res\.doc\.syntax, pretty: true \}\)/);
+});
+
 test('pretty markup output preserves comments and the original values', () => {
   const src = '<es3d version="1">\n  <!-- keep me -->\n  <box size="1.50" position="0, 1, 0"/>\n</es3d>\n';
   const out = serialize(parse(src), { pretty: true });
@@ -204,6 +229,24 @@ test('the optimizer preserves the rendered scene', () => {
   }
 });
 
+test('the optimizer keeps markup, compact and JSON syntax', () => {
+  const samples = {
+    xml: '<es3d version="1"><sphere radius="1"/></es3d>',
+    compact: 'es3d version=1 { sphere r=1 }',
+    json: '["es3d", {"version":"1"}, ["#comment", " keep me "], ["sphere", {"radius":"1"}]]',
+  };
+  for (const [syntax, src] of Object.entries(samples)) {
+    const doc = parse(src);
+    assert.ok(doc.ok, formatDiagnostics(doc));
+    assert.equal(doc.syntax, syntax);
+    const out = optimize(doc);
+    const again = parse(out.text);
+    assert.ok(again.ok, `${syntax}: ${formatDiagnostics(again)}\n${out.text}`);
+    assert.equal(again.syntax, syntax, syntax);
+  }
+  assert.match(optimize(parse(samples.json)).text, /"#comment"/);
+});
+
 test('the optimizer finds repeated parts and linear patterns', () => {
   const src = `<es3d version="1">
     <box position="0,0,0" size="1,2,3" color="#123456"/><box position="2,0,0" size="1,2,3" color="#123456"/>
@@ -218,6 +261,42 @@ test('the optimizer finds repeated parts and linear patterns', () => {
   assert.ok(passes.includes('extractRepeated'));
   assert.match(out.text, /<repeat count="4" step="translate\(2,0,0\)">/);
   assert.equal(signature(compile(out.text)), signature(r0));
+});
+
+test('optimize and expand quantize numbers only when precision is set', () => {
+  const box = parse('<es3d version="1"><box position="0.12345,0,0"/></es3d>');
+  assert.ok(box.ok, formatDiagnostics(box));
+  assert.match(optimize(box).text, /0\.12345/);
+  assert.match(optimize(box, { precision: 1 }).text, /position="0\.1,0,0"/);
+  const repeat = parse('<es3d version="1"><repeat count="2" step="translate(1.23456,0,0)"><box position="0.12345,0,0"/></repeat></es3d>');
+  assert.ok(repeat.ok, formatDiagnostics(repeat));
+  const kept = expandProcedural(repeat);
+  assert.match(kept, /0\.12345/);
+  assert.match(kept, /1\.23456/);
+  const rounded = expandProcedural(repeat, { precision: 1 });
+  assert.match(rounded, /0\.1/);
+  assert.match(rounded, /1\.2/);
+  assert.doesNotMatch(rounded, /0\.12345|1\.23456/);
+});
+
+test('optimize --precision rounds a document the optimizer rewrites', () => {
+  const materials = parse('<es3d version="1"><material id="a" color="#ff0000"/><material id="b" color="#ff0000"/><box material="a"/><box material="b" position="1.23456,0,0"/></es3d>');
+  assert.ok(materials.ok, formatDiagnostics(materials));
+  const merged = optimize(materials, { precision: 1 });
+  assert.match(merged.text, /material="a"/);
+  assert.doesNotMatch(merged.text, /material="b"|id="b"/);
+  assert.match(merged.text, /position="1\.2,0,0"/);
+  const mesh = parse('<es3d version="1"><mesh positions="0.12345 0 0 1 0 0 0 1 0 0.12345 0 0" indices="0 1 2 3 1 2"/></es3d>');
+  assert.ok(mesh.ok, formatDiagnostics(mesh));
+  const welded = optimize(mesh, { precision: 1 });
+  assert.match(welded.text, /positions="0\.1 0 0 1 0 0 0 1 0"/);
+  assert.match(welded.text, /indices="0 1 2 0 1 2"/);
+  assert.doesNotMatch(welded.text, /0\.12345/);
+  const boxes = parse('<es3d version="1"><box position="0,0,0" size="1,2,3"/><box position="1.23456,0,0" size="1,2,3"/><box position="2.46912,0,0" size="1,2,3"/></es3d>');
+  assert.ok(boxes.ok, formatDiagnostics(boxes));
+  const patterned = optimize(boxes, { precision: 1 });
+  assert.match(patterned.text, /step="translate\(1\.2,0,0\)"/);
+  assert.doesNotMatch(patterned.text, /1\.23456/);
 });
 
 test('procedural expansion is equivalent and much larger', () => {

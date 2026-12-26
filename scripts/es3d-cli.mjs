@@ -15,7 +15,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { parse, detectSyntax, formatDiagnostics } from '../src/format/parse.js';
 import { serialize } from '../src/format/serializer.js';
-import { compile } from '../src/pipeline.js';
+import { compile, generateGeometry, elementDiagnostic } from '../src/pipeline.js';
 import { exportOBJ } from '../src/io/obj.js';
 import { exportSTL } from '../src/io/stl.js';
 import { exportSTEP } from '../src/io/step.js';
@@ -27,9 +27,9 @@ import { optimize, expandProcedural } from '../src/optimize/optimizer.js';
 const HELP = `es3d <command> [options] <input>
 
 Commands
-  validate   parse, validate and build the scene; print diagnostics (exit 1 on errors).
+  validate   parse, validate, build the scene and its meshes; print diagnostics (exit 1 on errors).
              Repeated warnings are grouped; --json lists every one
-  fmt        pretty-print, keeping the syntax (markup or compact)
+  fmt        pretty-print, keeping the syntax (markup, compact or JSON)
   minify     minified markup (short attribute aliases, no comments)
   compact    convert to the compact syntax           (--min for one line)
   markup     convert to the markup syntax            (--min for minified)
@@ -146,8 +146,15 @@ function readInput(file) {
   } catch (e) {
     fail(`cannot read ${file}: ${e.code === 'ENOENT' ? 'no such file' : e.message}`);
   }
-  if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = zlib.gunzipSync(bytes);
-  return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const gzipped = bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  if (gzipped) bytes = zlib.gunzipSync(bytes);
+  return { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), gzipped };
+}
+
+function unpackedName(name) {
+  if (/\.svgz$/i.test(name)) return name.replace(/\.svgz$/i, '.svg');
+  if (/\.gz$/i.test(name)) return name.slice(0, -3);
+  return name;
 }
 
 /** ES3D input as text (markup, compact or JSON). */
@@ -183,8 +190,18 @@ function parsed(input) {
   return doc;
 }
 
+/** Generate LOD 0 meshes and add their diagnostics to a compile result. */
+function withGeometry(r) {
+  if (!r.scene || !r.cache) return r;
+  generateGeometry(r, 0);
+  const extra = r.cache.takeDiagnostics().map((d) => elementDiagnostic(r.doc, d));
+  if (!extra.length) return r;
+  const diagnostics = [...r.diagnostics, ...extra];
+  return { ...r, diagnostics, ok: diagnostics.every((d) => d.severity !== 'error') };
+}
+
 function compiled(input) {
-  const r = compile(input);
+  const r = withGeometry(compile(input));
   const errors = r.diagnostics.filter((d) => d.severity === 'error');
   if (errors.length) {
     process.stderr.write(formatDiagnostics(r) + '\n');
@@ -194,11 +211,12 @@ function compiled(input) {
 }
 
 /** Material library of an OBJ file: its mtllib, else <name>.mtl next to it. */
-function mtlFor(objPath, text) {
+function mtlFor(objPath, text, name = path.basename(objPath)) {
   if (objPath === '-') return '';
   const dir = path.dirname(objPath);
   const m = /^mtllib\s+(.+)$/m.exec(text);
-  const candidates = [m ? path.join(dir, m[1].trim()) : null, objPath.replace(/\.obj$/i, '') + '.mtl'].filter(Boolean);
+  const fallback = path.join(dir, name.replace(/\.obj$/i, '') + '.mtl');
+  const candidates = [m ? path.join(dir, m[1].trim()) : null, fallback].filter(Boolean);
   for (const c of candidates) if (fs.existsSync(c)) return fs.readFileSync(c, 'utf8');
   return '';
 }
@@ -297,11 +315,11 @@ const outName = (opts, ext, fallback) => (opts.out ? path.basename(opts.out).rep
 
 /** Write the document again as text in another syntax. */
 function rewrite(opts, text, syntax, pretty) {
-  write(opts, serialize(parsed(text), { syntax, pretty, precision: Number.isFinite(opts.precision) ? opts.precision : null }));
+  write(opts, serialize(parsed(text), { syntax, pretty, precision: textPrecision(opts) }));
 }
 
 function validateCommand(opts, text) {
-  const r = compile(text);
+  const r = withGeometry(compile(text));
   const errors = r.diagnostics.filter((d) => d.severity === 'error').length;
   const warnings = r.diagnostics.length - errors;
   if (opts.json) console.log(JSON.stringify({ ok: errors === 0, diagnostics: r.diagnostics.map((d) => d.toJSON()) }, null, 2));
@@ -314,8 +332,12 @@ function validateCommand(opts, text) {
   process.exitCode = errors ? 1 : 0;
 }
 
+function textPrecision(opts) {
+  return Number.isFinite(opts.precision) ? opts.precision : null;
+}
+
 function optimizeCommand(opts, text) {
-  const out = optimize(parsed(text));
+  const out = optimize(parsed(text), { precision: textPrecision(opts) });
   for (const p of out.report) process.stderr.write(`${p.pass}: ${p.detail}\n`);
   write(opts, out.text);
 }
@@ -331,6 +353,7 @@ function objCommand(opts, text) {
 }
 
 async function packedGlb(opts, text) {
+  compiled(text);
   const { exportPackedGLB } = await orFail(
     () => import('../src/io/gltf-pack.js'),
     (e) => `glb --pack needs the optional packages meshoptimizer and sharp (npm install meshoptimizer sharp): ${e.message}`,
@@ -368,26 +391,76 @@ async function stepCommand(opts, text) {
 
 /** x3d, usd, scad and js: the formats that keep the scene's structure. */
 const structured = (format) => async (opts, text) => {
+  const r = compiled(text);
   const baseName = outName(opts, /\.[^.]+$/, 'scene');
-  const out = await orFail(() => exportFormat(text, format, { baseName, lod: opts.lod, structure: opts.flatten ? 'flatten' : 'keep' }));
+  const out = await orFail(() => exportFormat(text, format, { baseName, lod: opts.lod, compiled: r, structure: opts.flatten ? 'flatten' : 'keep' }));
   write(opts, out.files[0].data);
   for (const note of out.notes || []) process.stderr.write(`${note}\n`);
 };
 
-/** The files that an OBJ or glTF file refers to, read from next to it. */
+/** The STL path named by an OpenSCAD `import()` call, positional or `file=`. */
+function scadImportFile(args) {
+  const named = /\bfile\s*=\s*["']([^"'\r\n]+)["']/.exec(args);
+  if (named) return named[1].trim();
+  const first = /^\s*["']([^"'\r\n]+)["']/.exec(args);
+  return first ? first[1].trim() : '';
+}
+
+/** Companion files (`include`, `use`, and STL `import()`) read beside an OpenSCAD program. */
+function scadCompanions(scadPath, bytes) {
+  if (scadPath === '-') return [];
+  const rootDir = path.resolve(path.dirname(scadPath));
+  const out = [];
+  const visited = new Set([path.resolve(scadPath)]);
+  const queue = [{ file: path.resolve(scadPath), text: new TextDecoder().decode(bytes) }];
+  const refPatterns = [
+    { rx: /\b(?:include|use)\s*<([^>\r\n]+)>/g, file: (m) => m[1].trim() },
+    { rx: /\bimport\s*\(([^)]*)\)/g, file: (m) => scadImportFile(m[1]) },
+  ];
+  while (queue.length) {
+    const cur = queue.shift();
+    const curDir = path.dirname(cur.file);
+    for (const { rx, file } of refPatterns) {
+      rx.lastIndex = 0;
+      let m;
+      while ((m = rx.exec(cur.text))) {
+        const raw = file(m);
+        if (!raw) continue;
+        const resolved = path.resolve(curDir, raw);
+        const inside = path.relative(rootDir, resolved);
+        if (inside.startsWith('..') || path.isAbsolute(inside)) {
+          process.stderr.write(`warning: companion ${raw} is outside the model's folder and was not read\n`);
+          continue;
+        }
+        if (visited.has(resolved) || !fs.existsSync(resolved)) continue;
+        visited.add(resolved);
+        const fileBytes = new Uint8Array(fs.readFileSync(resolved));
+        out.push({ name: inside, bytes: fileBytes });
+        if (/\.scad$/i.test(resolved)) {
+          queue.push({ file: resolved, text: new TextDecoder().decode(fileBytes) });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** The files that an OBJ, glTF, or OpenSCAD file refers to, read from next to it. */
 function companionsOf(input, name, bytes) {
   const kind = detectKind(name, bytes);
   if (kind === 'gltf') return gltfCompanions(input, bytes);
+  if (kind === 'scad') return scadCompanions(input, bytes);
   if (kind !== 'obj') return [];
   const text = new TextDecoder().decode(bytes);
-  const mtl = mtlFor(input, text);
+  const mtl = mtlFor(input, text, name);
   if (!mtl) return [];
   const lib = (/^mtllib\s+(.+?)\s*$/m.exec(text) || [])[1] || name.replace(/\.obj$/i, '.mtl');
   return [{ name: lib.split(/[\\/]/).pop(), bytes: new TextEncoder().encode(mtl) }];
 }
 
-async function importCommand(opts, bytes) {
-  const name = opts.input === '-' ? 'stdin' : path.basename(opts.input);
+async function importCommand(opts, bytes, gzipped = false) {
+  const rawName = opts.input === '-' ? 'stdin' : path.basename(opts.input);
+  const name = gzipped ? unpackedName(rawName) : rawName;
   const files = [{ name, bytes }, ...companionsOf(opts.input, name, bytes)];
   const mesh = { ...opts.mesh };
   if (Number.isFinite(opts.precision)) mesh.precision = opts.precision;
@@ -411,7 +484,7 @@ const COMMANDS = {
   xml: (opts, text) => rewrite(opts, text, 'xml', !opts.min),
   json: (opts, text) => rewrite(opts, text, 'json', opts.pretty),
   optimize: optimizeCommand,
-  expand: (opts, text) => write(opts, expandProcedural(parsed(text))),
+  expand: (opts, text) => write(opts, expandProcedural(parsed(text), { precision: textPrecision(opts) })),
   obj: objCommand,
   glb: glbCommand,
   stl: stlCommand,
@@ -437,8 +510,8 @@ async function main() {
   const importing = opts.cmd === 'import';
   if (!importing && !Object.hasOwn(COMMANDS, opts.cmd)) fail(`unknown command '${opts.cmd}' (try --help)`);
   if (!opts.input) fail(`${opts.cmd}: missing input file (use - for stdin)`);
-  const bytes = readInput(opts.input);
-  if (importing) await importCommand(opts, bytes);
+  const { bytes, gzipped } = readInput(opts.input);
+  if (importing) await importCommand(opts, bytes, gzipped);
   else await COMMANDS[opts.cmd](opts, es3dInput(bytes));
 }
 
