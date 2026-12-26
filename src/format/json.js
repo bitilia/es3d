@@ -8,7 +8,7 @@
 // Attribute values stay strings so the mapping to the markup syntax is exact.
 
 import { Attr, Comment, Document, Element } from './ast.js';
-import { Diagnostic, ES3DError } from './errors.js';
+import { Diagnostic, ES3DError, LineIndex } from './errors.js';
 
 export function toJsonTree(doc, { comments = false } = {}) {
   const conv = (el) => {
@@ -26,8 +26,17 @@ export function toJsonTree(doc, { comments = false } = {}) {
 }
 
 export function fromJsonTree(tree, source = null) {
+  // Keep array indices separate from the human-readable path, which may contain arbitrary names.
+  const keys = [];
   const fail = (message, path) => {
-    throw new ES3DError([new Diagnostic({ code: 'E_JSON_STRUCTURE', message, path })]);
+    const d = new Diagnostic({ code: 'E_JSON_STRUCTURE', message, path });
+    if (source) {
+      const { start, end } = locateJson(null, source, keys);
+      d.offset = start;
+      d.length = end - start;
+      d.locate(new LineIndex(source));
+    }
+    throw new ES3DError([d]);
   };
   const conv = (node, path) => {
     if (!Array.isArray(node) || typeof node[0] !== 'string') fail('Expected an element array ["name", {attributes}, ...children].', path);
@@ -36,7 +45,10 @@ export function fromJsonTree(tree, source = null) {
     let i = 1;
     if (node.length > 1 && node[1] !== null && typeof node[1] === 'object' && !Array.isArray(node[1])) {
       for (const [k, v] of Object.entries(node[1])) {
-        if (typeof v === 'object' && v !== null) fail(`Attribute '${k}' must be a string or number.`, `${path} > @${k}`);
+        if (typeof v === 'object' && v !== null) {
+          keys.push(1, k);
+          fail(`Attribute '${k}' must be a string or number.`, `${path} > @${k}`);
+        }
         el.attrs.push(new Attr(k, String(v)));
       }
       i = 2;
@@ -44,12 +56,16 @@ export function fromJsonTree(tree, source = null) {
     for (; i < node.length; i++) {
       const c = node[i];
       if (typeof c === 'string') el.text = (el.text || '') + c;
-      else el.appendChild(conv(c, `${path} > ${Array.isArray(c) ? c[0] : '?'}[${i}]`));
+      else {
+        keys.push(i);
+        el.appendChild(conv(c, `${path} > ${Array.isArray(c) ? c[0] : '?'}[${i}]`));
+        keys.pop();
+      }
     }
     el.selfClosing = el.children.length === 0 && el.text === null;
     return el;
   };
-  const root = conv(tree, Array.isArray(tree) ? String(tree[0]) : 'root');
+  const root = conv(tree, Array.isArray(tree) && typeof tree[0] === 'string' ? tree[0] : 'root');
   if (root.type !== 'element') fail('The root must be an element.', 'root');
   const doc = new Document({ root, syntax: 'json', source });
   if (source) locateJson(doc, source);
@@ -60,7 +76,7 @@ export function fromJsonTree(tree, source = null) {
  * Walk the JSON source and record start/end offsets on every node.
  * JSON.parse has already accepted `text`, so the scanner can assume well-formed JSON.
  */
-export function locateJson(doc, text) {
+export function locateJson(doc, text, keys = []) {
   const src = text;
   const n = src.length;
   let i = src.charCodeAt(0) === 0xfeff ? 1 : 0;
@@ -228,5 +244,38 @@ export function locateJson(doc, text) {
     el.selfClosing = el.children.length === 0 && el.text === null;
   };
 
-  if (doc.root) locateElement(doc.root);
+  if (doc) {
+    if (doc.root) locateElement(doc.root);
+    return;
+  }
+
+  // On a structure error there is no AST. Follow just the failing value's path.
+  for (const key of keys) {
+    skip();
+    i++; // opening bracket or brace
+    if (typeof key === 'number') {
+      for (let index = 0; index < key; index++) {
+        skipValue();
+        skip();
+        i++; // comma
+      }
+    } else {
+      // An attribute is the last step. JSON.parse keeps the last duplicate key.
+      let match;
+      skip();
+      while (src[i] === '"') {
+        const name = keyName(readString());
+        skip();
+        i++; // colon
+        const value = skipValue();
+        if (name === key) match = value;
+        skip();
+        if (src[i] !== ',') break;
+        i++;
+        skip();
+      }
+      return match;
+    }
+  }
+  return skipValue();
 }
