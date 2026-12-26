@@ -280,11 +280,13 @@ export function parseOBJ(text, mtlText = '') {
     nE = grow(nE);
     outE = grow(outE);
   };
-  const corner = (v, t, n) => {
+  const corner = (v, t, n, hasT, hasN) => {
     if (v < 0) v = pos.length / 3 + v + 1;
     if (t < 0) t = tex.length / 2 + t + 1;
     if (n < 0) n = nrm.length / 3 + n + 1;
     if (v < 1 || v > pos.length / 3) throw new Error(`OBJ face references vertex ${v}, but only ${pos.length / 3} are defined.`);
+    if (hasT && (t < 1 || t > tex.length / 2)) throw new Error(`OBJ face references texture coordinate ${t}, but only ${tex.length / 2} are defined.`);
+    if (hasN && (n < 1 || n > nrm.length / 3)) throw new Error(`OBJ face references normal ${n}, but only ${nrm.length / 3} are defined.`);
     if (v > head.length) {
       let len = head.length;
       while (len < v) len *= 2;
@@ -318,13 +320,15 @@ export function parseOBJ(text, mtlText = '') {
   };
   let i = 0;
   const L = text.length;
-  const readFloats = (start, end, out, count) => {
+  const readFloats = (start, end, out, count, kind) => {
     let k = start;
     for (let c = 0; c < count; c++) {
       while (k < end && (text.charCodeAt(k) === 32 || text.charCodeAt(k) === 9)) k++;
       let e = k;
       while (e < end && text.charCodeAt(e) !== 32 && text.charCodeAt(e) !== 9) e++;
-      out.push(k < e ? decimal(text, k, e) : 0);
+      const value = k < e ? decimal(text, k, e) : 0;
+      if (!Number.isFinite(value)) throw new Error(`OBJ ${kind} must contain only finite numbers.`);
+      out.push(value);
       k = e;
     }
   };
@@ -353,18 +357,22 @@ export function parseOBJ(text, mtlText = '') {
       while (at < end && (text.charCodeAt(at) === 32 || text.charCodeAt(at) === 9)) at++;
       if (at >= end) break;
       const v = int(end);
-      let t = 0, n = 0;
+      let t = 0, n = 0, hasT = false, hasN = false;
       if (text.charCodeAt(at) === 47) {
         at++;
-        t = int(end);
+        if (at < end && text.charCodeAt(at) !== 47 && text.charCodeAt(at) !== 32 && text.charCodeAt(at) !== 9) {
+          t = int(end);
+          hasT = true;
+        }
         if (text.charCodeAt(at) === 47) {
           at++;
           n = int(end);
+          hasN = true;
         }
       }
       const c = text.charCodeAt(at);
       if (at < end && c !== 32 && c !== 9) throw new Error(`Invalid OBJ vertex reference near "${text.slice(start, Math.min(end, start + 40))}".`);
-      refs.push(corner(v, t, n));
+      refs.push(corner(v, t, n, hasT, hasN));
     }
   };
   while (i < L) {
@@ -378,9 +386,9 @@ export function parseOBJ(text, mtlText = '') {
     if (text.charCodeAt(end - 1) === 13) end--;
     if (c0 === 118) {
       // v, vn, vt
-      if (c1 === 32 || c1 === 9) readFloats(s + 2, end, pos, 3);
-      else if (c1 === 110) readFloats(s + 3, end, nrm, 3);
-      else if (c1 === 116) readFloats(s + 3, end, tex, 2);
+      if (c1 === 32 || c1 === 9) readFloats(s + 2, end, pos, 3, 'vertex');
+      else if (c1 === 110) readFloats(s + 3, end, nrm, 3, 'normal');
+      else if (c1 === 116) readFloats(s + 3, end, tex, 2, 'texture coordinate');
     } else if (c0 === 102 && (c1 === 32 || c1 === 9)) {
       readRefs(s + 2, end);
       addFace(group, refs);

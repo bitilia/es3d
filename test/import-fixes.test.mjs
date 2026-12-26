@@ -9,6 +9,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { importFiles, exportFormat, compile, parse, svgToES3D } from '../src/index.js';
+import { parseOBJ } from '../src/io/obj.js';
 
 const bytes = (text) => new TextEncoder().encode(text);
 const read = (name, text) => importFiles([{ name, bytes: bytes(text) }]);
@@ -106,6 +107,22 @@ test('OBJ: a continued line, and a concave face without triangles outside it', a
   }
   const s = scene.matrices[0] * scene.matrices[5];
   assert.ok(Math.abs(area * s - 4) < 1e-3, `area ${area * s}`);
+});
+
+test('OBJ: rejects non-finite coordinates and missing face attributes', () => {
+  const vertices = 'v 0 0 0\nv 1 0 0\nv 0 1 0\n';
+  const invalid = [
+    ['vertex coordinate', 'v nope 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n', /OBJ vertex.*finite number/],
+    ['texture coordinate', `${vertices}vt NaN 0\nf 1/1 2/1 3/1\n`, /OBJ texture coordinate.*finite number/],
+    ['normal coordinate', `${vertices}vn Infinity 0 1\nf 1//1 2//1 3//1\n`, /OBJ normal.*finite number/],
+    ['missing texture coordinate', `${vertices}f 1/1 2/1 3/1\n`, /OBJ face references texture coordinate 1/],
+    ['missing normal', `${vertices}vn 0 0 1\nf 1//2 2//2 3//2\n`, /OBJ face references normal 2/],
+    ['zero texture index', `${vertices}vt 0 0\nf 1/0 2/1 3/1\n`, /OBJ face references texture coordinate 0/],
+  ];
+
+  for (const [what, obj, message] of invalid) {
+    assert.throws(() => parseOBJ(obj), message, what);
+  }
 });
 
 test('export notes agree in number', () => {
