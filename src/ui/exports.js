@@ -3,6 +3,7 @@
 import { serialize } from '../format/serializer.js';
 import { exportOBJ } from '../io/obj.js';
 import { exportGLB } from '../io/gltf.js';
+import { exportSTL } from '../io/stl.js';
 import { exportSTEP } from '../io/step.js';
 import { exportFormat } from '../io/convert.js';
 
@@ -32,6 +33,7 @@ const EXPORTS = {
     const o = exportOBJ(compiled.scene, meshOf, { name });
     return [[`${name}.obj`, o.obj, TEXT], [`${name}.mtl`, o.mtl, TEXT]];
   },
+  stl: ({ compiled, meshOf, name }) => [[`${name}.stl`, exportSTL(compiled.scene, meshOf, { name }).data, 'model/stl']],
   step: ({ compiled, meshOf, name }) => [[`${name}.step`, exportSTEP(compiled.scene, meshOf, { name }).data, 'model/step']],
   x3dv: converted('x3dv'),
   usda: converted('usda'),

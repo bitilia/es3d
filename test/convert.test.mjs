@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { compile } from '../src/pipeline.js';
 import { svgToES3D, parseSvgTransform, parseCss, parseSvgColor } from '../src/io/svg-import.js';
 import { parseSTL, stlToScene, exportSTL, isBinarySTL, weldTriangles } from '../src/io/stl.js';
-import { detectKind, importFiles, exportFormat } from '../src/io/convert.js';
+import { detectKind, importFiles, exportFormat, OUTPUT_FORMATS } from '../src/io/convert.js';
+import { exportFiles } from '../src/ui/exports.js';
 import { parseGLTF, gltfToScene } from '../src/io/gltf.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -267,6 +268,34 @@ test('the converter takes the OpenSCAD program, whichever file comes first', asy
     assert.match(r.text, /radius="2"/, r.notes.join('\n'));
     assert.doesNotMatch(r.notes.join('\n'), /Missing/);
   }
+});
+
+test('Studio Save menu writes every converter output format, including STL', () => {
+  const html = fs.readFileSync(`${root}docs/studio/index.html`, 'utf8');
+  const menu = new Set([...html.matchAll(/\bdata-export="([^"]*)"/g)].map((m) => m[1]));
+  const menuKindFor = { es3d: 'xml-pretty', 'es3d-min': 'xml-min', 'es3d-compact': 'compact-pretty' };
+  const text = '<es3d version="1"><box size="2,4,6"/></es3d>';
+  const compiled = compile(text);
+  assert.ok(compiled.ok);
+  const meshOf = (e, l) => compiled.cache.mesh(e, Math.min(l, e.lods - 1));
+  const source = { text, compiled, meshOf, name: 'box', note: () => {} };
+
+  for (const format of Object.keys(OUTPUT_FORMATS)) {
+    const kind = menuKindFor[format] || format;
+    assert.ok(menu.has(kind), `Studio Save menu is missing ${format} (data-export="${kind}")`);
+    const files = exportFiles(kind, source);
+    assert.ok(files.length >= 1, `Studio exportFiles("${kind}") returned no files`);
+    for (const [name, data] of files) {
+      const size = typeof data === 'string' ? data.length : data.byteLength;
+      assert.ok(size > 0, `Studio exportFiles("${kind}") wrote empty ${name}`);
+    }
+  }
+
+  const [[stlName, stlData, stlMime]] = exportFiles('stl', source);
+  assert.equal(stlName, 'box.stl');
+  assert.equal(stlMime, 'model/stl');
+  assert.ok(isBinarySTL(stlData));
+  assert.equal(parseSTL(stlData).triangles, 12);
 });
 
 test('the converter file picker lists .json ES3D files', () => {
