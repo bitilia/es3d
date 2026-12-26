@@ -25,7 +25,7 @@ export function toJsonTree(doc, { comments = false } = {}) {
   return conv(doc.root);
 }
 
-export function fromJsonTree(tree) {
+export function fromJsonTree(tree, source = null) {
   const fail = (message, path) => {
     throw new ES3DError([new Diagnostic({ code: 'E_JSON_STRUCTURE', message, path })]);
   };
@@ -51,5 +51,182 @@ export function fromJsonTree(tree) {
   };
   const root = conv(tree, Array.isArray(tree) ? String(tree[0]) : 'root');
   if (root.type !== 'element') fail('The root must be an element.', 'root');
-  return new Document({ root, syntax: 'json' });
+  const doc = new Document({ root, syntax: 'json', source });
+  if (source) locateJson(doc, source);
+  return doc;
+}
+
+/**
+ * Walk the JSON source and record start/end offsets on every node.
+ * JSON.parse has already accepted `text`, so the scanner can assume well-formed JSON.
+ */
+export function locateJson(doc, text) {
+  const src = text;
+  const n = src.length;
+  let i = src.charCodeAt(0) === 0xfeff ? 1 : 0;
+
+  const skip = () => {
+    while (i < n) {
+      const c = src.charCodeAt(i);
+      if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+      i++;
+    }
+  };
+
+  const readString = () => {
+    const start = i;
+    i++;
+    let escaped = false;
+    while (i < n) {
+      const c = src[i];
+      if (c === '\\') {
+        escaped = true;
+        i += 2;
+        continue;
+      }
+      if (c === '"') {
+        i++;
+        return { start, end: i, innerStart: start + 1, innerEnd: i - 1, escaped };
+      }
+      i++;
+    }
+    return { start, end: i, innerStart: start + 1, innerEnd: i, escaped };
+  };
+
+  const skipValue = () => {
+    skip();
+    const start = i;
+    const c = src[i];
+    if (c === '"') {
+      const s = readString();
+      return { start: s.start, end: s.end, innerStart: s.innerStart, innerEnd: s.innerEnd, quote: '"', escaped: s.escaped };
+    }
+    if (c === '{' || c === '[') {
+      const open = c;
+      const close = c === '{' ? '}' : ']';
+      let depth = 0;
+      while (i < n) {
+        const ch = src[i];
+        if (ch === '"') {
+          readString();
+          continue;
+        }
+        if (ch === open) depth++;
+        else if (ch === close) {
+          depth--;
+          i++;
+          if (depth === 0) return { start, end: i, innerStart: start, innerEnd: i, quote: '', escaped: false };
+          continue;
+        }
+        i++;
+      }
+      return { start, end: i, innerStart: start, innerEnd: i, quote: '', escaped: false };
+    }
+    while (i < n && !/[\s,\]\}]/.test(src[i])) i++;
+    return { start, end: i, innerStart: start, innerEnd: i, quote: '', escaped: false };
+  };
+
+  const keyName = (s) => {
+    try {
+      return JSON.parse(src.slice(s.start, s.end));
+    } catch {
+      return src.slice(s.innerStart, s.innerEnd);
+    }
+  };
+
+  const locateComment = (c) => {
+    skip();
+    c.start = i;
+    if (src[i] === '[') i++;
+    skip();
+    if (src[i] === '"') readString();
+    skip();
+    if (src[i] === ',') {
+      i++;
+      skipValue();
+    }
+    skip();
+    if (src[i] === ']') i++;
+    c.end = i;
+  };
+
+  const locateElement = (el) => {
+    skip();
+    el.start = i;
+    if (src[i] === '[') i++;
+    skip();
+    if (src[i] === '"') {
+      const name = readString();
+      el.nameStart = name.start;
+      el.nameEnd = name.end;
+    }
+    el.openEnd = el.nameEnd;
+    skip();
+    if (src[i] === ',') {
+      const afterComma = i;
+      i++;
+      skip();
+      if (src[i] === '{') {
+        i++;
+        skip();
+        while (i < n && src[i] !== '}') {
+          if (src[i] !== '"') break;
+          const key = readString();
+          skip();
+          if (src[i] === ':') i++;
+          const val = skipValue();
+          const attr = el.attrNode(keyName(key));
+          if (attr) {
+            attr.nameStart = key.innerStart;
+            attr.nameEnd = key.innerEnd;
+            if (val.quote === '"') {
+              attr.valueStart = val.innerStart;
+              attr.valueEnd = val.innerEnd;
+              attr.quote = '"';
+            } else {
+              attr.valueStart = val.start;
+              attr.valueEnd = val.end;
+              attr.quote = '';
+            }
+            attr.decoded = val.escaped;
+          }
+          skip();
+          if (src[i] === ',') {
+            i++;
+            skip();
+          }
+        }
+        if (src[i] === '}') i++;
+        el.openEnd = i;
+      } else {
+        i = afterComma;
+      }
+    }
+
+    let childIndex = 0;
+    skip();
+    while (src[i] === ',') {
+      i++;
+      skip();
+      if (src[i] === '"') {
+        const s = readString();
+        if (el.textStart < 0) el.textStart = s.start;
+        el.textEnd = s.end;
+      } else if (src[i] === '[') {
+        const child = el.children[childIndex++];
+        if (!child) skipValue();
+        else if (child.type === 'comment') locateComment(child);
+        else locateElement(child);
+      } else {
+        skipValue();
+      }
+      skip();
+    }
+    if (src[i] === ']') i++;
+    el.end = i;
+    el.closeStart = i > 0 ? i - 1 : -1;
+    el.selfClosing = el.children.length === 0 && el.text === null;
+  };
+
+  if (doc.root) locateElement(doc.root);
 }

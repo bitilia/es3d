@@ -69,13 +69,13 @@ export function parse(input, opts = {}) {
         d.locate(lineIndex);
         throw new ES3DError([d], lineIndex);
       }
-      doc = fromJsonTree(tree);
-      doc.source = text;
+      doc = fromJsonTree(tree, text);
+      doc.lineIndex = lineIndex;
     } else throw new Error(`Unknown syntax '${syntax}'`);
   } catch (e) {
     return failedDocument(e, syntax, text, lineIndex);
   }
-  if (!doc.lineIndex && syntax !== 'json') doc.lineIndex = lineIndex;
+  if (!doc.lineIndex) doc.lineIndex = lineIndex;
   return opts.validate === false ? doc : validate(doc);
 }
 

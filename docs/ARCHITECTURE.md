@@ -43,7 +43,7 @@ test/            node:test suites; test/render/ holds the reference pictures
 
 - `xml-tokenizer.js` / `xml-parser.js`: a hand-written pull scanner for the XML subset; every token carries offsets. Structural errors (mismatched tags, unterminated strings) are fatal and located.
 - `compact-tokenizer.js` / `compact-parser.js`: the LL(2) compact syntax (`group p=0,1,0 { sphere r=2 }`). It needs no schema: an element header ends at the first token that is not `NAME=`.
-- `json.js`: JsonML conversion.
+- `json.js`: JsonML conversion. Records source offsets on every node, like the markup and compact parsers.
 - `schema.js`: *the* table of elements, attributes, types, defaults, ranges, aliases and cross-attribute checks. The validator, serializer (aliases), inspector (widgets) and the generated [REFERENCE.md](REFERENCE.md) all read it.
 - `values.js`: strict value parsers that throw `ValueError` with an offset *inside* the value, so a bad path command is underlined precisely.
 - `validator.js`: walks the tree once: resolves aliases, parses every attribute into `element.values`, checks ranges, nesting and cross-attribute rules, registers ids, then resolves references (existence, kind, cycles). All problems are collected; suggestions come from `errors.js` (`suggest()`: edit distance plus prefix rules).
