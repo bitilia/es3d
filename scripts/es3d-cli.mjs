@@ -44,7 +44,7 @@ Commands
   usd        export USD ASCII (.usda)              (--lod <0-3>, --flatten)
   scad       export an OpenSCAD program            (--lod <0-3>, --flatten)
   js         export a three.js module              (--lod <0-3>, --flatten)
-  import     convert SVG, OBJ (+MTL), STL, STEP, glTF, X3D, USDA or OpenSCAD to ES3D:
+  import     convert ES3D (.es3d, .json), SVG, OBJ (+MTL), STL, STEP, glTF, X3D, USDA or OpenSCAD to ES3D:
              SVG shapes are extruded (--size, --depth, --bevel, --flat, --no-strokes, --plate),
              STEP solids become ES3D shapes (boxes, extrusions, revolves, paths; free-form faces a mesh),
              meshes become <mesh> elements (--precision, --smooth, --up y for Y-up STL or STEP),
