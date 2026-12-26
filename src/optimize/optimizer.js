@@ -612,12 +612,13 @@ export function expandProcedural(doc, options = {}) {
     p.children.splice(i, 1, group);
   };
   expandNode(root);
-  const out = new Document({ root, syntax: 'xml' });
-  const text = serialize(out, { pretty: true });
+  const syntax = doc.syntax;
+  const out = new Document({ root, syntax });
+  const text = serialize(out, { syntax, pretty: true });
   const precision = Number.isFinite(options.precision) ? options.precision : null;
   if (precision === null) return text;
   // cloned copies have no typed values, so serialize cannot quantize until the text is parsed again
   const reparsed = parse(text);
   if (!reparsed.ok) throw new Error(`Expansion produced an invalid document: ${reparsed.errors[0].message}`);
-  return serialize(reparsed, { pretty: true, precision });
+  return serialize(reparsed, { syntax, pretty: true, precision });
 }
