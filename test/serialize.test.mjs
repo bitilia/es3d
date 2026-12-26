@@ -308,6 +308,36 @@ test('optimize --precision rounds a document the optimizer rewrites', () => {
   assert.doesNotMatch(patterned.text, /1\.23456/);
 });
 
+test('expandProcedural keeps comments before and after the root', () => {
+  const cases = [
+    {
+      name: 'markup',
+      source: '<!-- keep me -->\n<es3d version="1"><repeat count="2" step="translate(1.234,0,0)"><box size="1"/></repeat></es3d>\n<!-- after -->\n',
+      leading: /<!-- keep me -->/,
+      trailing: /<!-- after -->/,
+    },
+    {
+      name: 'compact',
+      source: '// keep me\nes3d version=1 {\n  repeat count=2 step=translate(1.234,0,0) { box size=1 }\n}\n// after\n',
+      leading: /\/\/ keep me/,
+      trailing: /\/\/ after/,
+    },
+  ];
+  for (const { name, source, leading, trailing } of cases) {
+    const doc = parse(source);
+    assert.ok(doc.ok, `${name}: ${formatDiagnostics(doc)}`);
+    for (const opts of [{}, { precision: 1 }]) {
+      const out = expandProcedural(doc, opts);
+      assert.match(out, leading, `${name} (${JSON.stringify(opts)}) leading comment`);
+      assert.match(out, trailing, `${name} (${JSON.stringify(opts)}) trailing comment`);
+      const again = parse(out);
+      assert.ok(again.ok, `${name} (${JSON.stringify(opts)}): ${formatDiagnostics(again)}`);
+      assert.equal(again.leading.length, 1, `${name} leading AST`);
+      if (name === 'markup') assert.equal(again.trailing.length, 1, `${name} trailing AST`);
+    }
+  }
+});
+
 test('procedural expansion is equivalent and much larger', () => {
   const r0 = compile(fs.readFileSync(new URL('04-forest.es3d', examples), 'utf8'));
   const expanded = expandProcedural(r0.doc);
