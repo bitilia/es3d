@@ -20,13 +20,17 @@
   <li>Suggest issues, including small ones for a first contribution.</li>
   <li>Open pull requests to the <code>development</code> branch.</li>
   <li>Continue a pull request that has good code but cannot be merged as it is, and close the original with a link to the new one.</li>
+  <li>Merge a pull request that a maintainer approved.</li>
+  <li>Add a small correction to a pull request before it is merged, if its author allows maintainers to edit it. The author keeps the credit.</li>
+  <li>Change the base of a pull request from <code>main</code> to <code>development</code>.</li>
+  <li>Prepare a release and publish it after a maintainer approved it.</li>
   <li>Close an issue once a pull request that fixes it is merged.</li>
   <li>Merge small package updates from Dependabot into <code>development</code>, once every check has passed. Fixed rules decide this, not an AI model.</li>
 </ul>
 
 <h2>What a person decides</h2>
 <ul>
-  <li>Whether your pull request is merged. The agent never approves or merges a contributor's work.</li>
+  <li>Whether your pull request is merged. A maintainer decides; the agent never decides that by itself. After a maintainer has approved your pull request, the agent may merge it into <code>development</code>—only the commit they approved, and only once the checks on GitHub have passed. If a new commit or comment arrives first, it asks the maintainer again. Small package updates from Dependabot are still merged by fixed rules, without asking.</li>
   <li>What reaches the <code>main</code> branch, this site and the npm package.</li>
   <li>What the agent posts. A maintainer approves it first, unless the maintainers have allowed simple replies and small additions, such as a new entry on the <a href="../media/">media page</a>, to go out directly.</li>
 </ul>
