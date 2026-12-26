@@ -15,7 +15,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { parse, detectSyntax, formatDiagnostics } from '../src/format/parse.js';
 import { serialize } from '../src/format/serializer.js';
-import { compile } from '../src/pipeline.js';
+import { compile, generateGeometry, elementDiagnostic } from '../src/pipeline.js';
 import { exportOBJ } from '../src/io/obj.js';
 import { exportSTL } from '../src/io/stl.js';
 import { exportSTEP } from '../src/io/step.js';
@@ -27,7 +27,7 @@ import { optimize, expandProcedural } from '../src/optimize/optimizer.js';
 const HELP = `es3d <command> [options] <input>
 
 Commands
-  validate   parse, validate and build the scene; print diagnostics (exit 1 on errors).
+  validate   parse, validate, build the scene and its meshes; print diagnostics (exit 1 on errors).
              Repeated warnings are grouped; --json lists every one
   fmt        pretty-print, keeping the syntax (markup, compact or JSON)
   minify     minified markup (short attribute aliases, no comments)
@@ -190,8 +190,18 @@ function parsed(input) {
   return doc;
 }
 
+/** Generate LOD 0 meshes and add their diagnostics to a compile result. */
+function withGeometry(r) {
+  if (!r.scene || !r.cache) return r;
+  generateGeometry(r, 0);
+  const extra = r.cache.takeDiagnostics().map((d) => elementDiagnostic(r.doc, d));
+  if (!extra.length) return r;
+  const diagnostics = [...r.diagnostics, ...extra];
+  return { ...r, diagnostics, ok: diagnostics.every((d) => d.severity !== 'error') };
+}
+
 function compiled(input) {
-  const r = compile(input);
+  const r = withGeometry(compile(input));
   const errors = r.diagnostics.filter((d) => d.severity === 'error');
   if (errors.length) {
     process.stderr.write(formatDiagnostics(r) + '\n');
@@ -309,7 +319,7 @@ function rewrite(opts, text, syntax, pretty) {
 }
 
 function validateCommand(opts, text) {
-  const r = compile(text);
+  const r = withGeometry(compile(text));
   const errors = r.diagnostics.filter((d) => d.severity === 'error').length;
   const warnings = r.diagnostics.length - errors;
   if (opts.json) console.log(JSON.stringify({ ok: errors === 0, diagnostics: r.diagnostics.map((d) => d.toJSON()) }, null, 2));
@@ -343,6 +353,7 @@ function objCommand(opts, text) {
 }
 
 async function packedGlb(opts, text) {
+  compiled(text);
   const { exportPackedGLB } = await orFail(
     () => import('../src/io/gltf-pack.js'),
     (e) => `glb --pack needs the optional packages meshoptimizer and sharp (npm install meshoptimizer sharp): ${e.message}`,
@@ -380,8 +391,9 @@ async function stepCommand(opts, text) {
 
 /** x3d, usd, scad and js: the formats that keep the scene's structure. */
 const structured = (format) => async (opts, text) => {
+  const r = compiled(text);
   const baseName = outName(opts, /\.[^.]+$/, 'scene');
-  const out = await orFail(() => exportFormat(text, format, { baseName, lod: opts.lod, structure: opts.flatten ? 'flatten' : 'keep' }));
+  const out = await orFail(() => exportFormat(text, format, { baseName, lod: opts.lod, compiled: r, structure: opts.flatten ? 'flatten' : 'keep' }));
   write(opts, out.files[0].data);
   for (const note of out.notes || []) process.stderr.write(`${note}\n`);
 };

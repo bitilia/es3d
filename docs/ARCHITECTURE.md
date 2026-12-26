@@ -16,7 +16,7 @@ The repository is a single dependency-free codebase of plain ES modules (Vite is
               src/render/*                ▼   batches → instanced draws (WebGPU / WebGL2)
 ```
 
-`src/pipeline.js` runs the first three stages (`compile()`); geometry is generated on demand.
+`src/pipeline.js` runs the first three stages (`compile()`); geometry is generated on demand. The command line generates LOD 0 meshes for `validate`, `stats` and every export, and treats the geometry errors those meshes report as document errors.
 
 ## Repository layout
 
