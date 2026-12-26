@@ -140,7 +140,9 @@ export function exportOBJ(scene, meshOf, { lod = 0, digits = 5, name = 'scene', 
     vCount += n;
   }
   const out = new TextWriter(v.length + vt.length + vn.length + faces.length + 1024);
-  out.text(`# ES3D export: ${name}\nmtllib ${name}.mtl\n`);
+  const mtlFile = `${name}.mtl`;
+  const mtlRef = /\s/.test(mtlFile) ? `"${mtlFile}"` : mtlFile;
+  out.text(`# ES3D export: ${name}\nmtllib ${mtlRef}\n`);
   for (const part of [v, vt, vn, faces]) out.append(part);
   return { obj: out.toString(), mtl: materialLibrary(scene.materials, names), vertices: vCount, triangles };
 }
