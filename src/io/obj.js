@@ -9,15 +9,19 @@ import { triangulate } from '../path/triangulate.js';
 import { decimal } from './text-scan.js';
 import { PointIndex, TextWriter, fixed, scaled } from './text-writer.js';
 
-/** The first mtllib name, preserving spaces inside a matching pair of quotes. */
-export function materialLibraryName(text) {
-  const name = /^mtllib[ \t]+([^\r\n]+)/m.exec(text)?.[1].trim();
-  if (!name) return undefined;
+/** Strip a matching pair of quotes around an OBJ or MTL name. */
+function unquoteName(name) {
   const quote = name[0];
   if (name.length > 1 && (quote === '"' || quote === "'") && name.endsWith(quote)) {
     return name.slice(1, -1);
   }
   return name;
+}
+
+/** The first mtllib name, preserving spaces inside a matching pair of quotes. */
+export function materialLibraryName(text) {
+  const name = /^mtllib[ \t]+([^\r\n]+)/m.exec(text)?.[1].trim();
+  return name ? unquoteName(name) : undefined;
 }
 
 /**
@@ -169,7 +173,7 @@ function parseMtl(text) {
     const parts = line.split(/\s+/);
     const k = parts[0];
     if (k === 'newmtl') {
-      cur = { name: parts.slice(1).join(' '), color: [0.8, 0.8, 0.8, 1], metallic: 0, roughness: 0.5, opacity: 1, emissive: [0, 0, 0, 1] };
+      cur = { name: unquoteName(parts.slice(1).join(' ')), color: [0.8, 0.8, 0.8, 1], metallic: 0, roughness: 0.5, opacity: 1, emissive: [0, 0, 0, 1] };
       mats.set(cur.name, cur);
     } else if (cur) {
       const nums = parts.slice(1).map(Number);
@@ -377,7 +381,7 @@ export function parseOBJ(text, mtlText = '') {
       readRefs(s + 2, end);
       for (let k = 0; k + 1 < refs.length; k++) group.lines.push(refs[k], refs[k + 1]);
     } else if (text.startsWith('usemtl', s)) {
-      useGroup(text.slice(s + 6, end).trim() || 'default');
+      useGroup(unquoteName(text.slice(s + 6, end).trim()) || 'default');
     }
     i = e + 1;
   }

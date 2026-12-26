@@ -255,6 +255,21 @@ test('OBJ import chooses the quoted material library over the first companion', 
   assert.match(text, /color="#ff00ff"/);
 });
 
+test('OBJ import matches quoted usemtl and newmtl names to their unquoted counterparts', async () => {
+  for (const [use, define] of [
+    ['"red paint"', 'red paint'],
+    ['red paint', "'red paint'"],
+    ["'red paint'", '"red paint"'],
+    ['red paint', 'red paint'],
+  ]) {
+    const { text } = await importFiles([
+      { name: 'rock.obj', bytes: bytes(quotedObj.replace('usemtl red', `usemtl ${use}`)) },
+      { name: 'my rock.mtl', bytes: bytes(magentaMtl.replace('newmtl red', `newmtl ${define}`)) },
+    ]);
+    assert.match(text, /color="#ff00ff"/, `usemtl ${use} with newmtl ${define}`);
+  }
+});
+
 test('command line: OBJ import reads a quoted library with a different basename', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-obj-quoted-'));
   try {
