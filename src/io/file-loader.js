@@ -1,13 +1,10 @@
 // File loading for ES3D Studio: detects the type from magic bytes and extension,
 // unpacks gzip, and converts foreign formats with the converter page's importers, so
 // they can be edited like any other document. Several files may be given at once:
-// the main document plus companions such as an OBJ's .mtl or a glTF's .bin.
+// the main document plus companions such as an OBJ's .mtl, a glTF's .bin or an OpenSCAD include.
 
 import { isGzip, gunzip } from './compression.js';
-import { detectKind, importFiles, INPUT_KINDS } from './convert.js';
-
-/** Files that only accompany a main file (OBJ materials, glTF buffers and textures). */
-const COMPANION = /\.(mtl|bin|png|jpe?g|webp|gif|ktx2|dds|tga|bmp)$/i;
+import { detectKind, importFiles, INPUT_KINDS, pickMainFile } from './convert.js';
 
 /** One File, or every file of a FileList or array. */
 function asList(fileOrFiles) {
@@ -39,7 +36,7 @@ export async function loadFile(fileOrFiles) {
   if (!incoming.length) throw new Error('No file was given.');
   const list = [];
   for (const file of incoming) list.push(await readOne(file));
-  const main = list.find((f) => !COMPANION.test(f.name)) || list[0];
+  const main = pickMainFile(list);
   const { name, bytes, originalSize } = main;
   let note = main.note;
   const kind = detectKind(name, bytes) || 'es3d';

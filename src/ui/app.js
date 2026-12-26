@@ -20,9 +20,10 @@ import { createRenderer, PROGRESSIVE_BUDGET_MS } from '../render/renderer.js';
 import { Camera } from '../render/camera.js';
 import { OrbitControls } from '../render/orbit-controls.js';
 import { loadFile } from '../io/file-loader.js';
+import { pickMainFile } from '../io/convert.js';
 import { readHandoff } from '../../docs/site/handoff.js';
 import { download } from '../io/download.js';
-import { gzip } from '../io/compression.js';
+import { gzip, gunzip, isGzip } from '../io/compression.js';
 import { optimize } from '../optimize/optimizer.js';
 import { openGeometryStore, persistGeometry } from '../cache/geometry-store.js';
 
@@ -466,7 +467,17 @@ export class App {
   /** Open a file, or a main file with its companions, as the user's own document; whether it could be read. */
   async openFile(fileOrFiles) {
     const files = fileOrFiles && typeof fileOrFiles.arrayBuffer === 'function' ? [fileOrFiles] : Array.from(fileOrFiles || []);
-    const file = files.find((f) => !/\.(mtl|bin|png|jpe?g|webp|gif|ktx2|dds|tga|bmp)$/i.test(f.name || '')) || files[0];
+    const unpacked = [];
+    for (const f of files) {
+      let bytes = new Uint8Array(await f.arrayBuffer());
+      let name = f.name || 'untitled.es3d';
+      if (isGzip(bytes)) {
+        bytes = await gunzip(bytes);
+        name = name.replace(/\.svgz$/i, '.svg').replace(/\.gz$/i, '');
+      }
+      unpacked.push({ name, bytes, file: f });
+    }
+    const file = (pickMainFile(unpacked) || unpacked[0] || {}).file;
     let r;
     try {
       r = await loadFile(files);

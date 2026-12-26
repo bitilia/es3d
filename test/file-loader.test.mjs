@@ -52,6 +52,21 @@ test('the Studio loader reads a glTF buffer and an OpenSCAD include given with t
   assert.doesNotMatch(included.note, /Missing/);
 });
 
+test('the Studio loader takes the OpenSCAD program, whichever file comes first', async () => {
+  const enc = new TextEncoder();
+  const main = 'include <bolt.scad>\nbolt();';
+  const lib = 'module bolt() { sphere(r=2); }';
+  for (const files of [
+    [asFile('main.scad', enc.encode(main)), asFile('bolt.scad', enc.encode(lib))],
+    [asFile('bolt.scad', enc.encode(lib)), asFile('main.scad', enc.encode(main))],
+  ]) {
+    const r = await loadFile(files);
+    assert.equal(r.name, 'main.scad');
+    assert.match(r.text, /radius="2"/);
+    assert.doesNotMatch(r.note, /Missing/);
+  }
+});
+
 test('the Studio loader still opens a single ES3D file', async () => {
   const text = '<es3d version="1"><box size="1 1 1"/></es3d>\n';
   const r = await loadFile(asFile('box.es3d', new TextEncoder().encode(text)));
