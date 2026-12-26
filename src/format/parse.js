@@ -62,7 +62,7 @@ export function parse(input, opts = {}) {
     else if (syntax === 'json') {
       let tree;
       try {
-        tree = JSON.parse(text);
+        tree = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
       } catch (e) {
         const m = /position (\d+)/.exec(e.message);
         const d = new Diagnostic({ code: 'E_JSON', message: `Invalid JSON: ${e.message}`, offset: m ? Number(m[1]) : 0, length: 1 });
