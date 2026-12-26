@@ -18,10 +18,17 @@ function unquoteName(name) {
   return name;
 }
 
-/** The first mtllib name, preserving spaces inside a matching pair of quotes. */
-export function materialLibraryName(text) {
-  const name = /^mtllib[ \t]+([^\r\n]+)/m.exec(text)?.[1].trim();
-  return name ? unquoteName(name) : undefined;
+/** All mtllib names in declaration order, keeping spaces inside quoted names. */
+export function materialLibraryNames(text) {
+  const names = new Set();
+  for (const [, line] of text.matchAll(/^[ \t]*mtllib[ \t]+([^\r\n]+)/gm)) {
+    for (const [token] of line.matchAll(/"[^"]*"|'[^']*'|\S+/g)) {
+      if (token.startsWith('#')) break;
+      const name = unquoteName(token);
+      if (name) names.add(name);
+    }
+  }
+  return [...names];
 }
 
 /**

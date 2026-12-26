@@ -16,7 +16,7 @@ import zlib from 'node:zlib';
 import { parse, detectSyntax, formatDiagnostics } from '../src/format/parse.js';
 import { serialize } from '../src/format/serializer.js';
 import { compile, generateGeometry, elementDiagnostic } from '../src/pipeline.js';
-import { exportOBJ, materialLibraryName } from '../src/io/obj.js';
+import { exportOBJ, materialLibraryNames } from '../src/io/obj.js';
 import { exportSTL } from '../src/io/stl.js';
 import { exportSTEP } from '../src/io/step.js';
 import { decodedUri, exportGLB } from '../src/io/gltf.js';
@@ -208,16 +208,6 @@ function compiled(input) {
     process.exit(1);
   }
   return r;
-}
-
-/** Material library of an OBJ file: its mtllib, else <name>.mtl next to it. */
-function mtlFor(objPath, lib, name = path.basename(objPath)) {
-  if (objPath === '-') return '';
-  const dir = path.dirname(objPath);
-  const fallback = path.join(dir, name.replace(/\.obj$/i, '') + '.mtl');
-  const candidates = [lib ? path.join(dir, lib) : null, fallback].filter(Boolean);
-  for (const c of candidates) if (fs.existsSync(c)) return fs.readFileSync(c, 'utf8');
-  return '';
 }
 
 /** External buffers of a .gltf file, read from next to it. */
@@ -449,13 +439,23 @@ function companionsOf(input, name, bytes) {
   const kind = detectKind(name, bytes);
   if (kind === 'gltf') return gltfCompanions(input, bytes);
   if (kind === 'scad') return scadCompanions(input, bytes);
-  if (kind !== 'obj') return [];
+  if (kind !== 'obj' || input === '-') return [];
   const text = new TextDecoder().decode(bytes);
-  const lib = materialLibraryName(text);
-  const mtl = mtlFor(input, lib, name);
-  if (!mtl) return [];
-  const filename = lib || name.replace(/\.obj$/i, '.mtl');
-  return [{ name: filename.split(/[\\/]/).pop(), bytes: new TextEncoder().encode(mtl) }];
+  const names = materialLibraryNames(text);
+  const dir = path.resolve(path.dirname(input));
+  const files = [];
+  for (const library of names) {
+    const file = path.resolve(dir, library);
+    const inside = path.relative(dir, file);
+    if (inside.startsWith('..') || path.isAbsolute(inside) || !fs.existsSync(file)) continue;
+    files.push({ name: library.split(/[\\/]/).pop(), bytes: new Uint8Array(fs.readFileSync(file)) });
+  }
+  if (!files.length) {
+    const fallback = name.replace(/\.obj$/i, '') + '.mtl';
+    const file = path.join(dir, fallback);
+    if (fs.existsSync(file)) files.push({ name: fallback, bytes: new Uint8Array(fs.readFileSync(file)) });
+  }
+  return files;
 }
 
 async function importCommand(opts, bytes, gzipped = false) {

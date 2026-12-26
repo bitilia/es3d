@@ -7,7 +7,7 @@ import { isGzip, gunzip } from './compression.js';
 import { parse } from '../format/parse.js';
 import { serialize } from '../format/serializer.js';
 import { isGLB, glbToScene, gltfToScene, exportGLB } from './gltf.js';
-import { objToScene, exportOBJ, materialLibraryName } from './obj.js';
+import { objToScene, exportOBJ, materialLibraryNames } from './obj.js';
 import { isBinarySTL, isAsciiSTL, stlToScene, exportSTL } from './stl.js';
 import { parseSTEP, isSTEP, stepToScene, exportSTEP } from './step.js';
 import { stepToExact } from './step-exact.js';
@@ -167,19 +167,19 @@ function importSvg({ main, svgOpts, warnings, notes }) {
   return r.text;
 }
 
-/** The material library among the companions: the one the OBJ names, else any. */
-function findMtl(lib, companions) {
-  const libraries = companions.filter((f) => /\.mtl$/i.test(f.name));
-  const wanted = lib && lib.split(/[\\/]/).pop().toLowerCase();
-  return libraries.find((f) => !lib || f.name.toLowerCase() === wanted) || libraries[0];
-}
-
 function importObj({ main, companions, warnings, meshDocument }) {
   const text = decode(main.bytes);
-  const lib = materialLibraryName(text);
-  const mtlFile = findMtl(lib, companions);
-  const mtl = mtlFile ? decode(mtlFile.bytes) : '';
-  if (lib && !mtlFile) warnings.push(`The material library ${lib} was not given; default colors are used. Select the .obj and .mtl files together to keep the materials.`);
+  const libraries = companions.filter((f) => /\.mtl$/i.test(f.name));
+  const names = materialLibraryNames(text);
+  const sources = [];
+  for (const name of names) {
+    const wanted = name.split(/[\\/]/).pop().toLowerCase();
+    const file = libraries.find((f) => f.name.toLowerCase() === wanted);
+    if (file) sources.push(decode(file.bytes));
+    else warnings.push(`The material library ${name} was not given. Select the .obj and .mtl files together to keep the materials.`);
+  }
+  if (!sources.length && libraries.length) sources.push(decode(libraries[0].bytes));
+  const mtl = sources.join('\n');
   if (companions.some((f) => TEXTURE_FILE.test(f.name)) || /^\s*map_/m.test(mtl)) warnings.push('Textures are not converted; the materials keep their base colors.');
   return meshDocument(objToScene(text, mtl), /^vn\s/m.test(text));
 }

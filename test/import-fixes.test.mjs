@@ -270,6 +270,54 @@ test('OBJ import matches quoted usemtl and newmtl names to their unquoted counte
   }
 });
 
+const twoMaterials = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nusemtl red\nf 1 2 3\nusemtl blue\nf 2 4 3\n';
+const redMtl = 'newmtl red\nKd 1 0 0\n';
+const blueMtl = 'newmtl blue\nKd 0 0 1\n';
+
+test('OBJ import reads every named material library regardless of selection order', async () => {
+  const red = { name: 'a.mtl', bytes: bytes(redMtl) };
+  const blue = { name: 'b.mtl', bytes: bytes(blueMtl) };
+  for (const files of [[red, blue], [blue, red]]) {
+    const { text } = await importFiles([
+      { name: 'mesh.obj', bytes: bytes('mtllib a.mtl b.mtl\n' + twoMaterials) },
+      ...files,
+    ]);
+    assert.match(text, /color="#ff0000"/);
+    assert.match(text, /color="#0000ff"/);
+  }
+});
+
+test('OBJ import keeps available libraries and reports only missing ones', async () => {
+  const { text, warnings } = await importFiles([
+    { name: 'mesh.obj', bytes: bytes('mtllib "red paint.mtl" missing.mtl\n' + twoMaterials) },
+    { name: 'other.mtl', bytes: bytes(blueMtl) },
+    { name: 'red paint.mtl', bytes: bytes(redMtl) },
+  ]);
+  assert.match(text, /color="#ff0000"/);
+  assert.doesNotMatch(text, /color="#0000ff"/);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /missing\.mtl was not given/);
+});
+
+test('command line: OBJ import follows repeated mtllib lines and quoted filenames', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-obj-libraries-'));
+  try {
+    const file = path.join(dir, 'mesh.obj');
+    fs.writeFileSync(file, 'mtllib "red paint.mtl"\r\nmtllib b.mtl\r\n' + twoMaterials);
+    fs.writeFileSync(path.join(dir, 'red paint.mtl'), redMtl);
+    fs.writeFileSync(path.join(dir, 'b.mtl'), blueMtl);
+    const r = spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', file], {
+      cwd: path.join(import.meta.dirname, '..'),
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /color="#ff0000"/);
+    assert.match(r.stdout, /color="#0000ff"/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
 test('command line: OBJ import reads a quoted library with a different basename', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-obj-quoted-'));
   try {
