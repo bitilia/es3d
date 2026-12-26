@@ -9,6 +9,17 @@ import { triangulate } from '../path/triangulate.js';
 import { decimal } from './text-scan.js';
 import { PointIndex, TextWriter, fixed, scaled } from './text-writer.js';
 
+/** The first mtllib name, preserving spaces inside a matching pair of quotes. */
+export function materialLibraryName(text) {
+  const name = /^mtllib[ \t]+([^\r\n]+)/m.exec(text)?.[1].trim();
+  if (!name) return undefined;
+  const quote = name[0];
+  if (name.length > 1 && (quote === '"' || quote === "'") && name.endsWith(quote)) {
+    return name.slice(1, -1);
+  }
+  return name;
+}
+
 /**
  * @param {import('../scene/flatten.js').RenderScene} scene
  * @param {(entry:object, lod:number)=>Mesh} meshOf
