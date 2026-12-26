@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { compile } from '../src/pipeline.js';
+import { parse, detectSyntax } from '../src/format/parse.js';
 import { svgToES3D, parseSvgTransform, parseCss, parseSvgColor } from '../src/io/svg-import.js';
 import { parseSTL, stlToScene, exportSTL, isBinarySTL, weldTriangles } from '../src/io/stl.js';
-import { detectKind, importFiles, exportFormat } from '../src/io/convert.js';
+import { detectKind, importFiles, exportFormat, OUTPUT_FORMATS } from '../src/io/convert.js';
 import { parseGLTF, gltfToScene } from '../src/io/gltf.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -234,7 +235,7 @@ test('the converter detects, imports and exports every supported kind', async ()
     assert.equal(r.kind, kind);
     const c = compile(r.text);
     assert.ok(c.ok, `${files[0]}: ${c.diagnostics.map((d) => d.message).join('\n')}`);
-    for (const format of ['es3d', 'es3d-min', 'es3d-compact', 'glb', 'obj', 'stl']) {
+    for (const format of ['es3d', 'es3d-min', 'es3d-compact', 'json', 'glb', 'obj', 'stl']) {
       const out = exportFormat(r.text, format, { baseName: 'x', compiled: c });
       assert.ok(out.files.length >= 1 && out.files.every((f) => (typeof f.data === 'string' ? f.data.length : f.data.byteLength) > 0), `${files[0]} -> ${format}`);
     }
@@ -267,6 +268,31 @@ test('the converter takes the OpenSCAD program, whichever file comes first', asy
     assert.match(r.text, /radius="2"/, r.notes.join('\n'));
     assert.doesNotMatch(r.notes.join('\n'), /Missing/);
   }
+});
+
+test('the converter exports JSON ES3D and offers it on the converter page', async () => {
+  assert.ok(OUTPUT_FORMATS.json, 'OUTPUT_FORMATS.json is defined');
+  const src = '<es3d version="1"><box size="1,2,3"/></es3d>';
+  const out = exportFormat(src, 'json', { baseName: 'cube' });
+  assert.equal(out.files.length, 1);
+  const [file] = out.files;
+  assert.equal(file.name, 'cube.es3d.json');
+  assert.equal(file.mime, 'application/json');
+  assert.equal(detectSyntax(file.data), 'json');
+  const tree = JSON.parse(file.data);
+  assert.equal(tree[0], 'es3d');
+  const doc = parse(file.data);
+  assert.ok(doc.ok, doc.diagnostics.map((d) => d.message).join('\n'));
+  assert.equal(doc.syntax, 'json');
+  const orig = compile(src);
+  const back = compile(file.data);
+  assert.ok(back.ok);
+  assert.equal(back.scene.count, orig.scene.count);
+  assert.deepEqual(back.scene.bounds, orig.scene.bounds);
+  const imported = await importFiles([{ name: file.name, bytes: new TextEncoder().encode(file.data) }]);
+  assert.equal(imported.kind, 'es3d');
+  const pageJs = fs.readFileSync(`${root}docs/site/convert-page.js`, 'utf8');
+  assert.match(pageJs, /ES3D_OUTPUTS\s*=\s*\[[^\]]*'json'/);
 });
 
 test('the converter file picker lists .json ES3D files', () => {
