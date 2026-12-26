@@ -19,7 +19,8 @@
 //                 copied on the GPU, which must not change a pixel, and every
 //                 byte goes up once: result.grow.reuploadedBytes must be 0.
 const q = new URLSearchParams(location.search);
-// ?stage= a freshly built stage file (render-check.mjs builds one into test/render/out/)
+// ?stage= a freshly built stage file (render-check.mjs builds one into test/render/out/).
+// Opening this page by hand without ?stage= loads /browser/es3d-stage.min.js; run npm run build:stage first.
 const { createStage } = await import(q.get('stage') || '/browser/es3d-stage.min.js');
 const backend = q.get('renderer') || 'webgl2';
 const mode = q.get('mode') || 'set';

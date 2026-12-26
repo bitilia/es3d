@@ -44,11 +44,11 @@ npm test                     # every unit test
 npm run test:render          # WebGL2 and WebGPU against the reference pictures
 npm run test:shaders         # every shader variant compiles
 npm run build                # the website
-npm run build:stage          # the one-file stage, browser/es3d-stage.min.js
-npm run build:browser        # the one-file browser build, browser/es3d.min.js
 npm run sizes -- --check     # the file sizes the site quotes are current
 npm run pack:check           # the npm package installs and its entry bundles
 ```
+
+`browser/es3d-stage.min.js` and `browser/es3d.min.js` are built for each release from the reviewed code. They are not part of a pull request, and they are not committed on `development`. `npm run pack:check` builds them before it packs.
 
 When your change touches the schema, also run `npm run docs:reference` and commit the regenerated `docs/REFERENCE.md` (never edit it by hand). A change to any generator's output must change `GEOMETRY_REVISION` (`src/cache/geometry-store.js`); `npm test` fails until it does. A bug fix comes with a test that fails without it.
 
