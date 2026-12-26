@@ -613,7 +613,7 @@ export function expandProcedural(doc, options = {}) {
   };
   expandNode(root);
   const syntax = doc.syntax;
-  const out = new Document({ root, syntax });
+  const out = new Document({ root, syntax, leading: doc.leading, trailing: doc.trailing });
   const text = serialize(out, { syntax, pretty: true });
   const precision = Number.isFinite(options.precision) ? options.precision : null;
   if (precision === null) return text;
