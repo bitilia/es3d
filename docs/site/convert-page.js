@@ -20,7 +20,7 @@ const SAMPLES = {
 };
 
 /** Formats offered first for each kind of input. */
-const ES3D_OUTPUTS = ['es3d', 'es3d-min', 'es3d-compact'];
+const ES3D_OUTPUTS = ['es3d', 'es3d-min', 'es3d-compact', 'json'];
 const MESH_OUTPUTS = ['glb', 'obj', 'stl', 'step', 'x3dv', 'usda', 'scad', 'js'];
 const TEXT_PREVIEW_LIMIT = 300_000;
 
@@ -270,8 +270,9 @@ function openInStudio() {
   const r = state.result;
   if (!r) return;
   const main = r.out.files[0];
-  const es3d = typeof main.data === 'string' && r.format.startsWith('es3d') ? main.data : r.imported.text;
-  const name = `${r.imported.title}.es3d`;
+  const isEs3d = typeof main.data === 'string' && ES3D_OUTPUTS.includes(r.format);
+  const es3d = isEs3d ? main.data : r.imported.text;
+  const name = `${r.imported.title}${isEs3d ? OUTPUT_FORMATS[r.format].ext : '.es3d'}`;
   if (es3d.length > HANDOFF_LIMIT) {
     setStatus(`This document is too large to hand over (${fmtBytes(es3d.length)}). Download it and open it in ES3D Studio with Open….`, true);
     return;

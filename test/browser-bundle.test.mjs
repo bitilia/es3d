@@ -78,7 +78,7 @@ test('the browser bundle converts local files: File objects in, files out', asyn
   assert.equal(stl.name, 'scene.stl');
   const stlIn = await mod.importFiles([new File([stl.data], 'cube.stl')]);
   assert.equal(stlIn.kind, 'stl');
-  for (const format of ['obj', 'step', 'x3dv', 'usda', 'scad', 'js', 'es3d-compact']) {
+  for (const format of ['obj', 'step', 'x3dv', 'usda', 'scad', 'js', 'es3d-compact', 'json']) {
     const out = mod.exportFormat(obj.text, format);
     assert.ok(out.files.length >= 1 && out.files[0].data.length > 0, format);
   }

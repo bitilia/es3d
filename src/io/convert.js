@@ -45,6 +45,7 @@ export const OUTPUT_FORMATS = {
   es3d: { label: 'ES3D markup (.es3d)', ext: '.es3d', mime: 'model/vnd.es3d', text: true },
   'es3d-min': { label: 'ES3D markup, minified (.es3d)', ext: '.es3d', mime: 'model/vnd.es3d', text: true },
   'es3d-compact': { label: 'ES3D compact syntax (.es3d)', ext: '.es3d', mime: 'model/vnd.es3d', text: true },
+  json: { label: 'ES3D JSON (.es3d.json)', ext: '.es3d.json', mime: 'application/json', text: true },
   glb: { label: 'glTF binary (.glb)', ext: '.glb', mime: 'model/gltf-binary' },
   obj: { label: 'Wavefront OBJ + MTL (.obj)', ext: '.obj', mime: 'model/obj', text: true },
   stl: { label: 'STL for 3D printing (.stl)', ext: '.stl', mime: 'model/stl' },
@@ -317,6 +318,7 @@ const TEXT_FORMS = {
   es3d: { syntax: 'xml', pretty: true, comments: true },
   'es3d-min': { syntax: 'xml', pretty: false },
   'es3d-compact': { syntax: 'compact', pretty: true, comments: true },
+  json: { syntax: 'json', pretty: true, comments: true },
 };
 
 /** Formats that keep the scene's structure (export-model.js). */
