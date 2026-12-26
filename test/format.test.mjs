@@ -88,6 +88,21 @@ test('JSON structure errors locate the offending value in the source', () => {
   assert.equal(errors('[]')[0].path, 'root');
 });
 
+test('JSON syntax errors without an engine offset identify the bad token', () => {
+  for (const [src, line, column] of [
+    ['["es3d", {"version":"1"},]', 1, 26],
+    ['\uFEFF["es3d", {"version":"1"},\n  ["box", {"size": }]]', 2, 20],
+    ['["es3d", {"version":"1"},\n  ["title", "text,]"],\n]', 3, 1],
+    ['["es3d",\n  ["box",', 2, 10],
+    ['["es3d", {"version":tru}]', 1, 24],
+  ]) {
+    const [d] = errors(src);
+    assert.equal(d.code, 'E_JSON');
+    assert.deepEqual([d.line, d.column], [line, column], src);
+    assert.equal(d.offset, src.lastIndexOf('\n') + column);
+  }
+});
+
 test('unknown attribute reports line, column and a suggestion', () => {
   const src = '<es3d version="1">\n  <sphere raduis="1"/>\n</es3d>';
   const [e] = errors(src);
