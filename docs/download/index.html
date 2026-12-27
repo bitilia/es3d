@@ -34,7 +34,7 @@
 <p>Converting a file the visitor picks, without uploading it:</p>
 <pre><code>import { importFiles, exportFormat } from 'https://cdn.jsdelivr.net/npm/@es3d/es3d@<!--#echo var="VERSION" -->/browser/es3d.min.js';
 
-const scene = await importFiles(input.files);       // SVG, OBJ (+ .mtl), STL, STEP, glTF, X3D, USDA, OpenSCAD
+const scene = await importFiles(input.files);       // SVG, OBJ (+ .mtl), STL, STEP, glTF, X3D, USDA, OpenSCAD, ES3D (.es3d, .json)
 const { files } = exportFormat(scene.text, 'glb');  // or obj, stl, step, x3dv, usda, scad, js</code></pre>
 
 <h2>Command line</h2>
