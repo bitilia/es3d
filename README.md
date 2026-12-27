@@ -89,7 +89,7 @@ npm run dev     # the site, Studio, the converter and the demos at http://localh
 npm test        # the unit tests
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) explains how to report an issue, which branch to use (`development`), which checks a pull request runs, and how AI tools may be used. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code fits together and lists every script.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to report an issue, which branch to use (`development`), which checks a pull request runs, and how AI tools may be used. [docs/troubleshooting.md](docs/troubleshooting.md) lists common setup, rendering and test problems. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code fits together and lists every script.
 
 ## License
 

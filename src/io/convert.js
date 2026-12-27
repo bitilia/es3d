@@ -7,7 +7,7 @@ import { isGzip, gunzip } from './compression.js';
 import { parse } from '../format/parse.js';
 import { serialize } from '../format/serializer.js';
 import { isGLB, glbToScene, gltfToScene, exportGLB } from './gltf.js';
-import { objToScene, exportOBJ } from './obj.js';
+import { objToScene, exportOBJ, materialLibraryNames } from './obj.js';
 import { isBinarySTL, isAsciiSTL, stlToScene, exportSTL } from './stl.js';
 import { parseSTEP, isSTEP, stepToScene, exportSTEP } from './step.js';
 import { stepToExact } from './step-exact.js';
@@ -45,6 +45,7 @@ export const OUTPUT_FORMATS = {
   es3d: { label: 'ES3D markup (.es3d)', ext: '.es3d', mime: 'model/vnd.es3d', text: true },
   'es3d-min': { label: 'ES3D markup, minified (.es3d)', ext: '.es3d', mime: 'model/vnd.es3d', text: true },
   'es3d-compact': { label: 'ES3D compact syntax (.es3d)', ext: '.es3d', mime: 'model/vnd.es3d', text: true },
+  json: { label: 'ES3D JSON (.es3d.json)', ext: '.es3d.json', mime: 'application/json', text: true },
   glb: { label: 'glTF binary (.glb)', ext: '.glb', mime: 'model/gltf-binary' },
   obj: { label: 'Wavefront OBJ + MTL (.obj)', ext: '.obj', mime: 'model/obj', text: true },
   stl: { label: 'STL for 3D printing (.stl)', ext: '.stl', mime: 'model/stl' },
@@ -166,19 +167,19 @@ function importSvg({ main, svgOpts, warnings, notes }) {
   return r.text;
 }
 
-/** The material library among the companions: the one the OBJ names, else any. */
-function findMtl(lib, companions) {
-  const libraries = companions.filter((f) => /\.mtl$/i.test(f.name));
-  const wanted = lib && lib.split(/[\\/]/).pop().toLowerCase();
-  return libraries.find((f) => !lib || f.name.toLowerCase() === wanted) || libraries[0];
-}
-
 function importObj({ main, companions, warnings, meshDocument }) {
   const text = decode(main.bytes);
-  const lib = (/^mtllib\s+(.+?)\s*$/m.exec(text) || [])[1];
-  const mtlFile = findMtl(lib, companions);
-  const mtl = mtlFile ? decode(mtlFile.bytes) : '';
-  if (lib && !mtlFile) warnings.push(`The material library ${lib} was not given; default colors are used. Select the .obj and .mtl files together to keep the materials.`);
+  const libraries = companions.filter((f) => /\.mtl$/i.test(f.name));
+  const names = materialLibraryNames(text);
+  const sources = [];
+  for (const name of names) {
+    const wanted = name.split(/[\\/]/).pop().toLowerCase();
+    const file = libraries.find((f) => f.name.toLowerCase() === wanted);
+    if (file) sources.push(decode(file.bytes));
+    else warnings.push(`The material library ${name} was not given. Select the .obj and .mtl files together to keep the materials.`);
+  }
+  if (!sources.length && libraries.length) sources.push(decode(libraries[0].bytes));
+  const mtl = sources.join('\n');
   if (companions.some((f) => TEXTURE_FILE.test(f.name)) || /^\s*map_/m.test(mtl)) warnings.push('Textures are not converted; the materials keep their base colors.');
   return meshDocument(objToScene(text, mtl), /^vn\s/m.test(text));
 }
@@ -281,7 +282,7 @@ export async function importFiles(files, opts = {}) {
   const main = pickMainFile(list);
   const companions = list.filter((f) => f !== main);
   const kind = detectKind(main.name, main.bytes);
-  if (!kind) throw new Error(`${main.name}: unknown file type. The converter reads SVG, OBJ, STL, STEP (.step, .stp), glTF (.gltf, .glb), X3D (.x3d, .x3dv), USDA, OpenSCAD (.scad) and ES3D (.es3d) files.`);
+  if (!kind) throw new Error(`${main.name}: unknown file type. The converter reads SVG, OBJ, STL, STEP (.step, .stp), glTF (.gltf, .glb), X3D (.x3d, .x3dv), USDA, OpenSCAD (.scad) and ES3D (.es3d, .json) files.`);
   const title = main.name.replace(/\.[^.]+$/, '') || 'untitled';
   const svgOpts = { ...IMPORT_DEFAULTS.svg, ...opts.svg };
   const meshOpts = { ...IMPORT_DEFAULTS.mesh, ...opts.mesh };
@@ -317,6 +318,7 @@ const TEXT_FORMS = {
   es3d: { syntax: 'xml', pretty: true, comments: true },
   'es3d-min': { syntax: 'xml', pretty: false },
   'es3d-compact': { syntax: 'compact', pretty: true, comments: true },
+  json: { syntax: 'json', pretty: true, comments: true },
 };
 
 /** Formats that keep the scene's structure (export-model.js). */

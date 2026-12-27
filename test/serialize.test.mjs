@@ -24,6 +24,14 @@ function signature(r) {
   return rows.sort().join('\n');
 }
 
+test('pretty JSON expands attribute aliases without changing the original values', () => {
+  const doc = parse('<es3d version="1"><sphere r="2.00" p="1,0,0"/></es3d>');
+  const pretty = JSON.parse(serialize(doc, { syntax: 'json', pretty: true }));
+  assert.deepEqual(pretty[2][1], { radius: '2.00', position: '1,0,0' });
+  const minified = JSON.parse(serialize(doc, { syntax: 'json', pretty: false }));
+  assert.deepEqual(minified[2][1], { r: '2', p: '1,0,0' });
+});
+
 test('every example round-trips through every text syntax', () => {
   for (const f of exampleFiles) {
     const text = fs.readFileSync(new URL(f, examples), 'utf8');
@@ -92,6 +100,15 @@ test('mesh arrays keep their authored digits', () => {
   assert.match(serialize(doc, { pretty: false }), /positions="\.12345 -1\.3 2 \.00001 \.30001 7 0 0 \.1"/);
   assert.ok(doc.root.children[0].values.positions instanceof Float32Array);
   assert.deepEqual(Array.from(doc.root.children[0].values.indices), [0, 1, 2]);
+});
+
+test('OBJ export quotes mtllib name when it contains spaces', () => {
+  const r = compile(fs.readFileSync(new URL('01-rotating-cube.es3d', examples), 'utf8'));
+  const meshOf = (e, l) => r.cache.mesh(e, l);
+  const quoted = exportOBJ(r.scene, meshOf, { name: 'my scene' });
+  assert.match(quoted.obj, /^# ES3D export: my scene\nmtllib "my scene\.mtl"\n/);
+  const plain = exportOBJ(r.scene, meshOf, { name: 'scene' });
+  assert.match(plain.obj, /^# ES3D export: scene\nmtllib scene\.mtl\n/);
 });
 
 test('OBJ and GLB exports re-import with the same geometry', () => {
@@ -297,6 +314,36 @@ test('optimize --precision rounds a document the optimizer rewrites', () => {
   const patterned = optimize(boxes, { precision: 1 });
   assert.match(patterned.text, /step="translate\(1\.2,0,0\)"/);
   assert.doesNotMatch(patterned.text, /1\.23456/);
+});
+
+test('expandProcedural keeps comments before and after the root', () => {
+  const cases = [
+    {
+      name: 'markup',
+      source: '<!-- keep me -->\n<es3d version="1"><repeat count="2" step="translate(1.234,0,0)"><box size="1"/></repeat></es3d>\n<!-- after -->\n',
+      leading: /<!-- keep me -->/,
+      trailing: /<!-- after -->/,
+    },
+    {
+      name: 'compact',
+      source: '// keep me\nes3d version=1 {\n  repeat count=2 step=translate(1.234,0,0) { box size=1 }\n}\n// after\n',
+      leading: /\/\/ keep me/,
+      trailing: /\/\/ after/,
+    },
+  ];
+  for (const { name, source, leading, trailing } of cases) {
+    const doc = parse(source);
+    assert.ok(doc.ok, `${name}: ${formatDiagnostics(doc)}`);
+    for (const opts of [{}, { precision: 1 }]) {
+      const out = expandProcedural(doc, opts);
+      assert.match(out, leading, `${name} (${JSON.stringify(opts)}) leading comment`);
+      assert.match(out, trailing, `${name} (${JSON.stringify(opts)}) trailing comment`);
+      const again = parse(out);
+      assert.ok(again.ok, `${name} (${JSON.stringify(opts)}): ${formatDiagnostics(again)}`);
+      assert.equal(again.leading.length, 1, `${name} leading AST`);
+      if (name === 'markup') assert.equal(again.trailing.length, 1, `${name} trailing AST`);
+    }
+  }
 });
 
 test('procedural expansion is equivalent and much larger', () => {

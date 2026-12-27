@@ -9,7 +9,7 @@
 //   const camera = new Camera().frame(result.scene.bounds);
 //   renderer.render(camera, { width: canvas.clientWidth, height: canvas.clientHeight });
 //
-//   const svg = await importFiles([{ name: 'logo.svg', bytes }]);   // SVG, OBJ, STL, STEP, glTF, X3D, USDA, OpenSCAD → ES3D
+//   const svg = await importFiles([{ name: 'logo.svg', bytes }]);   // SVG, OBJ, STL, STEP, glTF, X3D, USDA, OpenSCAD, ES3D (.es3d, .json) → ES3D
 //   const { files } = exportFormat(svg.text, 'glb');                 // ES3D → glTF, OBJ, STL, STEP, X3D, USD, OpenSCAD, three.js
 //
 // The format, scene, geometry and I/O modules run in Node as well; only the

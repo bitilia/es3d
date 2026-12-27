@@ -44,11 +44,11 @@ npm test                     # every unit test
 npm run test:render          # WebGL2 and WebGPU against the reference pictures
 npm run test:shaders         # every shader variant compiles
 npm run build                # the website
-npm run build:stage          # the one-file stage, browser/es3d-stage.min.js
-npm run build:browser        # the one-file browser build, browser/es3d.min.js
 npm run sizes -- --check     # the file sizes the site quotes are current
 npm run pack:check           # the npm package installs and its entry bundles
 ```
+
+`browser/es3d-stage.min.js` and `browser/es3d.min.js` are built for each release from the reviewed code. They are not part of a pull request, and they are not committed on `development`. `npm run pack:check` builds them before it packs.
 
 When your change touches the schema, also run `npm run docs:reference` and commit the regenerated `docs/REFERENCE.md` (never edit it by hand). A change to any generator's output must change `GEOMETRY_REVISION` (`src/cache/geometry-store.js`); `npm test` fails until it does. A bug fix comes with a test that fails without it.
 
@@ -89,9 +89,9 @@ A pull request that looks like nobody checked it may be closed with a request to
 
 ## Infinite3D Agent
 
-[@infinite3d](https://github.com/infinite3d) is this project's own automation account, run by the maintainers. AI models write what it posts. It is a [limited beta](https://es3d.org/infinite3d/) and does not run all the time, so do not wait for it: a person can always review your work. It may comment on issues and pull requests, review changes, open issues, open pull requests to `development` from its own fork, and close an issue once the pull request that fixes it is merged. It is allowed to author commits here, as an exception to the rule above that a commit has a person as its author. Apart from Dependabot, no other automated account may do so without asking the maintainers first.
+[@infinite3d](https://github.com/infinite3d) is this project's own automation account, run by the maintainers. AI models write what it posts. It is a [limited beta](https://es3d.org/infinite3d/) and does not run all the time, so do not wait for it: a person can always review your work. It may comment on issues and pull requests, review changes, open issues, open pull requests to `development` from its own fork, merge a pull request that a maintainer approved, add a small correction to a pull request before it is merged when its author allows maintainers to edit it (the author keeps the credit), change the base of a pull request from `main` to `development`, prepare a release and publish it after a maintainer approved it, and close an issue once the pull request that fixes it is merged. It is allowed to author commits here, as an exception to the rule above that a commit has a person as its author. Apart from Dependabot, no other automated account may do so without asking the maintainers first.
 
-- **A person decides what is merged.** Infinite3D Agent never approves or merges a contributor's pull request. The only thing it merges is small package updates from Dependabot, into `development`, once every check has passed.
+- **A person decides what is merged.** A maintainer decides whether a contributor's pull request is merged; the agent never decides that by itself. After a maintainer has approved a pull request, the agent may merge it into `development`—only the commit they approved, and only once the checks on GitHub have passed. If a new commit or comment arrives first, it asks the maintainer again. Small package updates from Dependabot are still merged by fixed rules, without asking.
 - **You keep the credit for your work.** When a pull request has good code but cannot be merged as it is, the agent may open a new one that builds on it and close the original with a link to the new one. It does this when you agree or ask for help, or when you have not answered for at least a week. Your commits keep you as their author, and where your code was rewritten you are named as co-author.
 - **You can disagree with it.** Say so in the thread, or ask there for a person to look. If you want to finish your pull request yourself, say that too.
 

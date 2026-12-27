@@ -295,15 +295,14 @@ export function serialize(doc, options = {}) {
   if (!doc.root) throw new Error('Cannot serialize a document without a root element.');
   if (opts.syntax === 'compact') return serializeCompact(doc, opts);
   if (opts.syntax === 'json') {
-    const workDoc = opts.normalize ? normalizedCopy(doc, opts) : doc;
-    const tree = toJsonTree(workDoc, { comments: opts.comments });
+    const tree = toJsonTree(formattedCopy(doc, opts), { comments: opts.comments });
     return opts.pretty ? JSON.stringify(tree, null, 1) + '\n' : JSON.stringify(tree);
   }
   return serializeXml(doc, opts);
 }
 
-/** Copy of the AST where attribute values are already formatted per opts. */
-function normalizedCopy(doc, opts) {
+/** Copy of the AST with attribute names and values formatted per opts. */
+function formattedCopy(doc, opts) {
   const clone = (el) => {
     const pairs = attrPairs(el, opts);
     return {

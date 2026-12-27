@@ -148,6 +148,56 @@ test('es3d CLI: optimize and expand honour --precision', () => {
   assert.doesNotMatch(patterned.stdout, /1\.23456/);
 });
 
+test('es3d CLI: expand keeps the input syntax with and without precision', () => {
+  const inputs = {
+    xml: '<es3d version="1"><repeat count="3" step="translate(1.234,0,0)"><box/></repeat></es3d>',
+    compact: 'es3d version=1 { repeat count=3 step="translate(1.234,0,0)" { box } }',
+    json: '["es3d",{"version":"1"},["repeat",{"count":"3","step":"translate(1.234,0,0)"},["box"]]]',
+  };
+  for (const [syntax, input] of Object.entries(inputs)) {
+    for (const args of [[], ['--precision', '1']]) {
+      const r = spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'expand', '-', ...args], { cwd: root, encoding: 'utf8', input });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(es3d.detectSyntax(r.stdout), syntax);
+      const result = es3d.compile(r.stdout);
+      assert.ok(result.ok, r.stdout);
+      assert.equal(result.scene.count, 3);
+      assert.doesNotMatch(r.stdout, /repeat/);
+      if (args.length) assert.doesNotMatch(r.stdout, /1\.234/);
+      else assert.match(r.stdout, /1\.234/);
+    }
+  }
+});
+
+test('es3d CLI: expand keeps comments before and after the root with and without precision', () => {
+  const cases = [
+    {
+      syntax: 'xml',
+      input: '<!-- keep me -->\n<es3d version="1"><repeat count="2" step="translate(1.234,0,0)"><box size="1"/></repeat></es3d>\n<!-- after -->\n',
+      leading: /<!-- keep me -->/,
+      trailing: /<!-- after -->/,
+    },
+    {
+      syntax: 'compact',
+      input: '// keep me\nes3d version=1 {\n  repeat count=2 step="translate(1.234,0,0)" { box size=1 }\n}\n// after\n',
+      leading: /\/\/ keep me/,
+      trailing: /\/\/ after/,
+    },
+  ];
+  for (const { syntax, input, leading, trailing } of cases) {
+    for (const args of [[], ['--precision', '1']]) {
+      const r = spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'expand', '-', ...args], { cwd: root, encoding: 'utf8', input });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(es3d.detectSyntax(r.stdout), syntax);
+      assert.match(r.stdout, leading, `${syntax} ${args.join(' ')} leading comment`);
+      assert.match(r.stdout, trailing, `${syntax} ${args.join(' ')} trailing comment`);
+      const result = es3d.compile(r.stdout);
+      assert.ok(result.ok, r.stdout);
+      assert.equal(result.scene.count, 2);
+    }
+  }
+});
+
 test('es3d CLI: fmt keeps the JSON syntax', () => {
   const json = cli('json', 'docs/public/examples/02-primitives.es3d');
   const r = spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'fmt', '-'], { cwd: root, encoding: 'utf8', input: json.stdout });

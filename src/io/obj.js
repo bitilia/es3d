@@ -9,6 +9,28 @@ import { triangulate } from '../path/triangulate.js';
 import { decimal } from './text-scan.js';
 import { PointIndex, TextWriter, fixed, scaled } from './text-writer.js';
 
+/** Strip a matching pair of quotes around an OBJ or MTL name. */
+function unquoteName(name) {
+  const quote = name[0];
+  if (name.length > 1 && (quote === '"' || quote === "'") && name.endsWith(quote)) {
+    return name.slice(1, -1);
+  }
+  return name;
+}
+
+/** All mtllib names in declaration order, keeping spaces inside quoted names. */
+export function materialLibraryNames(text) {
+  const names = new Set();
+  for (const [, line] of text.matchAll(/^[ \t]*mtllib[ \t]+([^\r\n]+)/gm)) {
+    for (const [token] of line.matchAll(/"[^"]*"|'[^']*'|\S+/g)) {
+      if (token.startsWith('#')) break;
+      const name = unquoteName(token);
+      if (name) names.add(name);
+    }
+  }
+  return [...names];
+}
+
 /**
  * @param {import('../scene/flatten.js').RenderScene} scene
  * @param {(entry:object, lod:number)=>Mesh} meshOf
@@ -129,7 +151,9 @@ export function exportOBJ(scene, meshOf, { lod = 0, digits = 5, name = 'scene', 
     vCount += n;
   }
   const out = new TextWriter(v.length + vt.length + vn.length + faces.length + 1024);
-  out.text(`# ES3D export: ${name}\nmtllib ${name}.mtl\n`);
+  const mtlFile = `${name}.mtl`;
+  const mtlRef = /\s/.test(mtlFile) ? `"${mtlFile}"` : mtlFile;
+  out.text(`# ES3D export: ${name}\nmtllib ${mtlRef}\n`);
   for (const part of [v, vt, vn, faces]) out.append(part);
   return { obj: out.toString(), mtl: materialLibrary(scene.materials, names), vertices: vCount, triangles };
 }
@@ -156,7 +180,7 @@ function parseMtl(text) {
     const parts = line.split(/\s+/);
     const k = parts[0];
     if (k === 'newmtl') {
-      cur = { name: parts.slice(1).join(' '), color: [0.8, 0.8, 0.8, 1], metallic: 0, roughness: 0.5, opacity: 1, emissive: [0, 0, 0, 1] };
+      cur = { name: unquoteName(parts.slice(1).join(' ')), color: [0.8, 0.8, 0.8, 1], metallic: 0, roughness: 0.5, opacity: 1, emissive: [0, 0, 0, 1] };
       mats.set(cur.name, cur);
     } else if (cur) {
       const nums = parts.slice(1).map(Number);
@@ -256,11 +280,13 @@ export function parseOBJ(text, mtlText = '') {
     nE = grow(nE);
     outE = grow(outE);
   };
-  const corner = (v, t, n) => {
+  const corner = (v, t, n, hasT, hasN) => {
     if (v < 0) v = pos.length / 3 + v + 1;
     if (t < 0) t = tex.length / 2 + t + 1;
     if (n < 0) n = nrm.length / 3 + n + 1;
     if (v < 1 || v > pos.length / 3) throw new Error(`OBJ face references vertex ${v}, but only ${pos.length / 3} are defined.`);
+    if (hasT && (t < 1 || t > tex.length / 2)) throw new Error(`OBJ face references texture coordinate ${t}, but only ${tex.length / 2} are defined.`);
+    if (hasN && (n < 1 || n > nrm.length / 3)) throw new Error(`OBJ face references normal ${n}, but only ${nrm.length / 3} are defined.`);
     if (v > head.length) {
       let len = head.length;
       while (len < v) len *= 2;
@@ -294,13 +320,15 @@ export function parseOBJ(text, mtlText = '') {
   };
   let i = 0;
   const L = text.length;
-  const readFloats = (start, end, out, count) => {
+  const readFloats = (start, end, out, count, kind) => {
     let k = start;
     for (let c = 0; c < count; c++) {
       while (k < end && (text.charCodeAt(k) === 32 || text.charCodeAt(k) === 9)) k++;
       let e = k;
       while (e < end && text.charCodeAt(e) !== 32 && text.charCodeAt(e) !== 9) e++;
-      out.push(k < e ? decimal(text, k, e) : 0);
+      const value = k < e ? decimal(text, k, e) : 0;
+      if (!Number.isFinite(value)) throw new Error(`OBJ ${kind} must contain only finite numbers.`);
+      out.push(value);
       k = e;
     }
   };
@@ -329,18 +357,22 @@ export function parseOBJ(text, mtlText = '') {
       while (at < end && (text.charCodeAt(at) === 32 || text.charCodeAt(at) === 9)) at++;
       if (at >= end) break;
       const v = int(end);
-      let t = 0, n = 0;
+      let t = 0, n = 0, hasT = false, hasN = false;
       if (text.charCodeAt(at) === 47) {
         at++;
-        t = int(end);
+        if (at < end && text.charCodeAt(at) !== 47 && text.charCodeAt(at) !== 32 && text.charCodeAt(at) !== 9) {
+          t = int(end);
+          hasT = true;
+        }
         if (text.charCodeAt(at) === 47) {
           at++;
           n = int(end);
+          hasN = true;
         }
       }
       const c = text.charCodeAt(at);
       if (at < end && c !== 32 && c !== 9) throw new Error(`Invalid OBJ vertex reference near "${text.slice(start, Math.min(end, start + 40))}".`);
-      refs.push(corner(v, t, n));
+      refs.push(corner(v, t, n, hasT, hasN));
     }
   };
   while (i < L) {
@@ -354,9 +386,9 @@ export function parseOBJ(text, mtlText = '') {
     if (text.charCodeAt(end - 1) === 13) end--;
     if (c0 === 118) {
       // v, vn, vt
-      if (c1 === 32 || c1 === 9) readFloats(s + 2, end, pos, 3);
-      else if (c1 === 110) readFloats(s + 3, end, nrm, 3);
-      else if (c1 === 116) readFloats(s + 3, end, tex, 2);
+      if (c1 === 32 || c1 === 9) readFloats(s + 2, end, pos, 3, 'vertex');
+      else if (c1 === 110) readFloats(s + 3, end, nrm, 3, 'normal');
+      else if (c1 === 116) readFloats(s + 3, end, tex, 2, 'texture coordinate');
     } else if (c0 === 102 && (c1 === 32 || c1 === 9)) {
       readRefs(s + 2, end);
       addFace(group, refs);
@@ -364,7 +396,7 @@ export function parseOBJ(text, mtlText = '') {
       readRefs(s + 2, end);
       for (let k = 0; k + 1 < refs.length; k++) group.lines.push(refs[k], refs[k + 1]);
     } else if (text.startsWith('usemtl', s)) {
-      useGroup(text.slice(s + 6, end).trim() || 'default');
+      useGroup(unquoteName(text.slice(s + 6, end).trim()) || 'default');
     }
     i = e + 1;
   }

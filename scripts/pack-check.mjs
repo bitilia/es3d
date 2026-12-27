@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Packs the package the way `npm publish` does, then bundles its public entry
 // from that tarball. The bundle fails if a file the library imports is missing
-// from package.json "files".
+// from package.json "files". Builds the one-file stage and browser bundles first
+// and fails if either is missing from the package.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,6 +14,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-pack-'));
 
 try {
+  // ./stage and ./browser are one minified file each. They are not committed on
+  // development, so build them here the way a release does before packing.
+  execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-stage.mjs')], { cwd: ROOT, stdio: 'inherit' });
+  execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-browser.mjs')], { cwd: ROOT, stdio: 'inherit' });
   const json = execSync(`npm pack --json --pack-destination "${tmp}"`, {
     cwd: ROOT,
     encoding: 'utf8',
@@ -24,6 +29,9 @@ try {
   // relative paths from inside tmp: GNU tar (Git for Windows) reads "C:\..." as host:path
   execFileSync('tar', ['-xzf', info.filename], { cwd: tmp });
   const pkg = JSON.parse(fs.readFileSync(path.join(tmp, 'package', 'package.json'), 'utf8'));
+  for (const relFile of ['browser/es3d-stage.min.js', 'browser/es3d.min.js']) {
+    if (!fs.existsSync(path.join(tmp, 'package', relFile))) throw new Error(`${relFile} is missing from the package`);
+  }
   const rel = (pkg.exports && pkg.exports['.']) || pkg.main;
   const entry = path.join(tmp, 'package', rel);
   const input = path.join(tmp, 'entry.js');
