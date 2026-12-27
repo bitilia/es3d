@@ -421,6 +421,8 @@ export function parseTyped(spec, raw) {
       for (let i = 0; i < l.length; i++) {
         const v = l[i];
         if (!Number.isInteger(v) || v < 0) throw new ValueError(`Indices must be non-negative whole numbers; found ${v} at position ${i}.`, 0, raw.length);
+        // Check before the Uint32Array assignment wraps an oversized index.
+        if (v > 0xffffffff) throw new ValueError(`Index ${v} at position ${i} is out of range for a 32-bit index.`, 0, raw.length, { code: 'E_MESH' });
         out[i] = v;
       }
       return out;
