@@ -6,7 +6,7 @@
 //
 //   import { importFiles, exportFormat } from '@es3d/es3d/browser';
 //
-//   const doc = await importFiles(input.files);            // SVG, OBJ (+.mtl), STL, STEP, glTF, X3D, USDA, OpenSCAD
+//   const doc = await importFiles(input.files);            // SVG, OBJ (+.mtl), STL, STEP, glTF, X3D, USDA, OpenSCAD, ES3D (.es3d, .json)
 //   const { files } = exportFormat(doc.text, 'glb');       // nothing is uploaded
 //
 // It is the package entry (src/index.js) as it is: everything there runs in a
