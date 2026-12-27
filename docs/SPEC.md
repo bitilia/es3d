@@ -103,7 +103,7 @@ VALUE     := bare-value | '"' escaped-string '"'
 
 ### 4.3 JSON (JsonML)
 
-`["es3d", {"version": "1"}, ["box", {"size": "2"}], ["title", {}, "text"]]`. An element is an array of name, attribute object (every value a string) and children. Strings are text. Comments are `["#comment", "text"]`. This form exists for tooling that prefers JSON. It is larger than the markup. Readers report errors with a line and column, as in the other syntaxes. It is an encoding of the same tree, not a reduced profile.
+`["es3d", {"version": "1"}, ["box", {"size": "2"}], ["title", {}, "text"]]`. An element is an array of name, attribute object (every value a string) and children. Strings are text. Comments are `["#comment", "text"]`. This form exists for tooling that prefers JSON. It is larger than the markup. Readers report errors with a line and column, as in the other syntaxes. A repeated key in an attribute object is an error (`E_DUPLICATE_ATTRIBUTE`). It is an encoding of the same tree, not a reduced profile.
 
 ### 4.4 Document encoding
 

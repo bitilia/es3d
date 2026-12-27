@@ -116,7 +116,6 @@ export function parse(input, opts = {}) {
       try {
         tree = JSON.parse(text.slice(start));
       } catch (e) {
-        // (duplicated-key reporting runs after this catch, on valid JSON)
         const position = /position (\d+)(?: \(line \d+ column \d+\))?$/.exec(e.message);
         const location = /line (\d+) column (\d+)\)?$/.exec(e.message);
         let offset;

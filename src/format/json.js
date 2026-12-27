@@ -286,10 +286,9 @@ export function locateJson(doc, text, keys = []) {
  * walked the first value is gone. Runs on text JSON.parse has already
  * accepted, skips strings (a key shape inside a string never counts), and
  * only checks the attribute object of each element, named by its first array
- * item. Only scalar-valued occurrences count: a repeated name whose every
- * value is an object or array is a type error, which the tree walk reports
- * as E_JSON_STRUCTURE with the better message. Throws the first duplicate it
- * finds, as the other readers do.
+ * item. A key that appears twice is a duplicate even when one value is an
+ * object or array: JSON.parse would otherwise keep the last value and drop
+ * the first. Throws the first duplicate it finds, as the other readers do.
  * @param {string} text The full document text
  * @param {LineIndex} lineIndex
  * @param {number} start Offset where the JSON begins (past a byte-order mark)
@@ -335,7 +334,7 @@ export function reportDuplicateJsonAttributes(text, lineIndex, start = 0) {
       const frame = stack.pop();
       if (frame && frame.isAttrs) {
         for (const [name, rec] of frame.keys) {
-          if (rec.scalars > 1) {
+          if (rec.count > 1) {
             dup = {name, owner: frame.owner, offset: rec.secondOffset, length: rec.secondLen};
             break;
           }
@@ -350,11 +349,8 @@ export function reportDuplicateJsonAttributes(text, lineIndex, start = 0) {
       const j = skipWs(end + 1);
       const frame = stack[stack.length - 1];
       if (text[j] === ':') {
-        // A key. A value that is an object or array is not an attribute
-        // value at all; the tree walk reports that as E_JSON_STRUCTURE with
-        // a better message, so only scalar-valued occurrences count here.
-        const k = skipWs(j + 1);
-        const scalar = k < n && text[k] !== '{' && text[k] !== '[';
+        // A key. Count every occurrence: a later scalar would otherwise hide
+        // an earlier object or array after JSON.parse keeps the last value.
         if (frame && frame.type === 'object') {
           let name = null;
           try {
@@ -363,13 +359,11 @@ export function reportDuplicateJsonAttributes(text, lineIndex, start = 0) {
             // impossible on text JSON.parse accepted
           }
           if (typeof name === 'string') {
-            const rec = frame.keys.get(name) || {scalars: 0, secondOffset: -1, secondLen: 0};
-            if (scalar) {
-              rec.scalars++;
-              if (rec.scalars === 2) {
-                rec.secondOffset = i + 1;
-                rec.secondLen = end - i - 1;
-              }
+            const rec = frame.keys.get(name) || {count: 0, secondOffset: -1, secondLen: 0};
+            rec.count++;
+            if (rec.count === 2) {
+              rec.secondOffset = i + 1;
+              rec.secondLen = end - i - 1;
             }
             frame.keys.set(name, rec);
           }
