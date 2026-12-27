@@ -23,7 +23,7 @@ import { loadFile } from '../io/file-loader.js';
 import { pickMainFile } from '../io/convert.js';
 import { readHandoff } from '../../docs/site/handoff.js';
 import { download } from '../io/download.js';
-import { gzip, gunzip, isGzip } from '../io/compression.js';
+import { gzip, unpackGzip, isGzip } from '../io/compression.js';
 import { optimize } from '../optimize/optimizer.js';
 import { openGeometryStore, persistGeometry } from '../cache/geometry-store.js';
 
@@ -467,22 +467,25 @@ export class App {
   /** Open a file, or a main file with its companions, as the user's own document; whether it could be read. */
   async openFile(fileOrFiles) {
     const files = fileOrFiles && typeof fileOrFiles.arrayBuffer === 'function' ? [fileOrFiles] : Array.from(fileOrFiles || []);
-    const unpacked = [];
-    for (const f of files) {
-      let bytes = new Uint8Array(await f.arrayBuffer());
-      let name = f.name || 'untitled.es3d';
-      if (isGzip(bytes)) {
-        bytes = await gunzip(bytes);
-        name = name.replace(/\.svgz$/i, '.svg').replace(/\.gz$/i, '');
-      }
-      unpacked.push({ name, bytes, file: f });
-    }
-    const file = (pickMainFile(unpacked) || unpacked[0] || {}).file;
+    let file = files[0];
     let r;
     try {
+      const unpacked = [];
+      for (const f of files) {
+        let bytes = new Uint8Array(await f.arrayBuffer());
+        let name = f.name || 'untitled.es3d';
+        if (isGzip(bytes)) {
+          bytes = await unpackGzip(bytes, name);
+          name = name.replace(/\.svgz$/i, '.svg').replace(/\.gz$/i, '');
+        }
+        unpacked.push({ name, bytes, file: f });
+      }
+      file = (pickMainFile(unpacked) || unpacked[0] || {}).file;
       r = await loadFile(files);
     } catch (e) {
-      this.toast(`Could not open ${file?.name || 'the file'}: ${e.message}`, 'error');
+      const msg = e?.message || String(e);
+      const prefix = file?.name && !msg.includes(file.name) ? `Could not open ${file.name}` : 'Could not open';
+      this.toast(`${prefix}: ${msg}`, 'error');
       return false;
     }
     const text = r.text;

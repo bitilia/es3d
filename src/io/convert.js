@@ -3,7 +3,7 @@
 //   const r = await importFiles([{ name: 'logo.svg', bytes }]);   // → ES3D markup in r.text
 //   const out = exportFormat(r.text, 'glb', { baseName: 'logo' });  // → { files: [{ name, data, mime }] }
 
-import { isGzip, gunzip } from './compression.js';
+import { isGzip, unpackGzip } from './compression.js';
 import { parse } from '../format/parse.js';
 import { serialize } from '../format/serializer.js';
 import { isGLB, glbToScene, gltfToScene, exportGLB } from './gltf.js';
@@ -274,7 +274,7 @@ export async function importFiles(files, opts = {}) {
     let bytes = f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(f.bytes);
     let name = f.name || 'untitled';
     if (isGzip(bytes)) {
-      bytes = await gunzip(bytes);
+      bytes = await unpackGzip(bytes, name);
       name = name.replace(/\.svgz$/i, '.svg').replace(/\.gz$/i, '');
     }
     list.push({ name, bytes });
