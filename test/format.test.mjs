@@ -223,3 +223,22 @@ test('suggestion helper', () => {
   assert.equal(suggest('spotlight', ['directional', 'point', 'spot']), 'spot');
   assert.equal(suggest('xyz', ['radius']), null);
 });
+
+test('JSON rejects duplicate attribute names like the other syntaxes', () => {
+  const doc = parse('["es3d", {"version": "1"}, ["box", {"size": "2", "size": "3"}]]');
+  assert.ok(!doc.ok, 'duplicate attribute must fail');
+  const d = doc.diagnostics.find((x) => x.code === 'E_DUPLICATE_ATTRIBUTE');
+  assert.ok(d, 'reports E_DUPLICATE_ATTRIBUTE');
+  assert.ok(d.message.includes("'size'"), d.message);
+  assert.ok(d.message.includes('box'), d.message);
+  assert.ok(d.offset > 0, 'points at the repeated key');
+  assert.equal(doc.lineIndex.position(d.offset).line, 1);
+
+  const second = parse('["es3d",{},["box",{"size":"2"}],"text",["sphere",{"r":"1","r":"2"}]]');
+  const d2 = second.diagnostics.find((x) => x.code === 'E_DUPLICATE_ATTRIBUTE');
+  assert.ok(d2 && d2.message.includes('sphere'), d2 && d2.message);
+
+  // A repeated key outside an attribute object keeps the structure error path.
+  const root = parse('{"a": 1, "a": 2}');
+  assert.ok(!root.diagnostics.some((x) => x.code === 'E_DUPLICATE_ATTRIBUTE'));
+});

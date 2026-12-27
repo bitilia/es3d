@@ -9,7 +9,7 @@ import { Diagnostic, ES3DError, LineIndex } from './errors.js';
 import { parseXml } from './xml-parser.js';
 import { parseCompact } from './compact-parser.js';
 import { validate } from './validator.js';
-import { fromJsonTree } from './json.js';
+import { fromJsonTree, reportDuplicateJsonAttributes } from './json.js';
 
 /** Detect the surface syntax of a text document. */
 export function detectSyntax(text) {
@@ -116,6 +116,7 @@ export function parse(input, opts = {}) {
       try {
         tree = JSON.parse(text.slice(start));
       } catch (e) {
+        // (duplicated-key reporting runs after this catch, on valid JSON)
         const position = /position (\d+)(?: \(line \d+ column \d+\))?$/.exec(e.message);
         const location = /line (\d+) column (\d+)\)?$/.exec(e.message);
         let offset;
@@ -128,6 +129,7 @@ export function parse(input, opts = {}) {
         d.locate(lineIndex);
         throw new ES3DError([d], lineIndex);
       }
+      reportDuplicateJsonAttributes(text, lineIndex, start);
       doc = fromJsonTree(tree, text);
       doc.lineIndex = lineIndex;
     } else throw new Error(`Unknown syntax '${syntax}'`);
