@@ -9,7 +9,7 @@ import { Diagnostic, ES3DError, LineIndex } from './errors.js';
 import { parseXml } from './xml-parser.js';
 import { parseCompact } from './compact-parser.js';
 import { validate } from './validator.js';
-import { fromJsonTree } from './json.js';
+import { fromJsonTree, reportDuplicateJsonAttributes } from './json.js';
 
 /** Detect the surface syntax of a text document. */
 export function detectSyntax(text) {
@@ -128,6 +128,7 @@ export function parse(input, opts = {}) {
         d.locate(lineIndex);
         throw new ES3DError([d], lineIndex);
       }
+      reportDuplicateJsonAttributes(text, lineIndex, start);
       doc = fromJsonTree(tree, text);
       doc.lineIndex = lineIndex;
     } else throw new Error(`Unknown syntax '${syntax}'`);

@@ -73,7 +73,7 @@ test('JSON syntax errors point to the offending character in the original text w
 test('JSON structure errors locate the offending value in the source', () => {
   for (const [src, value, line, column] of [
     ['[]', '[]', 1, 1],
-    ['["es3d", {"size": [], "size": {}}]', '{}', 1, 31],
+    ['["es3d", {"size": {}}]', '{}', 1, 19],
     ['["es3d", {"version":"1"},\n  ["box", {"size": ["2"]}]]', '["2"]', 2, 20],
     ['\uFEFF["es3d", {"version":"1"},\n  3]', '3', 2, 3],
     ['["es3d", {}, ["box", {"size":"2"}],\n  ["box", {"s\\u0069ze": {}}]]', '{}', 2, 25],
@@ -222,4 +222,35 @@ test('suggestion helper', () => {
   assert.equal(suggest('raduis', ['radius', 'height']), 'radius');
   assert.equal(suggest('spotlight', ['directional', 'point', 'spot']), 'spot');
   assert.equal(suggest('xyz', ['radius']), null);
+});
+
+test('JSON rejects duplicate attribute names like the other syntaxes', () => {
+  const doc = parse('["es3d", {"version": "1"}, ["box", {"size": "2", "size": "3"}]]');
+  assert.ok(!doc.ok, 'duplicate attribute must fail');
+  const d = doc.diagnostics.find((x) => x.code === 'E_DUPLICATE_ATTRIBUTE');
+  assert.ok(d, 'reports E_DUPLICATE_ATTRIBUTE');
+  assert.ok(d.message.includes("'size'"), d.message);
+  assert.ok(d.message.includes('box'), d.message);
+  assert.ok(d.offset > 0, 'points at the repeated key');
+  assert.equal(doc.lineIndex.position(d.offset).line, 1);
+
+  const second = parse('["es3d",{},["box",{"size":"2"}],"text",["sphere",{"r":"1","r":"2"}]]');
+  const d2 = second.diagnostics.find((x) => x.code === 'E_DUPLICATE_ATTRIBUTE');
+  assert.ok(d2 && d2.message.includes('sphere'), d2 && d2.message);
+
+  // A repeated key outside an attribute object keeps the structure error path.
+  const root = parse('{"a": 1, "a": 2}');
+  assert.ok(!root.diagnostics.some((x) => x.code === 'E_DUPLICATE_ATTRIBUTE'));
+
+  // A later scalar must not hide an earlier object or array of the same name.
+  for (const src of [
+    '["es3d",{"version":"1"},["box",{"size":{},"size":"3"}]]',
+    '["es3d",{"version":"1"},["box",{"size":[1],"size":"3"}]]',
+    '["es3d", {"size": [], "size": {}}]',
+  ]) {
+    const mixed = parse(src);
+    assert.ok(!mixed.ok, src);
+    const dm = mixed.diagnostics.find((x) => x.code === 'E_DUPLICATE_ATTRIBUTE');
+    assert.ok(dm && dm.message.includes("'size'"), mixed.diagnostics.map((x) => x.message).join('; '));
+  }
 });

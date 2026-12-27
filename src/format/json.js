@@ -279,3 +279,128 @@ export function locateJson(doc, text, keys = []) {
   }
   return skipValue();
 }
+/**
+ * Report duplicate attribute names in the raw JSON text, the one error class
+ * the markup and compact readers catch while reading and the JSON reader
+ * cannot: JSON.parse keeps the last duplicate key, so by the time the tree is
+ * walked the first value is gone. Runs on text JSON.parse has already
+ * accepted, skips strings (a key shape inside a string never counts), and
+ * only checks the attribute object of each element, named by its first array
+ * item. A key that appears twice is a duplicate even when one value is an
+ * object or array: JSON.parse would otherwise keep the last value and drop
+ * the first. Throws the first duplicate it finds, as the other readers do.
+ * @param {string} text The full document text
+ * @param {LineIndex} lineIndex
+ * @param {number} start Offset where the JSON begins (past a byte-order mark)
+ */
+export function reportDuplicateJsonAttributes(text, lineIndex, start = 0) {
+  const n = text.length;
+  const BACKSLASH = String.fromCharCode(92);
+  const isSpace = (c) => c === ' ' || c === '\t' || c === '\r' || c === '\n';
+  const skipWs = (i) => {
+    while (i < n && isSpace(text[i])) i++;
+    return i;
+  };
+  const readString = (i) => {
+    // i is at the opening quote; returns the index of the closing one, or -1.
+    i++;
+    while (i < n) {
+      const c = text[i];
+      if (c === BACKSLASH) i += 2;
+      else if (c === '"') return i;
+      else i++;
+    }
+    return -1;
+  };
+  // Array frames track JsonML positions: how many items the array has seen,
+  // whether the first was the element name, and that name. When index 1 opens
+  // an object over a named element, that object is the attribute object.
+  const stack = [];
+  let dup = null;
+  let i = skipWs(start);
+  while (i < n && !dup) {
+    const c = text[i];
+    if (c === ',') {
+      i++;
+    } else if (c === '[') {
+      stack.push({type: 'array', index: 0, firstIsString: false, owner: null});
+      i++;
+    } else if (c === '{') {
+      const parent = stack[stack.length - 1];
+      const isAttrs = !!parent && parent.type === 'array' && parent.index === 1 && parent.firstIsString && parent.owner !== '#comment';
+      stack.push({type: 'object', keys: new Map(), isAttrs, owner: isAttrs ? parent.owner : null});
+      i++;
+    } else if (c === ']' || c === '}') {
+      const frame = stack.pop();
+      if (frame && frame.isAttrs) {
+        for (const [name, rec] of frame.keys) {
+          if (rec.count > 1) {
+            dup = {name, owner: frame.owner, offset: rec.secondOffset, length: rec.secondLen};
+            break;
+          }
+        }
+      }
+      const parent = stack[stack.length - 1];
+      if (parent && parent.type === 'array') parent.index++;
+      i++;
+    } else if (c === '"') {
+      const end = readString(i);
+      if (end < 0) break;
+      const j = skipWs(end + 1);
+      const frame = stack[stack.length - 1];
+      if (text[j] === ':') {
+        // A key. Count every occurrence: a later scalar would otherwise hide
+        // an earlier object or array after JSON.parse keeps the last value.
+        if (frame && frame.type === 'object') {
+          let name = null;
+          try {
+            name = JSON.parse(text.slice(i, end + 1));
+          } catch {
+            // impossible on text JSON.parse accepted
+          }
+          if (typeof name === 'string') {
+            const rec = frame.keys.get(name) || {count: 0, secondOffset: -1, secondLen: 0};
+            rec.count++;
+            if (rec.count === 2) {
+              rec.secondOffset = i + 1;
+              rec.secondLen = end - i - 1;
+            }
+            frame.keys.set(name, rec);
+          }
+        }
+        i = j + 1;
+      } else {
+        // A string value: in JsonML the first item of an element array names it.
+        if (frame && frame.type === 'array' && frame.index === 0) {
+          try {
+            frame.owner = JSON.parse(text.slice(i, end + 1));
+          } catch {
+            frame.owner = null;
+          }
+          frame.firstIsString = true;
+        }
+        if (frame && frame.type === 'array') frame.index++;
+        i = end + 1;
+      }
+    } else {
+      // A number, true, false or null value runs to the next delimiter.
+      let j = i;
+      while (j < n && !isSpace(text[j]) && text[j] !== ',' && text[j] !== ']' && text[j] !== '}') j++;
+      const frame = stack[stack.length - 1];
+      if (frame && frame.type === 'array') frame.index++;
+      i = j;
+    }
+    i = skipWs(i);
+  }
+  if (dup) {
+    const d = new Diagnostic({
+      code: 'E_DUPLICATE_ATTRIBUTE',
+      message: `Duplicate attribute '${dup.name}' on ${dup.owner}.`,
+      offset: dup.offset,
+      length: dup.length,
+    });
+    d.locate(lineIndex);
+    throw new ES3DError([d], lineIndex);
+  }
+}
+
