@@ -38,7 +38,7 @@ test('Markdown: tables with alignment, nested and loose lists, block quotes', ()
 
 test('a ready / frame table marks the fastest of each, and a tie, and leaves other tables alone', () => {
   const { html } = renderMarkdown(
-    ['| Scene | A | B |', '|---|---:|---:|', '| Cube | 2.00 / 0.50 | 1.00 / 0.80 |', '| Tie | 1.5 / 0.2 | 1.5 / 0.2 |', '| Skip | – | 3 / 1 |', '', '| Name | Note |', '|---|---|', '| PC | a chip |'].join('\n'),
+    ['<!-- timings -->', '| Scene | A | B |', '|---|---:|---:|', '| Cube | 2.00 / 0.50 | 1.00 / 0.80 |', '| Tie | 1.5 / 0.2 | 1.5 / 0.2 |', '| Skip | – | 3 / 1 |', '', '| Name | Note |', '|---|---|', '| PC | a chip |'].join('\n'),
   );
   const cube = html.slice(html.indexOf('<td>Cube</td>'), html.indexOf('<td>Tie</td>'));
   assert.match(cube, /<td class="pair" style="text-align:right">2\.00<span class="sep"> \/ <\/span><span class="fast" title="Fastest frame time in this row">0\.50<\/span><\/td>/);
@@ -51,6 +51,27 @@ test('a ready / frame table marks the fastest of each, and a tie, and leaves oth
   assert.match(skip, /<td class="pair best" style="text-align:right"><span class="fast" title="Fastest ready time in this row">3<\/span><span class="sep"> \/ <\/span><span class="fast" title="Fastest frame time in this row">1<\/span><\/td>/);
   assert.match(html, /<table class="timings">/);
   assert.match(html, /<table>\n<thead><tr><th>Name<\/th>/);
+});
+
+test('ready / frame highlight only in marked benchmark tables', () => {
+  // a specification table with "number / number" cells: segment counts, not times
+  const spec = ['| Shape | Base | Minimum |', '|---|---:|---:|', '| Torus sweep / tube | 64 / 24 | 8 / 6 |'].join('\n');
+  const specHtml = renderMarkdown(spec).html;
+  assert.doesNotMatch(specHtml, /class="timings"|class="pair|class="fast"/);
+  assert.match(specHtml, /<td style="text-align:right">64 \/ 24<\/td><td style="text-align:right">8 \/ 6<\/td>/);
+  // a benchmark table, marked by the comment before it, in the same document
+  const bench = ['<!-- timings -->', '| Scene | ES3D | GLB |', '|---|---:|---:|', '| Cube | 2.00 / 0.50 | 1.00 / 0.80 |'].join('\n');
+  const { html } = renderMarkdown([spec, '', bench].join('\n'));
+  assert.equal(html.match(/<table class="timings">/g).length, 1);
+  const specPart = html.slice(0, html.indexOf('<table class="timings">'));
+  assert.doesNotMatch(specPart, /class="pair|class="fast"/);
+  assert.match(specPart, /<td style="text-align:right">64 \/ 24<\/td>/);
+  const cube = html.slice(html.indexOf('<td>Cube</td>'));
+  assert.match(cube, /<td class="pair" style="text-align:right">2\.00<span class="sep"> \/ <\/span><span class="fast" title="Fastest frame time in this row">0\.50<\/span><\/td>/);
+  assert.match(cube, /<td class="pair" style="text-align:right"><span class="fast" title="Fastest ready time in this row">1\.00<\/span><span class="sep"> \/ <\/span>0\.80<\/td>/);
+  // a blank line between the comment and the table still marks it; a different comment does not
+  assert.equal(renderMarkdown(['<!-- timings -->', '', '| A |', '|---|', '| 1 / 2 |'].join('\n')).html.match(/class="timings"/g).length, 1);
+  assert.doesNotMatch(renderMarkdown(['<!-- note -->', '| A |', '|---|', '| 1 / 2 |'].join('\n')).html, /class="pair/);
 });
 
 test('site links: documents become pages, other files point to the repository', () => {

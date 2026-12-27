@@ -33,6 +33,7 @@ In each row, the fastest ready time and the fastest frame time are green. A tie 
 
 ## PC build, RTX 5060 Ti, Chrome, WebGL2
 
+<!-- timings -->
 | Scene | ES3D | LOD 0 | OBJ | GLB | GLB inst. | three.js | three.js inst. |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Rotating cube | 1.35 / 0.21 | 1.50 / 0.21 | 1.78 / 0.18 | 1.25 / 0.20 | 1.45 / 0.18 | 10.8 / 0.20 | 11.2 / 0.19 |
@@ -43,6 +44,7 @@ In each row, the fastest ready time and the fastest frame time are green. A tie 
 | City | 11.8 / 0.71 | 16.6 / 1.46 | – | 19.7 / 1.49 | 18.1 / 1.48 | 72.6 / 10.1 | 23.4 / 1.14 |
 | Scanned mesh | 24.4 / 0.18 | 24.4 / 0.18 | 47.3 / 0.17 | 15.3 / 0.17 | 15.2 / 0.17 | 11.1 / 0.15 | 9.70 / 0.17 |
 
+<!-- timings -->
 | Scene | Progressive | Stored meshes | ES3D in three.js |
 |---|---:|---:|---:|
 | Rotating cube | 1.53 / 0.21 | 0.98 / 0.20 | 20.4 / 0.19 |
@@ -55,6 +57,7 @@ In each row, the fastest ready time and the fastest frame time are green. A tie 
 
 ## PC build, RTX 5060 Ti, Chrome, WebGPU
 
+<!-- timings -->
 | Scene | ES3D | LOD 0 | OBJ | GLB | GLB inst. | three.js | three.js inst. |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Rotating cube | 4.20 / 2.97 | 3.83 / 2.99 | 4.11 / 2.95 | 4.17 / 2.99 | 4.26 / 3.03 | 6.38 / 2.99 | 5.13 / 3.00 |
@@ -65,6 +68,7 @@ In each row, the fastest ready time and the fastest frame time are green. A tie 
 | City | 8.96 / 3.47 | 8.83 / 3.43 | – | 11.9 / 3.36 | 10.8 / 3.43 | 215 / 30.3 | 125 / 3.05 |
 | Scanned mesh | 18.2 / 2.97 | 18.2 / 3.00 | 42.1 / 2.97 | 9.02 / 3.00 | 8.44 / 2.99 | 8.05 / 2.98 | 9.18 / 2.99 |
 
+<!-- timings -->
 | Scene | Progressive | Stored meshes | ES3D in three.js |
 |---|---:|---:|---:|
 | Rotating cube | 3.63 / 3.00 | 3.74 / 3.00 | 38.8 / 3.00 |
@@ -77,6 +81,7 @@ In each row, the fastest ready time and the fastest frame time are green. A tie 
 
 ## Phone, Samsung Galaxy S25+, Adreno 830, Chrome, WebGL2
 
+<!-- timings -->
 | Scene | ES3D | LOD 0 | OBJ | GLB | GLB inst. | three.js | three.js inst. |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Rotating cube | 2.38 / 1.08 | 5.95 / 2.52 | 7.61 / 2.18 | 4.30 / 2.43 | 4.11 / 2.17 | 8.70 / 2.22 | 8.21 / 1.99 |
@@ -87,6 +92,7 @@ In each row, the fastest ready time and the fastest frame time are green. A tie 
 | City | 15.0 / 9.28 | 53.5 / 19.1 | – | 43.2 / 23.0 | 32.6 / 22.9 | 174 / 68.2 | 43.6 / 25.1 |
 | Scanned mesh | 37.9 / 2.51 | 32.3 / 2.76 | 64.2 / 2.67 | 27.6 / 2.54 | 25.9 / 2.91 | 13.6 / 2.83 | 17.0 / 2.92 |
 
+<!-- timings -->
 | Scene | Progressive | Stored meshes | ES3D in three.js |
 |---|---:|---:|---:|
 | Rotating cube | 2.90 / 1.64 | 3.14 / 1.90 | 12.8 / 2.13 |
@@ -99,6 +105,7 @@ In each row, the fastest ready time and the fastest frame time are green. A tie 
 
 ## Phone, Samsung Galaxy S25+, Adreno 830, Chrome, WebGPU
 
+<!-- timings -->
 | Scene | ES3D | LOD 0 | OBJ | GLB | GLB inst. | three.js | three.js inst. |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Rotating cube | 12.2 / 3.20 | 11.2 / 3.17 | 12.0 / 3.06 | 7.62 / 3.06 | 9.23 / 3.02 | 18.5 / 4.67 | 24.9 / 4.72 |
@@ -109,6 +116,7 @@ In each row, the fastest ready time and the fastest frame time are green. A tie 
 | City | 69.6 / 4.24 | 89.2 / 23.4 | – | 76.7 / 19.3 | 66.8 / 19.1 | 513 / 133 | 260 / 19.8 |
 | Scanned mesh | 90.1 / 2.83 | 68.8 / 2.98 | 122 / 2.64 | 71.6 / 2.85 | 68.7 / 2.84 | 28.9 / 4.93 | 24.7 / 4.97 |
 
+<!-- timings -->
 | Scene | Progressive | Stored meshes | ES3D in three.js |
 |---|---:|---:|---:|
 | Rotating cube | 8.11 / 3.10 | 8.93 / 2.89 | 113 / 4.25 |
@@ -121,6 +129,7 @@ In each row, the fastest ready time and the fastest frame time are green. A tie 
 
 ## Phone, Motorola moto g54 5G, PowerVR BXM-8-256, Chrome, WebGL2
 
+<!-- timings -->
 | Scene | ES3D | LOD 0 | OBJ | GLB | GLB inst. | three.js | three.js inst. |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Rotating cube | 24.7 / 4.41 | 32.4 / 4.18 | 29.4 / 4.23 | 35.4 / 4.20 | 33.5 / 4.25 | 18.5 / 4.63 | 25.9 / 4.56 |
@@ -131,6 +140,7 @@ In each row, the fastest ready time and the fastest frame time are green. A tie 
 | City | 38.8 / 11.8 | 57.5 / 29.8 | – | 64.6 / 29.6 | 63.0 / 29.7 | 300 / 55.5 | 62.1 / 41.6 |
 | Scanned mesh | 56.3 / 5.98 | 51.0 / 5.89 | 131 / 5.98 | 35.6 / 5.90 | 34.0 / 5.83 | 24.5 / 6.39 | 21.1 / 6.42 |
 
+<!-- timings -->
 | Scene | Progressive | Stored meshes | ES3D in three.js |
 |---|---:|---:|---:|
 | Rotating cube | 30.0 / 4.38 | 25.0 / 4.32 | 34.0 / 5.35 |

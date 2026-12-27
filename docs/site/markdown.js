@@ -63,6 +63,17 @@ function splitRow(line) {
 }
 
 const TIMING = /^(\d[\d,]*(?:\.\d+)?)\s*\/\s*(\d[\d,]*(?:\.\d+)?)$/;
+// A benchmark table is marked by this comment on the line before it. Only such
+// tables have their "ready / frame" cells compared; a "64 / 24" in any other
+// table (a segment count, a line count) stays plain text.
+const TIMINGS_MARK = /^\s*<!--\s*timings\s*-->\s*$/;
+
+/** True when the table starting at line i follows a `<!-- timings -->` comment (blank lines may come between). */
+function isMarkedTimings(lines, i) {
+  let j = i - 1;
+  while (j >= 0 && /^\s*$/.test(lines[j])) j--;
+  return j >= 0 && TIMINGS_MARK.test(lines[j]);
+}
 
 /** A result cell is "ready / frame". Null for a label, a skip, or anything else. */
 function timingOf(text) {
@@ -82,7 +93,7 @@ function fastest(values) {
   return best;
 }
 
-function renderTable(lines, ctx) {
+function renderTable(lines, ctx, marked) {
   const head = splitRow(lines[0]);
   const align = splitRow(lines[1]).map((c) => (c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : c.startsWith(':') ? 'left' : ''));
   const body = lines.slice(2).map((l) => {
@@ -90,7 +101,7 @@ function renderTable(lines, ctx) {
     while (cells.length < head.length) cells.push('');
     return cells.slice(0, head.length);
   });
-  const timings = body.map((cells) => cells.map(timingOf));
+  const timings = body.map((cells) => cells.map((text) => (marked ? timingOf(text) : null)));
   const bestReady = timings.map((row) => fastest(row.filter(Boolean).map((t) => t.ready)));
   const bestFrame = timings.map((row) => fastest(row.filter(Boolean).map((t) => t.frame)));
   const hasTimings = timings.some((row) => row.some(Boolean));
@@ -221,10 +232,11 @@ function blocks(lines, ctx) {
       continue;
     }
     if (isTableStart(lines, i)) {
+      const marked = isMarkedTimings(lines, i);
       const rows = [line, lines[i + 1]];
       i += 2;
       while (i < lines.length && lines[i].includes('|') && !/^\s*$/.test(lines[i])) rows.push(lines[i++]);
-      out.push(renderTable(rows, ctx));
+      out.push(renderTable(rows, ctx, marked));
       continue;
     }
     if (/^\s*>/.test(line)) {
