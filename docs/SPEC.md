@@ -103,7 +103,7 @@ VALUE     := bare-value | '"' escaped-string '"'
 
 ### 4.3 JSON (JsonML)
 
-`["es3d", {"version": "1"}, ["box", {"size": "2"}], ["title", {}, "text"]]`. An element is an array of name, attribute object (every value a string) and children. Strings are text. Comments are `["#comment", "text"]`. This form exists for tooling that prefers JSON. It is larger than the markup. Readers report errors with a line and column, as in the other syntaxes. It is an encoding of the same tree, not a reduced profile.
+`["es3d", {"version": "1"}, ["box", {"size": "2"}], ["title", {}, "text"]]`. An element is an array of name, attribute object (every value a string) and children. Strings are text. Comments are `["#comment", "text"]`. This form exists for tooling that prefers JSON. It is larger than the markup. Readers report errors with a line and column, as in the other syntaxes. A repeated key in an attribute object is an error (`E_DUPLICATE_ATTRIBUTE`). It is an encoding of the same tree, not a reduced profile.
 
 ### 4.4 Document encoding
 
@@ -204,6 +204,7 @@ Closed shapes must produce closed, outward-facing surfaces. Open or flat shapes 
 - **Subpaths and fill rules.** A path can contain several closed subpaths. `fillRule` (`nonzero`, default, or `evenodd`) decides which nested contours become holes, exactly as SVG's `fill-rule`. Surfaces are generated where the fill changes, so same-direction nested contours under `nonzero` produce internal walls only where the filled region actually changes.
 - **Open subpaths** are closed implicitly for filling (SVG behaviour); `revolve` uses open profiles as-is.
 - **Degenerate input** is reported, never repaired: subpaths without area produce `W_DEGENERATE_CONTOUR`, a fill that leaves nothing to fill `W_EMPTY_FILL`, and a self-intersecting contour `W_SELF_INTERSECTION` stating how much of the expected area the triangulation covers. Readers must not invent geometry for invalid outlines.
+- A `<polygon>` is a filled outline of the same kind. Its `points` produce the same warnings: fewer than three distinct corners, no enclosed area, and a self-intersecting triangulation.
 - `path="id"` references a `<path>` in `<defs>` instead of inline data; a shape gives either `d` or `path`.
 - 3D path data (sweep spines) uses `M L C S Q T Z` with three numbers per point; `H`, `V` and `A` are errors in 3D.
 

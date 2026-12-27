@@ -550,14 +550,14 @@ Attributes:
 | angle | Number of degrees. |
 | animValue | Three numbers (one or three for scale, one for fov). |
 | bool | `true` or `false`. |
-| color | `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb(r,g,b)`, `rgba(r,g,b,a)` or a CSS colour name; sRGB. |
+| color | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r,g,b)`, `rgba(r,g,b,a)` or a CSS colour name; sRGB. |
 | count2 | Two positive whole numbers `nx,nz`. |
 | duration | Time: `4`, `4s` or `250ms`. |
 | enum | One of the listed keywords. |
-| floats | Whitespace separated numbers (mesh data, stored as float32). |
+| floats | Numbers separated by whitespace, commas, or both (mesh data, stored as float32). |
 | id | Identifier: a letter or `_` followed by letters, digits, `_ . : -`. |
 | idlist | Comma or space separated ids. |
-| indices | Whitespace separated non-negative whole numbers. |
+| indices | Non-negative whole numbers separated by whitespace, commas, or both. |
 | int | Whole number. |
 | keyframes | Key values separated by semicolons, each with as many numbers as `from`/`to`: `0,1,0; 2,1,0; 2,3,0`. |
 | normalTexture | Image URL, or a procedural normal map: `bumps(count,strength)`, `tiles(count,strength,gap)`, `noise(scale,strength,seed)`, `waves(count,strength)`, `bricks(count,strength)`. |

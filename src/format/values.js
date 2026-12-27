@@ -198,7 +198,7 @@ export function parseColorValue(raw) {
   if (/^[a-z]+$/i.test(s)) sug = suggest(s.toLowerCase(), [...NAMED_COLORS.keys()]);
   throw new ValueError(`Invalid color ${describe(s)}.`, 0, raw.length, {
     suggestion: sug,
-    hint: 'Colors are written #rgb, #rrggbb, #rrggbbaa, rgb(r,g,b), rgba(r,g,b,a) or as a CSS color name.',
+    hint: 'Colors are written #rgb, #rgba, #rrggbb, #rrggbbaa, rgb(r,g,b), rgba(r,g,b,a) or as a CSS color name.',
   });
 }
 

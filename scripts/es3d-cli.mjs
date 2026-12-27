@@ -16,7 +16,7 @@ import zlib from 'node:zlib';
 import { parse, detectSyntax, formatDiagnostics } from '../src/format/parse.js';
 import { serialize } from '../src/format/serializer.js';
 import { compile, generateGeometry, elementDiagnostic } from '../src/pipeline.js';
-import { exportOBJ } from '../src/io/obj.js';
+import { exportOBJ, materialLibraryNames } from '../src/io/obj.js';
 import { exportSTL } from '../src/io/stl.js';
 import { exportSTEP } from '../src/io/step.js';
 import { decodedUri, exportGLB } from '../src/io/gltf.js';
@@ -35,7 +35,7 @@ Commands
   markup     convert to the markup syntax            (--min for minified)
   json       convert to the JsonML form              (--pretty for indentation)
   optimize   run the optimizer and print its report to stderr
-  expand     replace <repeat>/<scatter> with explicit elements
+  expand     replace <repeat>/<scatter> with explicit elements, keeping the input syntax
   obj        export Wavefront OBJ (+ .mtl next to -o) (--lod <0-3>)
   glb        export glTF binary                     (--lod <0-3>, --instancing, --quantize, --pack)
   stl        export STL for 3D printing, Z-up        (--lod <0-3>, --ascii)
@@ -44,7 +44,7 @@ Commands
   usd        export USD ASCII (.usda)              (--lod <0-3>, --flatten)
   scad       export an OpenSCAD program            (--lod <0-3>, --flatten)
   js         export a three.js module              (--lod <0-3>, --flatten)
-  import     convert SVG, OBJ (+MTL), STL, STEP, glTF, X3D, USDA or OpenSCAD to ES3D:
+  import     convert ES3D (.es3d, .json), SVG, OBJ (+MTL), STL, STEP, glTF, X3D, USDA or OpenSCAD to ES3D:
              SVG shapes are extruded (--size, --depth, --bevel, --flat, --no-strokes, --plate),
              STEP solids become ES3D shapes (boxes, extrusions, revolves, paths; free-form faces a mesh),
              meshes become <mesh> elements (--precision, --smooth, --up y for Y-up STL or STEP),
@@ -147,7 +147,13 @@ function readInput(file) {
     fail(`cannot read ${file}: ${e.code === 'ENOENT' ? 'no such file' : e.message}`);
   }
   const gzipped = bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-  if (gzipped) bytes = zlib.gunzipSync(bytes);
+  if (gzipped) {
+    try {
+      bytes = zlib.gunzipSync(bytes);
+    } catch (e) {
+      fail(`cannot unpack ${file}: ${e.message}`, 1);
+    }
+  }
   return { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), gzipped };
 }
 
@@ -208,17 +214,6 @@ function compiled(input) {
     process.exit(1);
   }
   return r;
-}
-
-/** Material library of an OBJ file: its mtllib, else <name>.mtl next to it. */
-function mtlFor(objPath, text, name = path.basename(objPath)) {
-  if (objPath === '-') return '';
-  const dir = path.dirname(objPath);
-  const m = /^mtllib\s+(.+)$/m.exec(text);
-  const fallback = path.join(dir, name.replace(/\.obj$/i, '') + '.mtl');
-  const candidates = [m ? path.join(dir, m[1].trim()) : null, fallback].filter(Boolean);
-  for (const c of candidates) if (fs.existsSync(c)) return fs.readFileSync(c, 'utf8');
-  return '';
 }
 
 /** External buffers of a .gltf file, read from next to it. */
@@ -450,12 +445,23 @@ function companionsOf(input, name, bytes) {
   const kind = detectKind(name, bytes);
   if (kind === 'gltf') return gltfCompanions(input, bytes);
   if (kind === 'scad') return scadCompanions(input, bytes);
-  if (kind !== 'obj') return [];
+  if (kind !== 'obj' || input === '-') return [];
   const text = new TextDecoder().decode(bytes);
-  const mtl = mtlFor(input, text, name);
-  if (!mtl) return [];
-  const lib = (/^mtllib\s+(.+?)\s*$/m.exec(text) || [])[1] || name.replace(/\.obj$/i, '.mtl');
-  return [{ name: lib.split(/[\\/]/).pop(), bytes: new TextEncoder().encode(mtl) }];
+  const names = materialLibraryNames(text);
+  const dir = path.resolve(path.dirname(input));
+  const files = [];
+  for (const library of names) {
+    const file = path.resolve(dir, library);
+    const inside = path.relative(dir, file);
+    if (inside.startsWith('..') || path.isAbsolute(inside) || !fs.existsSync(file)) continue;
+    files.push({ name: library.split(/[\\/]/).pop(), bytes: new Uint8Array(fs.readFileSync(file)) });
+  }
+  if (!files.length) {
+    const fallback = name.replace(/\.obj$/i, '') + '.mtl';
+    const file = path.join(dir, fallback);
+    if (fs.existsSync(file)) files.push({ name: fallback, bytes: new Uint8Array(fs.readFileSync(file)) });
+  }
+  return files;
 }
 
 async function importCommand(opts, bytes, gzipped = false) {

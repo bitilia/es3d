@@ -90,7 +90,7 @@ import { compile, importFiles, exportFormat } from '@es3d/es3d';
 const result = compile(source);
 if (!result.ok) console.error(result.diagnostics.map((d) => d.format()).join('\n\n'));
 
-const { text } = await importFiles([{ name: 'logo.svg', bytes }]); // SVG, OBJ, STL, STEP, glTF, X3D, USDA, OpenSCAD → ES3D
+const { text } = await importFiles([{ name: 'logo.svg', bytes }]); // SVG, OBJ, STL, STEP, glTF, X3D, USDA, OpenSCAD, ES3D (.es3d, .json) → ES3D
 const { files } = exportFormat(text, 'glb');                         // ES3D → glTF, OBJ, STL, STEP, X3D, USDA, OpenSCAD, three.js
 ```
 
@@ -111,7 +111,7 @@ Every error has a line, a column, a code and, where it can, a "did you mean" sug
 npx @es3d/es3d validate scene.es3d               # diagnostics, repeated warnings grouped; exit code 1 on errors
 npx @es3d/es3d compact scene.es3d                # convert to the compact syntax (also: markup, json, fmt, minify)
 npx @es3d/es3d glb scene.es3d -o scene.glb       # export (also: obj, stl, step, x3d, usd, scad, js)
-npx @es3d/es3d import logo.svg -o logo.es3d      # SVG, OBJ, STL, STEP, glTF, X3D, USDA or OpenSCAD to ES3D
+npx @es3d/es3d import logo.svg -o logo.es3d      # SVG, OBJ, STL, STEP, glTF, X3D, USDA, OpenSCAD or ES3D (.es3d, .json) to ES3D
 npx @es3d/es3d stats scene.es3d                  # sizes, counts and timings
 ```
 

@@ -1,11 +1,12 @@
 // Public entry point and command-line tool.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import * as es3d from '../src/index.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -55,6 +56,28 @@ test('es3d CLI: validate reports geometry errors such as a revolve that crosses 
   const ok = run(['validate', '-'], good);
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /0 errors/);
+});
+
+test('es3d CLI: validate reports a polygon that encloses no area', () => {
+  const run = (input) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'validate', '-'], { cwd: root, encoding: 'utf8', input });
+  const empty = run('<es3d version="1"><polygon points="0,0 1,0 2,0"/></es3d>');
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.match(empty.stderr, /The polygon encloses no area/);
+  assert.match(empty.stdout, /0 errors, 1 warning/);
+  const bow = run('<es3d version="1"><polygon points="0,0 1,1 0,1 1,0"/></es3d>');
+  assert.equal(bow.status, 0, bow.stderr);
+  assert.match(bow.stderr, /The polygon encloses no area/);
+  const dup = run('<es3d version="1"><polygon points="0,0 1,0 1,0"/></es3d>');
+  assert.equal(dup.status, 0, dup.stderr);
+  assert.match(dup.stderr, /fewer than three distinct points/);
+  assert.match(dup.stderr, /The polygon encloses no area/);
+  const cross = run('<es3d version="1"><polygon points="0,0 4,1 0,2 3,3 3,-1"/></es3d>');
+  assert.equal(cross.status, 0, cross.stderr);
+  assert.match(cross.stderr, /self-intersecting/);
+  const good = run('<es3d version="1"><polygon points="0,0 1,0 0,1"/></es3d>');
+  assert.equal(good.status, 0, good.stderr);
+  assert.equal(good.stderr, '');
+  assert.match(good.stdout, /0 errors, 0 warnings/);
 });
 
 test('es3d CLI: repeated warnings group in text and stay in json', () => {
@@ -148,6 +171,56 @@ test('es3d CLI: optimize and expand honour --precision', () => {
   assert.doesNotMatch(patterned.stdout, /1\.23456/);
 });
 
+test('es3d CLI: expand keeps the input syntax with and without precision', () => {
+  const inputs = {
+    xml: '<es3d version="1"><repeat count="3" step="translate(1.234,0,0)"><box/></repeat></es3d>',
+    compact: 'es3d version=1 { repeat count=3 step="translate(1.234,0,0)" { box } }',
+    json: '["es3d",{"version":"1"},["repeat",{"count":"3","step":"translate(1.234,0,0)"},["box"]]]',
+  };
+  for (const [syntax, input] of Object.entries(inputs)) {
+    for (const args of [[], ['--precision', '1']]) {
+      const r = spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'expand', '-', ...args], { cwd: root, encoding: 'utf8', input });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(es3d.detectSyntax(r.stdout), syntax);
+      const result = es3d.compile(r.stdout);
+      assert.ok(result.ok, r.stdout);
+      assert.equal(result.scene.count, 3);
+      assert.doesNotMatch(r.stdout, /repeat/);
+      if (args.length) assert.doesNotMatch(r.stdout, /1\.234/);
+      else assert.match(r.stdout, /1\.234/);
+    }
+  }
+});
+
+test('es3d CLI: expand keeps comments before and after the root with and without precision', () => {
+  const cases = [
+    {
+      syntax: 'xml',
+      input: '<!-- keep me -->\n<es3d version="1"><repeat count="2" step="translate(1.234,0,0)"><box size="1"/></repeat></es3d>\n<!-- after -->\n',
+      leading: /<!-- keep me -->/,
+      trailing: /<!-- after -->/,
+    },
+    {
+      syntax: 'compact',
+      input: '// keep me\nes3d version=1 {\n  repeat count=2 step="translate(1.234,0,0)" { box size=1 }\n}\n// after\n',
+      leading: /\/\/ keep me/,
+      trailing: /\/\/ after/,
+    },
+  ];
+  for (const { syntax, input, leading, trailing } of cases) {
+    for (const args of [[], ['--precision', '1']]) {
+      const r = spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'expand', '-', ...args], { cwd: root, encoding: 'utf8', input });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(es3d.detectSyntax(r.stdout), syntax);
+      assert.match(r.stdout, leading, `${syntax} ${args.join(' ')} leading comment`);
+      assert.match(r.stdout, trailing, `${syntax} ${args.join(' ')} trailing comment`);
+      const result = es3d.compile(r.stdout);
+      assert.ok(result.ok, r.stdout);
+      assert.equal(result.scene.count, 2);
+    }
+  }
+});
+
 test('es3d CLI: fmt keeps the JSON syntax', () => {
   const json = cli('json', 'docs/public/examples/02-primitives.es3d');
   const r = spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'fmt', '-'], { cwd: root, encoding: 'utf8', input: json.stdout });
@@ -163,4 +236,28 @@ test('es3d CLI: conversions are readable again', () => {
   assert.equal(r.scene.count, 7401);
   const stats = cli('stats', 'docs/public/examples/04-forest.es3d', '--json');
   assert.equal(JSON.parse(stats.stdout).instances, 7401);
+});
+
+test('es3d CLI: truncated gzip reports a short error without a stack trace', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-gz-'));
+  try {
+    const validPath = path.join(dir, 'box.es3d.gz');
+    const truncPath = path.join(dir, 'trunc.es3d.gz');
+    const compressed = zlib.gzipSync(Buffer.from('<es3d version="1"><box/></es3d>\n', 'utf8'));
+    fs.writeFileSync(validPath, compressed);
+    fs.writeFileSync(truncPath, compressed.subarray(0, 12));
+
+    const ok = cli('validate', validPath);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /0 errors, 0 warnings, 1 instance/);
+
+    for (const cmd of ['validate', 'import']) {
+      const bad = cli(cmd, truncPath);
+      assert.equal(bad.status, 1, `expected exit 1 for ${cmd}, got ${bad.status}`);
+      assert.match(bad.stderr, /es3d: cannot unpack /);
+      assert.doesNotMatch(bad.stderr, /\n\s+at /);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

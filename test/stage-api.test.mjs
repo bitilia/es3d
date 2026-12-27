@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
@@ -155,15 +156,13 @@ test('the package exports the placement functions', () => {
   assert.equal(typeof es3dSin(0), 'number');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.equal(pkg.exports['./stage'], './browser/es3d-stage.min.js');
-  assert.equal(pkg.version, '1.3.1');
+  assert.equal(pkg.version, '1.3.2');
 });
 
 test('the stage bundle is one file', async () => {
-  execFileSync(process.execPath, [path.join(root, 'scripts/build-stage.mjs')], { cwd: root, stdio: 'pipe' });
-  const dir = path.join(root, 'browser');
-  // browser/ also holds the full browser bundle (test/browser-bundle.test.mjs)
-  assert.ok(fs.readdirSync(dir).includes('es3d-stage.min.js'));
-  assert.deepEqual(fs.readdirSync(dir).filter((f) => !['es3d-stage.min.js', 'es3d.min.js'].includes(f)), []);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-stage-'));
+  execFileSync(process.execPath, [path.join(root, 'scripts/build-stage.mjs')], { cwd: root, stdio: 'pipe', env: { ...process.env, ES3D_STAGE_OUT: dir } });
+  assert.deepEqual(fs.readdirSync(dir), ['es3d-stage.min.js']);
   const text = fs.readFileSync(path.join(dir, 'es3d-stage.min.js'), 'utf8');
   assert.doesNotMatch(text, /from\s*["']\./);
   assert.doesNotMatch(text, /sourceMappingURL/);

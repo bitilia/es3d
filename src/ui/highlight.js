@@ -1,4 +1,4 @@
-// Lenient syntax highlighting for both ES3D syntaxes. It never throws on
+// Lenient syntax highlighting for ES3D source. It never throws on
 // invalid input: unrecognised text is emitted unstyled.
 
 import { escapeHtml } from './dom.js';
@@ -57,6 +57,25 @@ export function highlightCompact(text) {
   return out;
 }
 
+const JSON_RE = /("(?:[^"\\\r\n]|\\[^\r\n])*"?)(?:(\s*)(:))?|(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)|(\b(?:true|false|null)\b)|([{}\[\]:,])/g;
+
+function highlightJson(text) {
+  let out = '';
+  let last = 0;
+  for (const match of text.matchAll(JSON_RE)) {
+    const [token, string, spacing, colon, number, literal] = match;
+    out += escapeHtml(text.slice(last, match.index));
+    if (colon) out += span('a', string) + spacing + span('p', colon);
+    else if (string) out += span('s', string);
+    else if (number) out += span('n', number);
+    else if (literal) out += span('i', literal);
+    else out += span('p', token);
+    last = match.index + token.length;
+  }
+  return out + escapeHtml(text.slice(last));
+}
+
 export function highlight(text, syntax) {
+  if (syntax === 'json') return highlightJson(text);
   return syntax === 'compact' ? highlightCompact(text) : highlightXml(text);
 }

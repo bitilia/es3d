@@ -9,6 +9,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { importFiles, exportFormat, compile, parse, svgToES3D } from '../src/index.js';
+import { parseOBJ } from '../src/io/obj.js';
 
 const bytes = (text) => new TextEncoder().encode(text);
 const read = (name, text) => importFiles([{ name, bytes: bytes(text) }]);
@@ -106,6 +107,22 @@ test('OBJ: a continued line, and a concave face without triangles outside it', a
   }
   const s = scene.matrices[0] * scene.matrices[5];
   assert.ok(Math.abs(area * s - 4) < 1e-3, `area ${area * s}`);
+});
+
+test('OBJ: rejects non-finite coordinates and missing face attributes', () => {
+  const vertices = 'v 0 0 0\nv 1 0 0\nv 0 1 0\n';
+  const invalid = [
+    ['vertex coordinate', 'v nope 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n', /OBJ vertex.*finite number/],
+    ['texture coordinate', `${vertices}vt NaN 0\nf 1/1 2/1 3/1\n`, /OBJ texture coordinate.*finite number/],
+    ['normal coordinate', `${vertices}vn Infinity 0 1\nf 1//1 2//1 3//1\n`, /OBJ normal.*finite number/],
+    ['missing texture coordinate', `${vertices}f 1/1 2/1 3/1\n`, /OBJ face references texture coordinate 1/],
+    ['missing normal', `${vertices}vn 0 0 1\nf 1//2 2//2 3//2\n`, /OBJ face references normal 2/],
+    ['zero texture index', `${vertices}vt 0 0\nf 1/0 2/1 3/1\n`, /OBJ face references texture coordinate 0/],
+  ];
+
+  for (const [what, obj, message] of invalid) {
+    assert.throws(() => parseOBJ(obj), message, what);
+  }
 });
 
 test('export notes agree in number', () => {
@@ -238,6 +255,99 @@ test('command line: gzipped OpenSCAD import matches unpacked import', () => {
     assert.equal(plain.status, 0, plain.stderr);
     assert.equal(gz.status, 0, gz.stderr);
     assert.equal(gz.stdout, plain.stdout);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
+const quotedObj = 'mtllib "my rock.mtl"\nusemtl red\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n';
+const magentaMtl = 'newmtl red\nKd 1 0 1\n';
+
+test('OBJ import chooses the quoted material library over the first companion', async () => {
+  const { text } = await importFiles([
+    { name: 'rock.obj', bytes: bytes(quotedObj) },
+    { name: 'other.mtl', bytes: bytes('newmtl red\nKd 0 1 0\n') },
+    { name: 'my rock.mtl', bytes: bytes(magentaMtl) },
+  ]);
+  assert.match(text, /color="#ff00ff"/);
+});
+
+test('OBJ import matches quoted usemtl and newmtl names to their unquoted counterparts', async () => {
+  for (const [use, define] of [
+    ['"red paint"', 'red paint'],
+    ['red paint', "'red paint'"],
+    ["'red paint'", '"red paint"'],
+    ['red paint', 'red paint'],
+  ]) {
+    const { text } = await importFiles([
+      { name: 'rock.obj', bytes: bytes(quotedObj.replace('usemtl red', `usemtl ${use}`)) },
+      { name: 'my rock.mtl', bytes: bytes(magentaMtl.replace('newmtl red', `newmtl ${define}`)) },
+    ]);
+    assert.match(text, /color="#ff00ff"/, `usemtl ${use} with newmtl ${define}`);
+  }
+});
+
+const twoMaterials = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nusemtl red\nf 1 2 3\nusemtl blue\nf 2 4 3\n';
+const redMtl = 'newmtl red\nKd 1 0 0\n';
+const blueMtl = 'newmtl blue\nKd 0 0 1\n';
+
+test('OBJ import reads every named material library regardless of selection order', async () => {
+  const red = { name: 'a.mtl', bytes: bytes(redMtl) };
+  const blue = { name: 'b.mtl', bytes: bytes(blueMtl) };
+  for (const files of [[red, blue], [blue, red]]) {
+    const { text } = await importFiles([
+      { name: 'mesh.obj', bytes: bytes('mtllib a.mtl b.mtl\n' + twoMaterials) },
+      ...files,
+    ]);
+    assert.match(text, /color="#ff0000"/);
+    assert.match(text, /color="#0000ff"/);
+  }
+});
+
+test('OBJ import keeps available libraries and reports only missing ones', async () => {
+  const { text, warnings } = await importFiles([
+    { name: 'mesh.obj', bytes: bytes('mtllib "red paint.mtl" missing.mtl\n' + twoMaterials) },
+    { name: 'other.mtl', bytes: bytes(blueMtl) },
+    { name: 'red paint.mtl', bytes: bytes(redMtl) },
+  ]);
+  assert.match(text, /color="#ff0000"/);
+  assert.doesNotMatch(text, /color="#0000ff"/);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /missing\.mtl was not given/);
+});
+
+test('command line: OBJ import follows repeated mtllib lines and quoted filenames', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-obj-libraries-'));
+  try {
+    const file = path.join(dir, 'mesh.obj');
+    fs.writeFileSync(file, 'mtllib "red paint.mtl"\r\nmtllib b.mtl\r\n' + twoMaterials);
+    fs.writeFileSync(path.join(dir, 'red paint.mtl'), redMtl);
+    fs.writeFileSync(path.join(dir, 'b.mtl'), blueMtl);
+    const r = spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', file], {
+      cwd: path.join(import.meta.dirname, '..'),
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /color="#ff0000"/);
+    assert.match(r.stdout, /color="#0000ff"/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
+test('command line: OBJ import reads a quoted library with a different basename', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-obj-quoted-'));
+  try {
+    const file = path.join(dir, 'rock.obj');
+    fs.writeFileSync(file, quotedObj);
+    fs.writeFileSync(path.join(dir, 'my rock.mtl'), magentaMtl);
+    const r = spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'import', file], {
+      cwd: path.join(import.meta.dirname, '..'),
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /color="#ff00ff"/);
+    assert.doesNotMatch(r.stderr, /was not given/);
   } finally {
     fs.rmSync(dir, { recursive: true });
   }
