@@ -550,7 +550,7 @@ Attributes:
 | angle | Number of degrees. |
 | animValue | Three numbers (one or three for scale, one for fov). |
 | bool | `true` or `false`. |
-| color | `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb(r,g,b)`, `rgba(r,g,b,a)` or a CSS colour name; sRGB. |
+| color | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r,g,b)`, `rgba(r,g,b,a)` or a CSS colour name; sRGB. |
 | count2 | Two positive whole numbers `nx,nz`. |
 | duration | Time: `4`, `4s` or `250ms`. |
 | enum | One of the listed keywords. |

@@ -36,7 +36,7 @@ const TYPES = {
   points3: 'Point list `x,y,z x,y,z …`.',
   floats: 'Numbers separated by whitespace, commas, or both (mesh data, stored as float32).',
   indices: 'Non-negative whole numbers separated by whitespace, commas, or both.',
-  color: '`#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb(r,g,b)`, `rgba(r,g,b,a)` or a CSS colour name; sRGB.',
+  color: '`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r,g,b)`, `rgba(r,g,b,a)` or a CSS colour name; sRGB.',
   enum: 'One of the listed keywords.',
   transform: 'SVG-style list: `translate(x[,y[,z]])`, `rotate(x,y,z)`, `rotate(a,ax,ay,az)`, `rotateX(a)`, `rotateY(a)`, `rotateZ(a)`, `scale(s)`, `scale(x,y,z)`, `quat(x,y,z,w)`, `matrix(16 numbers, column-major)`; composed left to right.',
   path2d: 'SVG path data: `M L H V C S Q T A Z` (absolute and relative), in the local XY plane with y up.',
