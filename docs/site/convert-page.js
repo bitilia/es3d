@@ -4,7 +4,7 @@
 import { importFiles, exportFormat, detectKind, pickMainFile, INPUT_KINDS, OUTPUT_FORMATS } from '../../src/io/convert.js';
 import { compile, generateGeometry } from '../../src/pipeline.js';
 import { exportableInstances } from '../../src/io/external-scene.js';
-import { gzip, gunzip, isGzip } from '../../src/io/compression.js';
+import { gzip, unpackGzip, isGzip } from '../../src/io/compression.js';
 import { download } from '../../src/io/download.js';
 import { createViewer } from './viewer.js';
 import { writeHandoff, HANDOFF_LIMIT } from './handoff.js';
@@ -99,22 +99,35 @@ function options() {
 
 async function unpackedFiles(files) {
   return Promise.all(files.map(async (f) => {
+    const bytes = isGzip(f.bytes) ? await unpackGzip(f.bytes, f.name || 'file') : f.bytes;
     const name = f.name.replace(/\.svgz$/i, '.svg').replace(/\.gz$/i, '');
-    const bytes = isGzip(f.bytes) ? await gunzip(f.bytes) : f.bytes;
     return { name, bytes, file: f };
   }));
 }
 
 async function setFiles(files, origin = '') {
   if (!files.length) return;
-  const unpacked = await unpackedFiles(files);
+  const list = files.map((f) => `${f.name} (${fmtBytes(f.bytes.length)})`).join(', ');
+  let unpacked;
+  try {
+    unpacked = await unpackedFiles(files);
+  } catch (e) {
+    state.files = files;
+    state.kind = null;
+    $('#file-info').textContent = `${origin}${list}: gzip data could not be unpacked.`;
+    $('#convert').disabled = true;
+    updateOptionGroups();
+    populateFormats();
+    setStatus(e?.message || String(e), true);
+    $('#result').hidden = true;
+    return;
+  }
   const picked = pickMainFile(unpacked) || unpacked[0];
   const main = picked.file;
   const bytes = picked.bytes;
   const kind = detectKind(picked.name, bytes);
   state.files = files;
   state.kind = kind;
-  const list = files.map((f) => `${f.name} (${fmtBytes(f.bytes.length)})`).join(', ');
   $('#file-info').textContent = kind ? `${origin}${list}: ${INPUT_KINDS[kind]}.` : `${origin}${list}: not a file type the converter knows.`;
   $('#convert').disabled = !kind;
   updateOptionGroups();
