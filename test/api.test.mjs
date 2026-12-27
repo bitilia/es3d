@@ -57,6 +57,28 @@ test('es3d CLI: validate reports geometry errors such as a revolve that crosses 
   assert.match(ok.stdout, /0 errors/);
 });
 
+test('es3d CLI: validate reports a polygon that encloses no area', () => {
+  const run = (input) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', 'validate', '-'], { cwd: root, encoding: 'utf8', input });
+  const empty = run('<es3d version="1"><polygon points="0,0 1,0 2,0"/></es3d>');
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.match(empty.stderr, /The polygon encloses no area/);
+  assert.match(empty.stdout, /0 errors, 1 warning/);
+  const bow = run('<es3d version="1"><polygon points="0,0 1,1 0,1 1,0"/></es3d>');
+  assert.equal(bow.status, 0, bow.stderr);
+  assert.match(bow.stderr, /The polygon encloses no area/);
+  const dup = run('<es3d version="1"><polygon points="0,0 1,0 1,0"/></es3d>');
+  assert.equal(dup.status, 0, dup.stderr);
+  assert.match(dup.stderr, /fewer than three distinct points/);
+  assert.match(dup.stderr, /The polygon encloses no area/);
+  const cross = run('<es3d version="1"><polygon points="0,0 4,1 0,2 3,3 3,-1"/></es3d>');
+  assert.equal(cross.status, 0, cross.stderr);
+  assert.match(cross.stderr, /self-intersecting/);
+  const good = run('<es3d version="1"><polygon points="0,0 1,0 0,1"/></es3d>');
+  assert.equal(good.status, 0, good.stderr);
+  assert.equal(good.stderr, '');
+  assert.match(good.stdout, /0 errors, 0 warnings/);
+});
+
 test('es3d CLI: repeated warnings group in text and stay in json', () => {
   const src = `<es3d version="1.1">${'<polygon points="0,0 1,0 0,1"><x-anchors nodes="a b c"/></polygon>'.repeat(4)}</es3d>`;
   const run = (args) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', ...args], { cwd: root, encoding: 'utf8', input: src });

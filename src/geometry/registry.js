@@ -173,6 +173,35 @@ function regionsFor(src, lod, quality, report) {
   return shape;
 }
 
+/** Distinct corners of a closed polygon, matching path flattening: consecutive duplicates and a repeated first point are dropped. */
+function polygonDistinctCount(pts) {
+  const n = pts.length / 2;
+  let distinct = 0;
+  let px = 0, py = 0;
+  for (let i = 0; i < n; i++) {
+    const x = pts[i * 2], y = pts[i * 2 + 1];
+    if (distinct && Math.abs(px - x) < 1e-12 && Math.abs(py - y) < 1e-12) continue;
+    distinct++;
+    px = x;
+    py = y;
+  }
+  if (distinct > 1 && Math.abs(px - pts[0]) < 1e-9 && Math.abs(py - pts[1]) < 1e-9) distinct--;
+  return distinct;
+}
+
+function regionsForPolygon(pts, report) {
+  const contour = {
+    points: Float64Array.from(pts),
+    smooth: new Uint8Array(pts.length / 2),
+    closed: true,
+    degenerate: polygonDistinctCount(pts) < 3,
+  };
+  if (contour.degenerate && report) report('warning', 'W_DEGENERATE_CONTOUR', 'A polygon has fewer than three distinct points and encloses no area.');
+  const shape = buildRegions([contour], 'nonzero');
+  if (!shape.regions.length && report) report('warning', 'W_EMPTY_FILL', 'The polygon encloses no area; nothing is filled.');
+  return shape;
+}
+
 // --- primitives --------------------------------------------------------------
 
 registerGeometry('box', (el) => {
@@ -449,7 +478,6 @@ registerGeometry('polyline', (el) => {
 
 registerGeometry('polygon', (el) => {
   const pts = el.values.points;
-  const contour = { points: Float64Array.from(pts), smooth: new Uint8Array(pts.length / 2), closed: true };
   return {
     key: `polygon:${hashString(rawOf(el, 'points'))}`,
     unit: null,
@@ -458,7 +486,7 @@ registerGeometry('polygon', (el) => {
     doubleSided: true,
     bounds: pointsBounds(pts, 2),
     lodDeviation: [0],
-    generate: (lod, q, report) => flatMesh(buildRegions([contour], 'nonzero').regions, report),
+    generate: (lod, q, report) => flatMesh(regionsForPolygon(pts, report).regions, report),
   };
 });
 
