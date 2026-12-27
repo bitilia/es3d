@@ -107,7 +107,7 @@ VALUE     := bare-value | '"' escaped-string '"'
 
 ### 4.4 Document encoding
 
-A document is UTF-8 text in one of the three syntaxes above. Gzip (`.es3d.gz`) is ordinary HTTP compression of that text. Meshes that have no procedural description stay inline as `<mesh>` (section 10). The format does not reference glTF, OBJ or any other container for its geometry.
+A document is UTF-8 text in one of the three syntaxes above. A leading UTF-8 byte order mark (`U+FEFF`) is ignored and is not part of the first significant character. Gzip (`.es3d.gz`) is ordinary HTTP compression of that text. Meshes that have no procedural description stay inline as `<mesh>` (section 10). The format does not reference glTF, OBJ or any other container for its geometry.
 
 ### 4.5 Attribute aliases
 
