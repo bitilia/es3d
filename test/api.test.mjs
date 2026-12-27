@@ -1,11 +1,12 @@
 // Public entry point and command-line tool.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import * as es3d from '../src/index.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -213,4 +214,28 @@ test('es3d CLI: conversions are readable again', () => {
   assert.equal(r.scene.count, 7401);
   const stats = cli('stats', 'docs/public/examples/04-forest.es3d', '--json');
   assert.equal(JSON.parse(stats.stdout).instances, 7401);
+});
+
+test('es3d CLI: truncated gzip reports a short error without a stack trace', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-gz-'));
+  try {
+    const validPath = path.join(dir, 'box.es3d.gz');
+    const truncPath = path.join(dir, 'trunc.es3d.gz');
+    const compressed = zlib.gzipSync(Buffer.from('<es3d version="1"><box/></es3d>\n', 'utf8'));
+    fs.writeFileSync(validPath, compressed);
+    fs.writeFileSync(truncPath, compressed.subarray(0, 12));
+
+    const ok = cli('validate', validPath);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /0 errors, 0 warnings, 1 instance/);
+
+    for (const cmd of ['validate', 'import']) {
+      const bad = cli(cmd, truncPath);
+      assert.equal(bad.status, 1, `expected exit 1 for ${cmd}, got ${bad.status}`);
+      assert.match(bad.stderr, /es3d: cannot unpack /);
+      assert.doesNotMatch(bad.stderr, /\n\s+at /);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -147,7 +147,13 @@ function readInput(file) {
     fail(`cannot read ${file}: ${e.code === 'ENOENT' ? 'no such file' : e.message}`);
   }
   const gzipped = bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-  if (gzipped) bytes = zlib.gunzipSync(bytes);
+  if (gzipped) {
+    try {
+      bytes = zlib.gunzipSync(bytes);
+    } catch (e) {
+      fail(`cannot unpack ${file}: ${e.message}`, 1);
+    }
+  }
   return { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), gzipped };
 }
 
