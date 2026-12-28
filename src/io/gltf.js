@@ -388,6 +388,13 @@ function makeAccessor(json, buffers) {
     let arr = a.bufferView === undefined ? new Ctor(comps * a.count) : readElements(json, buffers, a, comps, a.count, what);
     if (a.sparse) arr = applySparse(json, buffers, a, arr, comps, what);
     if (asFloat && !(arr instanceof Float32Array)) arr = toFloats(arr, a);
+    // Float accessors can contain NaN or Infinity even in a well-formed buffer.
+    // Check after sparse replacements and normalization, before geometry or TRS uses them.
+    if (asFloat) {
+      for (let k = 0; k < arr.length; k++) {
+        if (!Number.isFinite(arr[k])) throw new Error(`${what} contains a non-finite value at component ${k}.`);
+      }
+    }
     cache.set(key, arr);
     return arr;
   };
@@ -490,7 +497,14 @@ function composeTRS(out, tx, ty, tz, qx, qy, qz, qw, sx, sy, sz) {
 }
 
 /** Local matrix of a node (matrix or TRS), written into out. */
-function nodeLocal(node, out) {
+function nodeLocal(node, out, index) {
+  for (const [field, length] of [['matrix', 16], ['translation', 3], ['rotation', 4], ['scale', 3]]) {
+    const values = node[field];
+    if (values === undefined) continue;
+    if (!Array.isArray(values) || values.length !== length || !values.every(Number.isFinite)) {
+      throw new Error(`glTF node ${index} ${field} must contain ${length} finite numbers.`);
+    }
+  }
   if (node.matrix) {
     for (let k = 0; k < 16; k++) out[k] = node.matrix[k];
     return out;
@@ -624,7 +638,7 @@ function sceneFromGltf({ json, accessor }) {
   const inst = mat4.createF64();
   const visit = (ni, parent, depth) => {
     const node = json.nodes[ni];
-    const world = mat4.multiply(worlds[depth] || (worlds[depth] = mat4.createF64()), parent, nodeLocal(node, local));
+    const world = mat4.multiply(worlds[depth] || (worlds[depth] = mat4.createF64()), parent, nodeLocal(node, local, ni));
     if (node.mesh !== undefined) {
       const parts = partsOf(node.mesh);
       const ext = node.extensions && node.extensions.EXT_mesh_gpu_instancing;
