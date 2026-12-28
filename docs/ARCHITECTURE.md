@@ -122,6 +122,8 @@ The public site lives in `docs/`. Each page is a folder with `index.html` (`conv
 | `npm run es3d -- …` | `scripts/es3d-cli.mjs`: validate, fmt, minify, compact, markup, json (syntax conversions), optimize, expand, export (obj OBJ, glb glTF, stl STL, step STEP, x3d X3D, usd USD, scad OpenSCAD, js three.js), import (ES3D, SVG, OBJ, STL, STEP, glTF, X3D, USDA, OpenSCAD), stats |
 | `npm run docs:reference` | regenerates `docs/REFERENCE.md` from the schema |
 | `npm run samples` | `scripts/make-samples.mjs`: the converter's sample files in `docs/public/samples/` |
+| `npm run dragon` | `scripts/make-dragon.mjs`: writes `docs/demo/dragon/scene/dragon.es3d`, the dragon that unfurls as its page scrolls; run `npm run sizes` after |
+| `npm run parcel` | `scripts/make-parcel.mjs`: converts the Parcel demo's STEP parts into `docs/demo/parcel/models/parcel.es3d`; `--check` fails when it is out of date (CI) |
 | `npm run thumbnails` | `scripts/make-thumbnails.mjs`: renders the example gallery pictures `docs/public/thumbs/*.jpg` with Playwright |
 | `npm run screenshots` | `scripts/make-screenshots.mjs`: the README and docs pictures `docs/images/*.jpg` (Studio and the demo sites, fixed size and pixel ratio, WebGL2 on SwiftShader) |
 | `npm run releases` | `scripts/fetch-releases.mjs`: the published GitHub releases and their notes into `docs/site/releases.json`, for the release history page; keeps the file as it is when GitHub cannot be reached |
