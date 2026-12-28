@@ -122,6 +122,19 @@ Shape {
   assert.match(missing.text, /size="2 2 2"/);
 });
 
+test('X3D: a string field may spell NaN or Infinity', () => {
+  const classic = importX3D('#X3D V4.0 utf8\nWorldInfo { title "NaN" info [ "Infinity" ] }\nShape { geometry Box { } }\n');
+  assert.match(classic.text, /<box size="2 2 2"\/>/);
+  const family = importX3D('#X3D V4.0 utf8\nShape { appearance Appearance { fontStyle FontStyle { family "NaN" } } geometry Box { } }\n');
+  assert.match(family.text, /<box size="2 2 2"\/>/);
+  const xmlTitle = importX3D('<X3D><Scene><WorldInfo title="NaN" info="Infinity"/><Shape><Box/></Shape></Scene></X3D>');
+  assert.match(xmlTitle.text, /<box size="2 2 2"\/>/);
+  const xmlFamily = importX3D('<X3D><Scene><Shape><Appearance><FontStyle family="NaN"/></Appearance><Box/></Shape></Scene></X3D>');
+  assert.match(xmlFamily.text, /<box size="2 2 2"\/>/);
+  assert.throws(() => importX3D('#X3D V4.0 utf8\nShape { geometry Sphere { radius NaN } }\n'), /X3D radius must be a finite number/);
+  assert.throws(() => importX3D('<X3D><Scene><Shape><Sphere radius="Infinity"/></Shape></Scene></X3D>'), /X3D radius must be a finite number/);
+});
+
 test('OBJ: a continued line, and a concave face without triangles outside it', async () => {
   const square = await read('a.obj', 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 \\\n 3\n');
   assert.ok(compile(square.text).ok);

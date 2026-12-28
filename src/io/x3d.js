@@ -714,7 +714,7 @@ function parseNode(tokens, i, defs) {
     }
     const value = parseValue(tokens, i, defs);
     fields[key] = value.v;
-    checkFiniteField(fields[key], key);
+    if (NUMBER_FIELD.has(key)) checkFiniteField(fields[key], key);
     i = value.i;
   }
   if (tokens[i] && tokens[i].t === '}') i++;
@@ -767,6 +767,15 @@ const VEC = {
   baseColor: 3, emissiveColor: 3, diffuseColor: 3, color: 3,
   location: 3, direction: 3, position: 3,
 };
+
+/** Fields whose values are numbers. A string field may spell NaN or Infinity. */
+const NUMBER_FIELD = new Set([
+  ...Object.keys(VEC),
+  'radius', 'height', 'bottomRadius', 'topRadius',
+  'creaseAngle', 'metallic', 'roughness', 'transparency', 'shininess', 'ambientIntensity',
+  'intensity', 'cutOffAngle', 'beamWidth', 'orientation', 'fieldOfView',
+  'coordIndex', 'crossSection', 'spine', 'specularColor',
+]);
 
 /** NaN and Infinity are words in Classic X3D; a written number can also overflow. */
 const NONFINITE_WORD = /^[+-]?(?:NaN|Infinity)$/;
@@ -1223,7 +1232,7 @@ function xmlValue(raw, key) {
   if (/^(true|false)$/i.test(text)) return text.toUpperCase();
   const words = text.split(/[\s,]+/).filter(Boolean);
   const list = words.map(Number);
-  if (words.length && words.every(numericWord)) {
+  if (NUMBER_FIELD.has(key) && words.length && words.every(numericWord)) {
     for (let i = 0; i < list.length; i++) {
       if (!Number.isFinite(list[i])) refuseNonFinite(words[i], key);
     }
