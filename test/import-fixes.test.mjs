@@ -1,4 +1,4 @@
-// Files that used to be read wrongly: OpenSCAD, SVG, X3D, OBJ and glTF
+// Files that used to be read wrongly: OpenSCAD, SVG, X3D, OBJ, USD and glTF
 // input, the retired <v3d> root, and the notes of the exporters.
 
 import test from 'node:test';
@@ -10,6 +10,7 @@ import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { importFiles, exportFormat, compile, parse, svgToES3D } from '../src/index.js';
 import { parseOBJ } from '../src/io/obj.js';
+import { importUSD } from '../src/io/usd.js';
 
 const bytes = (text) => new TextEncoder().encode(text);
 const read = (name, text) => importFiles([{ name, bytes: bytes(text) }]);
@@ -470,6 +471,29 @@ test('OpenSCAD: an included file name may hold spaces and dashes', async () => {
 test('USD: a stage without metersPerUnit is in centimetres', async () => {
   const { text } = await read('a.usda', '#usda 1.0\ndef Sphere "S" {\n    double radius = 3\n}\n');
   assert.match(text, /unit="cm"/);
+});
+
+test('USD: a mesh point or index that is not a finite number is refused', () => {
+  const mesh = (points, indices = '1, 2, 3') => `#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+def Mesh "m" {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [${indices}]
+    point3f[] points = [${points}]
+}
+`;
+  const good = '(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)';
+  for (const bad of ['nan', 'inf', 'NaN', 'Infinity']) {
+    assert.throws(() => importUSD(mesh(`(${bad}, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)`)), /USD mesh "m" has a point that is not a finite number/, bad);
+    assert.throws(() => importUSD(mesh(good, `0, ${bad}, 2`)), /USD mesh "m" has a faceVertexIndices value that is not a finite whole number/, bad);
+  }
+  assert.throws(() => importUSD(mesh(good, '0, 1.5, 2')), /USD mesh "m" has a faceVertexIndices value that is not a finite whole number/);
+  const ok = importUSD(mesh(good));
+  assert.match(ok.text, /positions="0 0 0 1 0 0 0 1 0 0 0 1"/);
+  assert.match(ok.text, /indices="1 2 3"/);
 });
 
 test('X3D and USD: a shape with few sides keeps them', async () => {
