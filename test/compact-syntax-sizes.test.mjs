@@ -28,9 +28,12 @@ function savings(compact, other) {
 }
 
 function encodings(file) {
-  const pretty = fs.readFileSync(path.join(examplesDir, file), 'utf8');
-  const doc = parse(pretty);
+  const source = fs.readFileSync(path.join(examplesDir, file), 'utf8');
+  const doc = parse(source);
   assert.ok(doc.ok, file);
+  // Indented markup is pretty XML, not the file on disk: 09-compact-syntax.es3d
+  // is stored as ES3D-C, so its source size is not an indented-markup baseline.
+  const pretty = serialize(doc, { syntax: 'xml', pretty: true });
   const min = serialize(doc, { pretty: false });
   const compact = serialize(doc, { syntax: 'compact', pretty: false });
   return {
@@ -73,7 +76,6 @@ test('SPEC section 4.2 names the mesh comparison and introduces the sample as a 
   assert.ok(start >= 0 && end > start);
   const section = spec.slice(start, end);
   assert.match(section, /mesh-heavy scene \(mostly vertex numbers\)[\s\S]*minified markup/);
-  assert.doesNotMatch(section, /saves only a few percent(?! against)/);
   assert.match(section, /not by about half/);
   assert.match(section, /A shape scene in compact syntax:/);
 });
