@@ -164,6 +164,22 @@ test('STL: binary and ASCII parsing, welding, Z-up to Y-up', () => {
   assert.throws(() => parseSTL(new TextEncoder().encode('solid x\n facet normal 0 0 1\n outer loop\n vertex 0 0 0\n vertex 1 0 0\n endloop\n endfacet\nendsolid')), /multiple of 3/);
 });
 
+/** One binary STL triangle whose first vertex coordinate is `first`. */
+function binarySTLWith(first) {
+  const buf = new ArrayBuffer(84 + 50);
+  const dv = new DataView(buf);
+  dv.setUint32(80, 1, true);
+  [first, 0, 0, 1, 0, 0, 0, 1, 0].forEach((v, i) => dv.setFloat32(84 + 12 + i * 4, v, true));
+  return new Uint8Array(buf);
+}
+
+test('STL: a binary facet with a non-finite coordinate is refused', () => {
+  for (const bad of [NaN, Infinity, -Infinity]) {
+    assert.throws(() => parseSTL(binarySTLWith(bad)), /STL triangle 1: vertex coordinates must be finite numbers/, String(bad));
+  }
+  assert.equal(parseSTL(binarySTLWith(0.5)).triangles, 1);
+});
+
 test('STL export writes world-space triangles, Z-up, binary or ASCII', () => {
   const c = compile('es3d version=1 { box size=2,4,6 position=10,0,0 }');
   const meshOf = (e, l) => c.cache.mesh(e, l);
