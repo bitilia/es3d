@@ -133,6 +133,24 @@ test('es3d CLI: bad option values fail instead of being ignored', () => {
   assert.match(one.stdout, /, 1 instance$/m);
 });
 
+test('es3d CLI: OBJ export needs -o, so it never names a .mtl it did not write', () => {
+  const ex = 'docs/public/examples/02-primitives.es3d';
+  const noOut = cli('obj', ex);
+  assert.equal(noOut.status, 2);
+  assert.match(noOut.stderr, /OBJ export needs -o/);
+  assert.equal(noOut.stdout, '');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-obj-'));
+  try {
+    const out = path.join(tmp, 'prims.obj');
+    const r = cli('obj', ex, '-o', out);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(fs.readFileSync(out, 'utf8'), /^mtllib prims\.mtl$/m);
+    assert.ok(fs.existsSync(path.join(tmp, 'prims.mtl')));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('es3d CLI: optimize and expand honour --precision', () => {
   const run = (args, input) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', ...args], { cwd: root, encoding: 'utf8', input });
   const box = '<es3d version="1"><box position="0.12345,0,0"/></es3d>\n';

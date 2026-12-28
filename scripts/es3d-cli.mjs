@@ -36,7 +36,7 @@ Commands
   json       convert to the JsonML form              (--pretty for indentation)
   optimize   run the optimizer and print its report to stderr
   expand     replace <repeat>/<scatter> with explicit elements, keeping the input syntax
-  obj        export Wavefront OBJ (+ .mtl next to -o) (--lod <0-3>)
+  obj        export Wavefront OBJ, -o required (+ .mtl next to it) (--lod <0-3>)
   glb        export glTF binary                     (--lod <0-3>, --instancing, --quantize, --pack)
   stl        export STL for 3D printing, Z-up        (--lod <0-3>, --ascii)
   step       export tessellated STEP (AP242), Z-up  (--lod <0-3>)
@@ -338,10 +338,10 @@ function optimizeCommand(opts, text) {
 }
 
 function objCommand(opts, text) {
+  if (!opts.out) fail('OBJ export needs -o <file> (the .mtl material library is written next to it)');
   const r = compiled(text);
   const o = exportOBJ(r.scene, meshReader(r), { lod: opts.lod, name: outName(opts, /\.obj$/i, 'scene') });
   write(opts, o.obj);
-  if (!opts.out) return;
   const mtl = opts.out.replace(/\.obj$/i, '') + '.mtl';
   fs.writeFileSync(mtl, o.mtl);
   process.stderr.write(`wrote ${mtl}\n${o.vertices.toLocaleString('en-US')} vertices, ${o.triangles.toLocaleString('en-US')} triangles\n`);
