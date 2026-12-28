@@ -367,3 +367,13 @@ test('release history: newest first, version and npm links, the latest marked, h
   for (let i = 1; i < list.length; i++) assert.ok(list[i - 1].published >= list[i].published);
   assert.match(expandPage('<!--#releases -->'), /class="releases"/);
 });
+
+test('file converter Browse control is a keyboard-reachable button wired to the file input', () => {
+  const docs = path.join(import.meta.dirname, '..', 'docs');
+  const html = fs.readFileSync(path.join(docs, 'convert/index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(docs, 'site/convert-page.js'), 'utf8');
+  assert.match(html, /<button\s+type="button"\s+class="button"\s+id="browse">Browse&hellip;<\/button>/);
+  assert.doesNotMatch(html, /<label[^>]*for="file"/);
+  assert.match(html, /<input\s+type="file"\s+id="file"[\s>]/);
+  assert.match(js, /\$\('#browse'\)\.addEventListener\('click',\s*\(\)\s*=>\s*\$\('#file'\)\.click\(\)\)/);
+});
