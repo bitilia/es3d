@@ -32,7 +32,13 @@ export function parseSTL(bytes) {
     const positions = new Float32Array(n * 9);
     for (let t = 0; t < n; t++) {
       const o = 84 + t * 50 + 12; // skip the face normal
-      for (let k = 0; k < 9; k++) positions[t * 9 + k] = dv.getFloat32(o + k * 4, true);
+      for (let k = 0; k < 9; k++) {
+        const value = dv.getFloat32(o + k * 4, true);
+        if (!Number.isFinite(value)) {
+          throw new Error(`STL triangle ${t + 1}: vertex coordinates must be finite numbers (found ${value}).`);
+        }
+        positions[t * 9 + k] = value;
+      }
     }
     const header = new TextDecoder().decode(bytes.subarray(0, 80)).replace(/\0[\s\S]*$/, '').trim();
     return { positions, triangles: n, name: header.replace(/^solid\s*/i, ''), format: 'binary' };
