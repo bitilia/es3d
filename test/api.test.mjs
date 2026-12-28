@@ -95,6 +95,29 @@ test('es3d CLI: repeated warnings group in text and stay in json', () => {
   assert.equal(body.diagnostics.filter((d) => d.code === 'W_EXTENSION').length, 4);
 });
 
+test('es3d CLI: OBJ export needs -o and writes the .mtl beside it', () => {
+  const ex = 'docs/public/examples/01-rotating-cube.es3d';
+  const stdout = cli('obj', ex);
+  assert.equal(stdout.status, 2, stdout.stderr);
+  assert.match(stdout.stderr, /OBJ needs -o/);
+  assert.doesNotMatch(stdout.stdout, /mtllib/);
+  const help = cli('--help').stdout;
+  assert.match(help, /obj\s+export Wavefront OBJ and \.mtl; needs -o/);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'es3d-cli-obj-'));
+  try {
+    const obj = path.join(tmp, 'cube.obj');
+    const r = cli('obj', ex, '-o', obj);
+    assert.equal(r.status, 0, r.stderr);
+    const text = fs.readFileSync(obj, 'utf8');
+    assert.match(text, /^# ES3D export: cube\nmtllib cube\.mtl\n/);
+    const mtl = path.join(tmp, 'cube.mtl');
+    assert.ok(fs.existsSync(mtl), 'cube.mtl');
+    assert.match(fs.readFileSync(mtl, 'utf8'), /newmtl /);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('es3d CLI: every documented export command runs, and glb honours its options', () => {
   const ex = 'docs/public/examples/02-primitives.es3d';
   for (const cmd of ['x3d', 'usd', 'scad', 'js']) {
