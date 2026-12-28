@@ -23,6 +23,7 @@ export class Editor {
       autocapitalize: 'off',
       autocomplete: 'off',
       'aria-label': 'ES3D source',
+      'aria-describedby': 'editor-keyboard-help',
     });
     this.input.setAttribute('autocorrect', 'off');
     this.body = h('div', { class: 'ed-body' }, this.hl, this.diag, this.input);
@@ -30,6 +31,7 @@ export class Editor {
     container.append(this.root);
     this.pending = 0;
     this.lineCount = 0;
+    this.tabNavigation = false;
 
     this.input.addEventListener('input', () => {
       this.scheduleRender();
@@ -37,6 +39,7 @@ export class Editor {
     });
     this.input.addEventListener('scroll', () => this.syncScroll());
     this.input.addEventListener('keydown', (e) => this.keydown(e));
+    this.input.addEventListener('blur', () => { this.tabNavigation = false; });
     const cursor = () => {
       if (this.onCursor) this.onCursor(this.input.selectionStart);
     };
@@ -197,7 +200,11 @@ export class Editor {
 
   keydown(e) {
     const ta = this.input;
-    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === 'Escape') {
+      this.tabNavigation = true;
+      return;
+    }
+    if (e.key === 'Tab' && !this.tabNavigation && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       const s = ta.selectionStart, en = ta.selectionEnd;
       if (s === en) {
