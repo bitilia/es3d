@@ -10,6 +10,7 @@ import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { importFiles, exportFormat, compile, parse, svgToES3D } from '../src/index.js';
 import { parseOBJ } from '../src/io/obj.js';
+import { importX3D } from '../src/io/x3d.js';
 import { importUSD } from '../src/io/usd.js';
 
 const bytes = (text) => new TextEncoder().encode(text);
@@ -120,6 +121,47 @@ test('X3D: the camera looks where the viewpoint is turned', async () => {
   const [camera] = compile(text).scene.cameras;
   const along = camera.target[0] - camera.position[0];
   assert.ok(along < 0 && Math.abs(camera.target[2] - camera.position[2]) < 1e-3 * Math.abs(along), text);
+});
+
+test('X3D: a field that is not a finite number is refused', () => {
+  const classicFace = (bad) => `#X3D V4.0 utf8
+Shape {
+  geometry IndexedFaceSet {
+    coord Coordinate { point [ ${bad} 0 0, 1 0 0, 0 1 0, 0 0 1 ] }
+    coordIndex [ 1 2 3 -1 ]
+  }
+}
+`;
+  const xmlFace = (bad) => `<X3D><Scene><Shape>
+<IndexedFaceSet coordIndex="0 1 2 -1">
+<Coordinate point="${bad} 0 0 1 0 0 0 1 0"/>
+</IndexedFaceSet>
+</Shape></Scene></X3D>`;
+  for (const bad of ['NaN', 'Infinity']) {
+    assert.throws(() => importX3D(classicFace(bad)), /X3D point must be a finite number/, bad);
+    assert.throws(() => importX3D(`#X3D V4.0 utf8\nShape { geometry Box { size 3 ${bad} 1 } }\n`), /X3D size must be a finite number/, bad);
+    assert.throws(() => importX3D(`#X3D V4.0 utf8\nShape { geometry Box { size ${bad} 1 1 } }\n`), /X3D size must be a finite number/, bad);
+    assert.throws(() => importX3D(xmlFace(bad)), /X3D point must be a finite number/, bad);
+  }
+  const ok = importX3D(classicFace('9'));
+  assert.match(ok.text, /positions="9 0 0 1 0 0 0 1 0 0 0 1"/);
+  const box = importX3D('#X3D V4.0 utf8\nShape { geometry Box { size 2 3 4 } }\n');
+  assert.match(box.text, /size="2 3 4"/);
+  const missing = importX3D('#X3D V4.0 utf8\nShape { geometry Box { } }\n');
+  assert.match(missing.text, /size="2 2 2"/);
+});
+
+test('X3D: a string field may spell NaN or Infinity', () => {
+  const classic = importX3D('#X3D V4.0 utf8\nWorldInfo { title "NaN" info [ "Infinity" ] }\nShape { geometry Box { } }\n');
+  assert.match(classic.text, /<box size="2 2 2"\/>/);
+  const family = importX3D('#X3D V4.0 utf8\nShape { appearance Appearance { fontStyle FontStyle { family "NaN" } } geometry Box { } }\n');
+  assert.match(family.text, /<box size="2 2 2"\/>/);
+  const xmlTitle = importX3D('<X3D><Scene><WorldInfo title="NaN" info="Infinity"/><Shape><Box/></Shape></Scene></X3D>');
+  assert.match(xmlTitle.text, /<box size="2 2 2"\/>/);
+  const xmlFamily = importX3D('<X3D><Scene><Shape><Appearance><FontStyle family="NaN"/></Appearance><Box/></Shape></Scene></X3D>');
+  assert.match(xmlFamily.text, /<box size="2 2 2"\/>/);
+  assert.throws(() => importX3D('#X3D V4.0 utf8\nShape { geometry Sphere { radius NaN } }\n'), /X3D radius must be a finite number/);
+  assert.throws(() => importX3D('<X3D><Scene><Shape><Sphere radius="Infinity"/></Shape></Scene></X3D>'), /X3D radius must be a finite number/);
 });
 
 test('OBJ: a continued line, and a concave face without triangles outside it', async () => {

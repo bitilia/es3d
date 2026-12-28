@@ -639,7 +639,9 @@ function numericList(text, i) {
     if (text.charCodeAt(at) === 93) return v.length ? { v, end: at + 1 } : null;
     const end = numberEnd(text, at);
     if (end === at || end >= text.length || !endsWord(text, end)) return null;
-    v.push(decimal(text, at, end));
+    const value = decimal(text, at, end);
+    if (!Number.isFinite(value)) throw new Error(`X3D number must be a finite number (found ${text.slice(at, end)}).`);
+    v.push(value);
     at = end;
   }
 }
@@ -664,7 +666,11 @@ function tokenize(text) {
     else {
       let end = i + 1;
       while (end < text.length && !endsWord(text, end)) end++;
-      out.push(numberEnd(text, i) === end ? { t: 'num', v: decimal(text, i, end) } : { t: 'word', v: text.slice(i, end) });
+      if (numberEnd(text, i) === end) {
+        const value = decimal(text, i, end);
+        if (!Number.isFinite(value)) throw new Error(`X3D number must be a finite number (found ${text.slice(i, end)}).`);
+        out.push({ t: 'num', v: value });
+      } else out.push({ t: 'word', v: text.slice(i, end) });
       i = end;
     }
   }
@@ -699,14 +705,16 @@ function parseNode(tokens, i, defs) {
   while (i < tokens.length && tokens[i].t !== '}') {
     if (tokens[i].t !== 'word') { i++; continue; }
     const key = tokens[i++].v;
-    if (VEC[key] && tokens[i] && tokens[i].t === 'num') {
-      const got = takeNumbers(tokens, i, VEC[key] || undefined);
+    if (VEC[key] && tokens[i] && (tokens[i].t === 'num' || nonFiniteWord(tokens[i]))) {
+      if (nonFiniteWord(tokens[i])) refuseNonFinite(tokens[i].v, key);
+      const got = takeNumbers(tokens, i, VEC[key] || undefined, key);
       fields[key] = VEC[key] === 1 ? got.list[0] : got.list;
       i = got.i;
       continue;
     }
     const value = parseValue(tokens, i, defs);
     fields[key] = value.v;
+    if (NUMBER_FIELD.has(key)) checkFiniteField(fields[key], key);
     i = value.i;
   }
   if (tokens[i] && tokens[i].t === '}') i++;
@@ -760,17 +768,76 @@ const VEC = {
   location: 3, direction: 3, position: 3,
 };
 
-function takeNumbers(tokens, i, count) {
+/** Fields whose values are numbers. A string field may spell NaN or Infinity. */
+const NUMBER_FIELD = new Set([
+  ...Object.keys(VEC),
+  'radius', 'height', 'bottomRadius', 'topRadius',
+  'creaseAngle', 'metallic', 'roughness', 'transparency', 'shininess', 'ambientIntensity',
+  'intensity', 'cutOffAngle', 'beamWidth', 'orientation', 'fieldOfView',
+  'coordIndex', 'crossSection', 'spine', 'specularColor',
+]);
+
+/** NaN and Infinity are words in Classic X3D; a written number can also overflow. */
+const NONFINITE_WORD = /^[+-]?(?:NaN|Infinity)$/;
+
+function nonFiniteWord(tok) {
+  return tok && tok.t === 'word' && NONFINITE_WORD.test(tok.v);
+}
+
+function refuseNonFinite(value, field) {
+  throw new Error(`X3D ${field} must be a finite number (found ${value}).`);
+}
+
+function checkFiniteValue(value, field) {
+  if (typeof value === 'number' && !Number.isFinite(value)) refuseNonFinite(value, field);
+  if (typeof value === 'string' && NONFINITE_WORD.test(value)) refuseNonFinite(value, field);
+}
+
+function checkFiniteField(value, field) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (item && typeof item === 'object') continue;
+      checkFiniteValue(item, field);
+    }
+    return;
+  }
+  checkFiniteValue(value, field);
+}
+
+function numericWord(word) {
+  if (NONFINITE_WORD.test(word)) return true;
+  const end = numberEnd(word, 0);
+  return end > 0 && end === word.length;
+}
+
+function takeNumbers(tokens, i, count, field) {
   const list = [];
   const limit = count || 1e9;
-  while (list.length < limit && tokens[i] && tokens[i].t === 'num') list.push(tokens[i++].v);
+  while (list.length < limit && tokens[i]) {
+    if (tokens[i].t === 'num') {
+      if (!Number.isFinite(tokens[i].v)) refuseNonFinite(tokens[i].v, field);
+      list.push(tokens[i++].v);
+      continue;
+    }
+    if (nonFiniteWord(tokens[i])) refuseNonFinite(tokens[i].v, field);
+    break;
+  }
   return { list, i };
 }
 
 function numAttr(list, count) {
-  if (typeof list === 'number') return [list];
+  if (typeof list === 'number') {
+    if (!Number.isFinite(list)) refuseNonFinite(list, 'number');
+    return [list];
+  }
   if (!Array.isArray(list)) return null;
-  const nums = list.filter((v) => typeof v === 'number');
+  const nums = [];
+  for (const v of list) {
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v)) refuseNonFinite(v, 'number');
+      nums.push(v);
+    } else if (typeof v === 'string' && NONFINITE_WORD.test(v)) refuseNonFinite(v, 'number');
+  }
   return nums.slice(0, count);
 }
 
@@ -1165,6 +1232,12 @@ function xmlValue(raw, key) {
   if (/^(true|false)$/i.test(text)) return text.toUpperCase();
   const words = text.split(/[\s,]+/).filter(Boolean);
   const list = words.map(Number);
+  if (NUMBER_FIELD.has(key) && words.length && words.every(numericWord)) {
+    for (let i = 0; i < list.length; i++) {
+      if (!Number.isFinite(list[i])) refuseNonFinite(words[i], key);
+    }
+    return list.length === 1 && !VEC[key] ? list[0] : list;
+  }
   if (!list.length || !list.every(Number.isFinite)) return raw;
   return list.length === 1 && !VEC[key] ? list[0] : list;
 }
