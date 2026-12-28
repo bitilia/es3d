@@ -448,6 +448,7 @@ function bindParams(params, given, inner, env) {
 
 function cube(args, scope, out) {
   let size = arg(args, 'size', [1, 1, 1]);
+  refuseNonFiniteSize(size, 'cube size');
   if (typeof size === 'number') size = [size, size, size];
   size = vec3(size);
   if (size.some((v) => !(v > 0))) return;
@@ -465,6 +466,7 @@ function sphere(args, scope, out) {
 }
 
 function cylinder(args, scope, out) {
+  if (typeof args.h === 'number' && !Number.isFinite(args.h)) throw new Error('OpenSCAD cylinder height must be a finite number.');
   const h = typeof args.h === 'number' && Number.isFinite(args.h) ? args.h : 1;
   const r = lookupRadius(args, 'd', 'r');
   const bottomNamed = lookupRadius(args, 'd1', 'r1');
@@ -491,6 +493,7 @@ function cylinder(args, scope, out) {
 
 function square(args, scope, out) {
   let size = arg(args, 'size', [1, 1]);
+  refuseNonFiniteSize(size, 'square size');
   if (typeof size === 'number') size = [size, size];
   const w = num(size[0], 1), h = num(size[1], w);
   if (!(w > 0) || !(h > 0)) return;
@@ -575,6 +578,7 @@ function extrude(args, child, scope, out, env) {
 
 /** OpenSCAD's linear_extrude height vector: v sets the direction, height its length, and a negative Z is dropped. */
 function extrusionLength(args, env) {
+  if (typeof args.height === 'number' && !Number.isFinite(args.height)) throw new Error('OpenSCAD linear_extrude height must be a finite number.');
   const hasV = Array.isArray(args.v);
   const hasH = typeof args.height === 'number' && Number.isFinite(args.height);
   let dir = hasV ? [num(args.v[0], 0), num(args.v[1], 0), num(args.v[2], 0)] : [0, 0, 1];
@@ -790,9 +794,23 @@ function arg(args, name, fallback) {
 }
 
 function lookupRadius(args, dName, rName) {
-  if (typeof args[dName] === 'number' && Number.isFinite(args[dName])) return args[dName] / 2;
-  if (typeof args[rName] === 'number' && Number.isFinite(args[rName])) return args[rName];
+  if (typeof args[dName] === 'number') {
+    if (!Number.isFinite(args[dName])) throw new Error(`OpenSCAD ${dName} must be a finite number.`);
+    return args[dName] / 2;
+  }
+  if (typeof args[rName] === 'number') {
+    if (!Number.isFinite(args[rName])) throw new Error(`OpenSCAD ${rName} must be a finite number.`);
+    return args[rName];
+  }
   return undefined;
+}
+
+/** A size that is present as a number, or as a vector of them, must be finite. */
+function refuseNonFiniteSize(size, label) {
+  const parts = typeof size === 'number' ? [size] : Array.isArray(size) ? size : [];
+  for (const v of parts) {
+    if (typeof v === 'number' && !Number.isFinite(v)) throw new Error(`OpenSCAD ${label} must be a finite number.`);
+  }
 }
 
 function explicitFn(scope) {
@@ -1533,6 +1551,8 @@ const WORDS = {
   undef: constant({ t: 'undef' }),
   true: constant({ t: 'bool', v: true }),
   false: constant({ t: 'bool', v: false }),
+  nan: constant({ t: 'num', v: NaN }),
+  inf: constant({ t: 'num', v: Infinity }),
   let: (p) => ({ t: 'let', bindings: p.letHead(), body: p.expr() }),
   function(p) {
     p.eat('id');

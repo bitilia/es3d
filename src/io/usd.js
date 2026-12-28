@@ -524,9 +524,9 @@ function gprimTag(prim, notes, matrix, style) {
 }
 
 function meshTag(prim, notes, matrix, style) {
-  const points = tupleList(prim.body, 'points');
-  const counts = intsNamed(prim.body, 'faceVertexCounts');
-  const indices = intsNamed(prim.body, 'faceVertexIndices');
+  const points = meshPoints(prim.body, prim.name);
+  const counts = meshInts(prim.body, prim.name, 'faceVertexCounts');
+  const indices = meshInts(prim.body, prim.name, 'faceVertexIndices');
   if (!points.length || !indices.length) { notes.push(`Mesh ${prim.name} had no points.`); return ''; }
   const left = /orientation\s*=\s*"leftHanded"/.test(prim.body);
   const tris = [];
@@ -622,6 +622,38 @@ function intsNamed(body, name) {
   const hit = new RegExp(`${name}\\s*=\\s*\\[([^\\]]*)\\]`).exec(body);
   if (!hit) return [];
   return hit[1].split(/[\s,]+/).filter(Boolean).map(Number).filter((v) => Number.isFinite(v));
+}
+
+/** Mesh points stay in file order, so a later index still names the same vertex. */
+function meshPoints(body, mesh) {
+  const hit = /points\s*=\s*\[([\s\S]*?)\]/.exec(body);
+  if (!hit) return [];
+  const out = [];
+  const re = /\(([^)]*)\)/g;
+  let m;
+  while ((m = re.exec(hit[1]))) {
+    const parts = m[1].split(',').map((s) => s.trim());
+    const v = parts.map(Number);
+    const bad = parts.find((part, i) => !Number.isFinite(v[i]));
+    if (!v.length || bad !== undefined) {
+      throw new Error(`USD mesh "${mesh}" has a point that is not a finite number (found ${bad ?? m[1]}).`);
+    }
+    out.push(v);
+  }
+  return out;
+}
+
+/** Face counts and indices must stay whole numbers; dropping one would shift every later face. */
+function meshInts(body, mesh, field) {
+  const hit = new RegExp(`${field}\\s*=\\s*\\[([^\\]]*)\\]`).exec(body);
+  if (!hit) return [];
+  return hit[1].split(/[\s,]+/).filter(Boolean).map((token) => {
+    const v = Number(token);
+    if (!Number.isInteger(v)) {
+      throw new Error(`USD mesh "${mesh}" has a ${field} value that is not a finite whole number (found ${token}).`);
+    }
+    return v;
+  });
 }
 
 function readPreview(body) {
