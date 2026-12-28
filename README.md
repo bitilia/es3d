@@ -67,7 +67,7 @@ The stage is documented in [docs/STAGE.md](docs/STAGE.md), the format in [docs/S
   <img src="docs/images/demo-spoke-tour.jpg" width="49%" alt="Spoke's scroll tour, stopped at the chainring of a red bicycle">
 </p>
 
-[The demo sites](https://es3d.org/demo/) are built with the library: a castle flight drawn from ES3D or from glTF, a medieval village, a gift box from CAD, a bicycle, and a dragon that uncoils as you scroll. Each states the size of its file.
+[The demo sites](https://es3d.org/demo/) are built with the library: a castle flight drawn from ES3D or from glTF, a medieval village, earbuds in a charging case, a bicycle, and a dragon that uncoils as you scroll. Each states the size of its file.
 
 ## Results
 

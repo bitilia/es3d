@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Buds</title>
+  <meta name="description" content="Buds: earbuds in a charging case, drawn live from one ES3D file. Colour the case, the earbuds and the tips, open the case, and scroll to take an earbud apart.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../fonts.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <a class="word" href="./">Buds</a>
+    <nav aria-label="ES3D demos">
+      <a href="../../">ES3D</a>
+      <a href="../">All demos</a>
+      <a href="../ashby/">Ashby</a>
+      <a href="../spoke/">Spoke</a>
+      <a href="../dragon/">Brood</a>
+      <a href="../castle/">Castle</a>
+    </nav>
+  </header>
+
+  <main class="product" id="top">
+    <section class="view" aria-label="The product">
+      <canvas id="view" role="img" aria-label="Earbuds in their charging case"></canvas>
+      <p class="stage-status">Starting the renderer…</p>
+      <pre class="stage-error" hidden></pre>
+      <p class="hint">Drag to turn</p>
+      <div class="angles" id="angles" role="group" aria-label="Viewing angle"></div>
+      <div class="states" id="states" role="group" aria-label="Case"></div>
+    </section>
+
+    <section class="buy" aria-labelledby="name">
+      <h1 id="name">Buds</h1>
+      <p class="lead">Wireless earbuds in a pocket-size charging case. Choose the colour of each part.</p>
+      <div id="options"></div>
+      <div class="actions">
+        <button type="button" class="main" id="copy">Copy this design</button>
+        <button type="button" id="shuffle">Surprise me</button>
+        <button type="button" id="reset">Start over</button>
+      </div>
+      <p class="size"><b id="bytes"></b> <span id="gzip"></span></p>
+      <p class="note" id="note" role="status">Copies the ES3D file in your colours. This is a concept, not for sale.</p>
+    </section>
+  </main>
+
+  <section class="inside" id="inside" aria-labelledby="inside-title">
+    <div class="bench">
+      <canvas id="exploded" role="img" aria-label="An earbud coming apart, layer by layer, as the page scrolls"></canvas>
+      <p class="stage-status">Starting the renderer…</p>
+      <pre class="stage-error" hidden></pre>
+      <div class="labels" id="labels" aria-hidden="true"></div>
+    </div>
+    <div class="steps">
+      <article data-es3d-stop="0"><div><h2 id="inside-title">Look inside an earbud</h2><p>Keep scrolling and it comes apart. Scroll back and it closes again.</p></div></article>
+      <article data-es3d-stop="0.25"><div><h2>The tip pulls off</h2><p>An oval of soft silicone seals the ear canal. Behind it, a fine metal mesh keeps dust out of the nozzle.</p></div></article>
+      <article data-es3d-stop="0.5"><div><h2>The shell splits on its seam</h2><p>The front half carries the nozzle and the dark window that senses your ear. The driver sits right behind it: a thin dome, moved by a copper coil.</p></div></article>
+      <article data-es3d-stop="0.75"><div><h2>A board on a battery</h2><p>The chips, their small parts and a ring of gold contacts share one round board, stacked on a steel coin cell.</p></div></article>
+      <article data-es3d-stop="1"><div><h2>The stem is the antenna</h2><p>A flexible strip runs down it with the antenna, the press sensor and a microphone. Two gold pins at the foot meet the charger.</p></div></article>
+    </div>
+  </section>
+
+  <section class="facts" aria-label="About the model">
+    <article><b>216 combinations</b><p>Case, earbuds and tips are chosen separately, and the inside of the case follows its shell. A new colour reuses every shape already drawn.</p></article>
+    <article><b>61 × 47 × 26 mm</b><p>The case is modelled at life size, from the lid lining down to the charging cups and the port in the base.</p></article>
+    <article><b>1 sculpted part</b><p>Only the earbud’s skin is stored as a mesh. The case, the tips and everything inside are shapes, and the left earbud is the right one, mirrored.</p></article>
+  </section>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

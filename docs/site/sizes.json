@@ -59,9 +59,9 @@
     "es3d": 12197,
     "gzip": 2941
   },
-  "demo/parcel": {
-    "es3d": 13750,
-    "gzip": 2838
+  "demo/buds": {
+    "es3d": 78861,
+    "gzip": 26763
   },
   "demo/spoke": {
     "es3d": 3925,
