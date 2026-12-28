@@ -74,7 +74,7 @@ Supported: elements, single- or double-quoted attributes, comments, the five pre
 
 ### 4.2 Compact syntax (ES3D-C)
 
-A brace-structured syntax for hand writing. On the shape-based example scenes it is 15–23 % smaller than minified markup and about half the size of indented markup (after gzip the difference shrinks to 5–12 %). A mesh-heavy scene (mostly vertex numbers) saves only a few percent. For example:
+A brace-structured syntax for hand writing. On the shape-based example scenes it is 15–23 % smaller than minified markup and about half the size of indented markup (after gzip the difference shrinks to 5–12 %). A mesh-heavy scene (mostly vertex numbers) is only a few percent smaller than minified markup (about 2 % after gzip); against indented markup it is still smaller, but not by about half. A shape scene in compact syntax:
 
 ```
 es3d version=1
