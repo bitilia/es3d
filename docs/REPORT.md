@@ -28,7 +28,7 @@ Every scene starts as an ES3D document. OBJ and glTF files are **exported from t
 | Procedural placement | yes, part of the format | no | no | no | no (needs scripts) |
 | Materials | minimal metallic/roughness, procedural textures, SVG-like inheritance | metallic/roughness core + many extensions, embedded images | Phong (MTL) | none | Phong; PBR in X3D 4 |
 | Animation | transform tweens (move, turn, scale) | keyframe channels, skins, morph targets | no | no | interpolators, routes, scripts |
-| Encoding | XML-like text (canonical), compact text, JSON, binary | JSON + binary buffers (.gltf/.glb) | text | text or binary | XML, ClassicVRML, JSON, binary (EXI) |
+| Encoding | XML-like text (canonical), compact text, JSON | JSON + binary buffers (.gltf/.glb) | text | text or binary | XML, ClassicVRML, JSON, binary (EXI) |
 | Validation | strict; every error located with a suggestion | validator exists, loaders vary | lenient | lenient | strict schema |
 | Ecosystem | this repository | universal (engines, DCC tools, viewers, CDNs) | universal, legacy | universal for 3D printing | niche, mostly scientific/legacy |
 
