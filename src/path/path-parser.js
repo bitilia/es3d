@@ -120,12 +120,14 @@ export function parsePathData(s, dim = 2) {
   };
   const num = () => {
     skipSep();
+    const start = i;
     const end = readNumber(s, i);
     if (end < 0) {
       if (i >= n) throw new PathError(`Command '${cmd}' expects ${counts[cmd.toUpperCase()]} numbers but the path data ended.`, Math.max(0, n - 1), 1);
       throw new PathError(`Expected a number in '${cmd}' command but found '${s[i]}'.`, i, 1);
     }
     i = end;
+    if (!Number.isFinite(numberValue)) throw new PathError(`Expected a finite number in '${cmd}' command but found '${s.slice(start, end)}'.`, start, Math.max(1, end - start));
     return numberValue;
   };
   const flag = () => {

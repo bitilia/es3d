@@ -9,6 +9,11 @@ const parse = (s) => {
   assert.equal(scanNumber(s, 0), s.length, `scanNumber accepts ${s}`);
   assert.equal(readNumber(s, 0), s.length, `readNumber accepts ${s}`);
   const v = numberValue;
+  if (!Number.isFinite(v)) {
+    assert.throws(() => parseNumberList(` ${s},${s} `), /finite/, `list of ${s}`);
+    assert.throws(() => parseNumber(s), /finite/, `single ${s}`);
+    return v;
+  }
   const list = parseNumberList(` ${s},${s} `);
   assert.ok(list.length === 2 && Object.is(list[0], v) && Object.is(list[1], v), `list of ${s}`);
   assert.ok(Object.is(parseNumber(s), v), `single ${s}`);
@@ -57,4 +62,5 @@ test('number lists keep their values and errors', () => {
   // path data reads its numbers the same way
   const p = parsePathData('M0.1 0.2L1e-3,-4.25');
   assert.deepEqual([p.segments[0].x, p.segments[0].y], [0.1, 0.2]);
+  assert.throws(() => parsePathData('M0,0 L1e400,0'), /finite/);
 });

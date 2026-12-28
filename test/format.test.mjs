@@ -254,3 +254,25 @@ test('JSON rejects duplicate attribute names like the other syntaxes', () => {
     assert.ok(dm && dm.message.includes("'size'"), mixed.diagnostics.map((x) => x.message).join('; '));
   }
 });
+
+test('overflowing numbers are rejected in every syntax', () => {
+  const cases = [
+    ['<es3d version="1"><box position="1e400 0 0"/></es3d>', 'es3d version=1 { box position=1e400,0,0 }', '["es3d", {"version": "1"}, ["box", {"position": "1e400 0 0"}]]'],
+    ['<es3d version="1"><box size="1e400 1 1"/></es3d>', 'es3d version=1 { box size=1e400,1,1 }', '["es3d", {"version": "1"}, ["box", {"size": "1e400 1 1"}]]'],
+    ['<es3d version="1"><sphere radius="1e400"/></es3d>', 'es3d version=1 { sphere radius=1e400 }', '["es3d", {"version": "1"}, ["sphere", {"radius": "1e400"}]]'],
+    ['<es3d version="1"><path d="M0,0 L1e400,0"/></es3d>', 'es3d version=1 { path d="M0,0 L1e400,0" }', '["es3d", {"version": "1"}, ["path", {"d": "M0,0 L1e400,0"}]]'],
+  ];
+  for (const docs of cases) {
+    for (const src of docs) {
+      const found = errors(src);
+      assert.ok(found.length, src);
+      assert.equal(found[0].code, 'E_INVALID_VALUE', src);
+      assert.match(found[0].message, /finite/, src);
+    }
+  }
+  ok('<es3d version="1"><box position="1e300 0 0" size="1e300"/></es3d>');
+  ok('es3d version=1 { box position=1e300,0,0 size=1e300 }');
+  ok('["es3d", {"version": "1"}, ["box", {"position": "1e300 0 0", "size": "1e300"}]]');
+  ok('<es3d version="1"><sphere radius="1e300"/></es3d>');
+  ok('<es3d version="1"><path d="M0,0 L1e300,0"/></es3d>');
+});
