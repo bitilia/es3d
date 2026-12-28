@@ -538,6 +538,61 @@ def Mesh "m" {
   assert.match(ok.text, /indices="1 2 3"/);
 });
 
+test('USD: non-finite shape sizes, transforms, materials and instancer fields are refused', () => {
+  const head = '#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = "Y"\n)\n';
+  for (const bad of ['1e400', 'nan', 'inf', 'Infinity']) {
+    assert.throws(
+      () => importUSD(`${head}def Sphere "S" {\n    double radius = ${bad}\n}\n`),
+      /USD prim "S" has a radius value that is not a finite number/,
+      `radius=${bad}`,
+    );
+    assert.throws(
+      () => importUSD(`${head}def Sphere "S" {\n    double3 xformOp:translate = (${bad}, 0, 0)\n}\n`),
+      /USD prim "S" has a xformOp:translate value that is not a finite number/,
+      `translate=${bad}`,
+    );
+    assert.throws(
+      () => importUSD(`${head}def Sphere "S" {\n    float3 xformOp:scale = (1, ${bad}, 1)\n}\n`),
+      /USD prim "S" has a xformOp:scale value that is not a finite number/,
+      `scale=${bad}`,
+    );
+    assert.throws(
+      () => importUSD(`${head}def Sphere "S" {\n    matrix4d xformOp:transform = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (${bad}, 0, 0, 1))\n}\n`),
+      /USD prim "S" has an xformOp:transform value that is not a finite number/,
+      `transform=${bad}`,
+    );
+  }
+  const instancer = (extra) => `${head}def Xform "Prototypes" {\n    def Sphere "Proto" {\n        double radius = 1\n    }\n}\ndef PointInstancer "I" {\n    rel prototypes = [</Prototypes/Proto>]\n${extra}\n}\n`;
+  assert.throws(
+    () => importUSD(instancer('    int[] protoIndices = [0, 0]\n    point3f[] positions = [(0, 0, 0), (nan, 0, 0)]')),
+    /USD prim "I" has a positions value that is not a finite number/,
+  );
+  assert.throws(
+    () => importUSD(instancer('    int[] protoIndices = [0]\n    point3f[] positions = [(0, 0, 0)]\n    quath[] orientations = [(1, 0, inf, 0)]')),
+    /USD prim "I" has a orientations value that is not a finite number/,
+  );
+  assert.throws(
+    () => importUSD(instancer('    int[] protoIndices = [0]\n    point3f[] positions = [(0, 0, 0)]\n    float3[] scales = [(1, 1e400, 1)]')),
+    /USD prim "I" has a scales value that is not a finite number/,
+  );
+  assert.throws(
+    () => importUSD(instancer('    int[] protoIndices = [0, nan]\n    point3f[] positions = [(0, 0, 0), (1, 0, 0)]')),
+    /USD prim "I" has a protoIndices value that is not a finite whole number/,
+  );
+  assert.throws(
+    () => importUSD(instancer('    int[] protoIndices = [0.5]\n    point3f[] positions = [(0, 0, 0)]')),
+    /USD prim "I" has a protoIndices value that is not a finite whole number/,
+  );
+  assert.throws(
+    () => importUSD(`${head}def Scope "Materials" {\n    def Material "M0" {\n        def Shader "Surface" {\n            color3f inputs:diffuseColor = (nan, 0.5, 0.5)\n        }\n    }\n}\n`),
+    /USD prim "M0" has a inputs:diffuseColor value that is not a finite number/,
+  );
+  assert.throws(
+    () => importUSD(`${head}def Scope "Materials" {\n    def Material "M0" {\n        def Shader "Surface" {\n            float inputs:roughness = 1e400\n        }\n    }\n}\n`),
+    /USD prim "M0" has a inputs:roughness value that is not a finite number/,
+  );
+});
+
 test('X3D and USD: a shape with few sides keeps them', async () => {
   const doc = '<es3d version="1"><cylinder radius="1" height="1" segments="6"/><sphere radius="1" segments="48" position="4 0 0"/></es3d>';
   for (const format of ['x3dv', 'usda']) {
