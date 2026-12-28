@@ -544,6 +544,13 @@ kbd {
   text-transform: uppercase;
 }
 
+.editor-keyboard-help {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .editor-host {
   position: relative;
   flex: 1;
