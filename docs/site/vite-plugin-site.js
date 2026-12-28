@@ -215,7 +215,7 @@ export function expandPage(html, vars = {}) {
           const doc = a.file;
           const md = fs.readFileSync(path.join(ROOT, doc), 'utf8');
           const from = Object.hasOwn(env, 'PAGE_DIR') ? env.PAGE_DIR : undefined;
-          const { html: body, headings } = renderMarkdown(md, { linkMap: (href) => siteLink(href, doc, from), ids });
+          const { html: body, headings } = renderMarkdown(md, { linkMap: (href) => siteLink(href, doc, from), ids, timings: a.timings === 'true' });
           let toc = '';
           if (a.toc) {
             const [lo, hi] = parseToc(a.toc);
