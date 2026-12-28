@@ -23,6 +23,34 @@ async function cube(program) {
   return Number(/size="([\d.]+)/.exec(found[0])[1]);
 }
 
+test('OpenSCAD: a non-finite size, radius or height is refused', async () => {
+  const bad = [
+    'sphere(r=nan);',
+    'sphere(r=inf);',
+    'sphere(d=nan);',
+    'cylinder(h=nan, r=1);',
+    'cylinder(h=5, r=nan);',
+    'cube([nan,1,1]);',
+    'cube(nan);',
+    'circle(r=nan);',
+    'square([nan,1]);',
+    'linear_extrude(height=nan) square(2);',
+  ];
+  for (const program of bad) {
+    await assert.rejects(read('a.scad', program), /finite number/, program);
+  }
+  const sphere = await read('a.scad', 'sphere(r=2);');
+  assert.match(sphere.text, /radius="2"/);
+  const cyl = await read('a.scad', 'cylinder(h=5, r=1);');
+  assert.match(cyl.text, /height="5"/);
+  const box = await read('a.scad', 'cube([2,1,1]);');
+  assert.match(box.text, /size="2 1 1"/);
+  const omitted = await read('a.scad', 'sphere(); cylinder(); cube();');
+  assert.match(omitted.text, /radius="1"/);
+  assert.match(omitted.text, /height="1"/);
+  assert.match(omitted.text, /size="1 1 1"/);
+});
+
 test('OpenSCAD: values and scope work as OpenSCAD defines them', async () => {
   const programs = {
     'x=5; if (x != undef) cube(x);': 5,
