@@ -38,8 +38,10 @@ function readArgs(str, start, fn, nameStart, args) {
     while (i < n && /[\s,]/.test(str[i])) i++;
     if (str[i] === ')') return i + 1;
     if (i >= n) throw new ValueError(`Missing ')' to close '${fn}('.`, nameStart, fn.length + 1);
+    const numStart = i;
     const end = readNumber(str, i);
     if (end < 0) throw new ValueError(`Expected a number in '${fn}()' but found '${str[i]}'.`, i, 1);
+    if (!Number.isFinite(numberValue)) throw new ValueError(`Expected a finite number in '${fn}()' but found '${str.slice(numStart, end)}'.`, numStart, Math.max(1, end - numStart));
     args.push(numberValue);
     i = end;
   }

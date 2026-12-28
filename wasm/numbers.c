@@ -79,6 +79,8 @@ EXPORT("numbers") i32 numbers(const u8 *s, i32 n, void *out, i32 as) {
     double v;
     const i32 end = read_number(s, n, i, &v);
     if (end < 0) return -1;
+    // a written number can overflow to Infinity; JavaScript reports that
+    if (v != v || v - v != 0) return -1;
     if (as == AS_F64) o64[count] = v;
     else if (as == AS_F32) o32[count] = (float)v;
     else {

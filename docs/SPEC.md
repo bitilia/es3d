@@ -133,7 +133,7 @@ Each element's allowed children are listed in REFERENCE.md. Placing an element w
 
 The exact syntax of every value type is listed at the end of REFERENCE.md. General rules:
 
-- Numbers follow the SVG/CSS number grammar: optional sign, digits with an optional fraction or a leading `.`, optional exponent (`-0.5`, `.5`, `2e-3`). `NaN`, `Infinity` and hexadecimal are not numbers.
+- Numbers follow the SVG/CSS number grammar: optional sign, digits with an optional fraction or a leading `.`, optional exponent (`-0.5`, `.5`, `2e-3`). `NaN`, `Infinity` and hexadecimal are not numbers. A literal whose value is not finite, such as `1e400`, is an error.
 - Lists accept commas, whitespace or both as separators (`1,2,3`, `1 2 3`, `1, 2, 3`), but not empty items.
 - Vectors have fixed arity; `size` and `scale` also accept one number for all components.
 - Booleans are `true` or `false`.
