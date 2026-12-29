@@ -299,6 +299,7 @@ function openInStudio() {
 
 function bind() {
   const drop = $('#drop');
+  $('#browse').addEventListener('click', () => $('#file').click());
   $('#file').addEventListener('change', async (e) => {
     if (e.target.files.length) await setFiles(await readFileList(e.target.files));
     e.target.value = '';
