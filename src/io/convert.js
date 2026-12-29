@@ -210,6 +210,8 @@ function importStep({ main, title, stlOpts, meshOpts, warnings, notes, meshDocum
   return meshDocument(s, false);
 }
 
+const SUPPORTED_GLTF_EXTENSIONS = new Set(['KHR_mesh_quantization', 'EXT_mesh_gpu_instancing']);
+
 /** What a glTF file holds that an ES3D mesh document cannot. */
 function gltfWarnings({ skipped, scene, json }) {
   const out = [];
@@ -218,7 +220,8 @@ function gltfWarnings({ skipped, scene, json }) {
   const lines = scene.geometries.filter((g) => g.kind === 'lines').length;
   if (lines) out.push(`${lines} line primitive${plural(lines, ' was', 's were')} skipped (ES3D meshes hold triangles).`);
   if ((json.skins || []).length || (json.animations || []).length) out.push('Skins and animations are not converted; the model is shown in its rest pose.');
-  if (json.extensionsRequired && json.extensionsRequired.length) out.push(`The file requires extensions that are not supported: ${json.extensionsRequired.join(', ')}.`);
+  const unsupported = (json.extensionsRequired || []).filter((e) => !SUPPORTED_GLTF_EXTENSIONS.has(e));
+  if (unsupported.length) out.push(`The file requires extensions that are not supported: ${unsupported.join(', ')}.`);
   return out;
 }
 
