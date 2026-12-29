@@ -364,8 +364,15 @@ export function importUSD(text) {
   const notes = [];
   const src = String(text).replace(/^\uFEFF/, '');
   if (!/^\s*#usda\b/.test(src)) notes.push('The file does not start with #usda; it was read as USDA anyway.');
-  const meters = /metersPerUnit\s*=\s*([0-9.eE+-]+)/.exec(src);
-  const unit = unitFromMetres(meters ? Number(meters[1]) : FALLBACK_METRES);
+  const meters = /metersPerUnit\s*=\s*([^\s),#]+)/.exec(src);
+  let metresValue = FALLBACK_METRES;
+  if (meters) {
+    metresValue = Number(meters[1]);
+    if (!Number.isFinite(metresValue)) {
+      throw new Error(`USD stage has a metersPerUnit value that is not a finite number (found ${meters[1]}).`);
+    }
+  }
+  const unit = unitFromMetres(metresValue);
   if (!meters) notes.push('metersPerUnit was missing, so the file was read in centimetres, the USD default.');
   const world = blockNamed(src, 'Xform', 'World') || src;
   const lib = new Map();
@@ -379,7 +386,7 @@ export function importUSD(text) {
       continue;
     }
     if (prim.type === 'Scope' && prim.name === 'Materials') {
-      for (const mat of listPrims(prim.body)) if (mat.type === 'Material') materials.set(mat.name, readPreview(mat.body));
+      for (const mat of listPrims(prim.body)) if (mat.type === 'Material') materials.set(mat.name, readPreview(mat.body, mat.name));
       continue;
     }
     lines.push(...emitPrim(prim, lib, materials, paint, notes, null));
@@ -453,7 +460,7 @@ function listPrims(text) {
 function emitPrim(prim, lib, materials, paint, notes, parent, inherited) {
   // A prim's own transform and binding, not those of the prims nested in it.
   const own = ownText(prim.body);
-  const local = readXform(own);
+  const local = readXform(own, prim.name);
   const matrix = combine(parent, local);
   const style = paint(own, materials) || inherited || '';
   // A typeless def takes its type from the prototype it references.
@@ -478,10 +485,10 @@ function emitInstancer(prim, lib, materials, paint, notes, parent) {
   const names = [...prim.body.matchAll(/<([^>]+)>/g)].map((m) => m[1].split('/').pop());
   const rel = /prototypes\s*=\s*\[([^\]]*)\]/.exec(prim.body);
   const protoNames = rel ? [...rel[1].matchAll(/<([^>]+)>/g)].map((m) => m[1].split('/').pop()) : names;
-  const indices = intsNamed(prim.body, 'protoIndices');
-  const positions = tupleList(prim.body, 'positions');
-  const orients = tupleList(prim.body, 'orientations');
-  const scales = tupleList(prim.body, 'scales');
+  const indices = intsNamed(prim.body, 'protoIndices', prim.name);
+  const positions = tupleList(prim.body, 'positions', prim.name);
+  const orients = tupleList(prim.body, 'orientations', prim.name);
+  const scales = tupleList(prim.body, 'scales', prim.name);
   const count = Math.max(indices.length, positions.length);
   if (!count || !protoNames.length) { notes.push(`PointInstancer ${prim.name} had no instances.`); return []; }
   const out = [];
@@ -496,10 +503,7 @@ function emitInstancer(prim, lib, materials, paint, notes, parent) {
 }
 
 function gprimTag(prim, notes, matrix, style) {
-  const num = (name, fallback) => {
-    const hit = new RegExp(`(?:double|float)\\s+${name}\\s*=\\s*([0-9.eE+-]+)`).exec(prim.body);
-    return hit ? Number(hit[1]) : fallback;
-  };
+  const num = (name, fallback) => scalarField(prim.body, prim.name, new RegExp(`(?:double|float)\\s+${name}\\s*=\\s*([^\\s,;)\\}#]+)`), name, fallback);
   const axis = ((/axis\s*=\s*"([XYZ])"/.exec(prim.body) || [])[1]) || (prim.type === 'Cylinder' || prim.type === 'Cone' || prim.type === 'Capsule' || prim.type === 'Plane' ? 'Z' : 'Y');
   const posed = prim.type === 'Cube' ? matrix : combine(matrix, axisFix(axis));
   if (prim.type === 'Cube') {
@@ -543,18 +547,29 @@ function meshTag(prim, notes, matrix, style) {
   return `<mesh${xformAttr(matrix)}${style} positions="${pos}" indices="${tris.join(' ')}"/>`;
 }
 
-function readXform(body) {
-  const at = body.indexOf('xformOp:transform');
-  if (at >= 0) {
-    const nums = body.slice(at).match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g);
-    if (nums && nums.length >= 16) {
-      const m = mat4.createF64();
-      for (let i = 0; i < 16; i++) m[i] = Number(nums[i]);
-      return m;
+function readXform(body, primName) {
+  const hit = /xformOp:transform\s*=\s*\(/.exec(body);
+  if (hit) {
+    const open = hit.index + hit[0].length - 1;
+    let depth = 0;
+    let end = -1;
+    for (let i = open; i < body.length; i++) {
+      if (body[i] === '(') depth++;
+      else if (body[i] === ')' && --depth === 0) { end = i; break; }
     }
+    const inner = end > open ? body.slice(open + 1, end) : '';
+    const tokens = inner.replace(/[()]/g, ' ').split(/[\s,]+/).filter(Boolean);
+    const vals = tokens.map(Number);
+    const bad = tokens.find((token, i) => !Number.isFinite(vals[i]));
+    if (vals.length < 16 || bad !== undefined) {
+      throw new Error(`USD prim "${primName}" has an xformOp:transform value that is not a finite number (found ${bad ?? inner.trim()}).`);
+    }
+    const m = mat4.createF64();
+    for (let i = 0; i < 16; i++) m[i] = vals[i];
+    return m;
   }
-  const t = vecField(body, 'xformOp:translate');
-  const s = vecField(body, 'xformOp:scale');
+  const t = vecField(body, 'xformOp:translate', primName);
+  const s = vecField(body, 'xformOp:scale', primName);
   if (!t && !s) return null;
   const tm = mat4.createF64();
   if (t) { tm[12] = t[0]; tm[13] = t[1]; tm[14] = t[2]; }
@@ -597,31 +612,61 @@ function xformAttr(m) {
   return text ? ` transform="${text}"` : '';
 }
 
-function vecField(body, name) {
-  const hit = new RegExp(`${name}\\s*=\\s*\\(([^)]*)\\)`).exec(body);
-  if (!hit) return null;
-  const v = hit[1].split(',').map((s) => Number(s.trim()));
-  if (v.length < 3 || v.some((x) => !Number.isFinite(x))) return null;
+function scalarField(body, primName, pattern, field, fallback) {
+  const hit = pattern.exec(body);
+  if (!hit) return fallback;
+  const token = hit[1];
+  const v = Number(token);
+  if (!Number.isFinite(v)) {
+    throw new Error(`USD prim "${primName}" has a ${field} value that is not a finite number (found ${token}).`);
+  }
   return v;
 }
 
-function tupleList(body, name) {
+function vecField(body, name, primName) {
+  const hit = new RegExp(`${name}\\s*=\\s*\\(([^)]*)\\)`).exec(body);
+  if (!hit) return null;
+  const parts = hit[1].split(',').map((s) => s.trim());
+  const v = parts.map(Number);
+  const bad = parts.find((part, i) => !part || !Number.isFinite(v[i]));
+  if (v.length < 3 || bad !== undefined) {
+    throw new Error(`USD prim "${primName}" has a ${name} value that is not a finite number (found ${bad ?? hit[1]}).`);
+  }
+  return v;
+}
+
+function tupleList(body, name, primName) {
   const hit = new RegExp(`${name}\\s*=\\s*\\[([\\s\\S]*?)\\]`).exec(body);
   if (!hit) return [];
+  const leftover = hit[1].replace(/\([^)]*\)/g, '').replace(/[\s,]+/g, '');
+  if (leftover) {
+    throw new Error(`USD prim "${primName}" has a ${name} value that is not a finite number (found ${leftover}).`);
+  }
   const out = [];
   const re = /\(([^)]*)\)/g;
   let m;
   while ((m = re.exec(hit[1]))) {
-    const v = m[1].split(',').map((s) => Number(s.trim()));
-    if (v.length && v.every((x) => Number.isFinite(x))) out.push(v);
+    const parts = m[1].split(',').map((s) => s.trim());
+    const v = parts.map(Number);
+    const bad = parts.find((part, i) => !part || !Number.isFinite(v[i]));
+    if (!v.length || bad !== undefined) {
+      throw new Error(`USD prim "${primName}" has a ${name} value that is not a finite number (found ${bad ?? m[1]}).`);
+    }
+    out.push(v);
   }
   return out;
 }
 
-function intsNamed(body, name) {
+function intsNamed(body, name, primName) {
   const hit = new RegExp(`${name}\\s*=\\s*\\[([^\\]]*)\\]`).exec(body);
   if (!hit) return [];
-  return hit[1].split(/[\s,]+/).filter(Boolean).map(Number).filter((v) => Number.isFinite(v));
+  return hit[1].split(/[\s,]+/).filter(Boolean).map((token) => {
+    const v = Number(token);
+    if (!Number.isInteger(v)) {
+      throw new Error(`USD prim "${primName}" has a ${name} value that is not a finite whole number (found ${token}).`);
+    }
+    return v;
+  });
 }
 
 /** Mesh points stay in file order, so a later index still names the same vertex. */
@@ -656,12 +701,9 @@ function meshInts(body, mesh, field) {
   });
 }
 
-function readPreview(body) {
-  const color = vecField(body, 'inputs:diffuseColor') || [0.8, 0.8, 0.8];
-  const num = (name, fallback) => {
-    const hit = new RegExp(`inputs:${name}\\s*=\\s*([0-9.eE+-]+)`).exec(body);
-    return hit ? Number(hit[1]) : fallback;
-  };
+function readPreview(body, matName) {
+  const color = vecField(body, 'inputs:diffuseColor', matName) || [0.8, 0.8, 0.8];
+  const num = (name, fallback) => scalarField(body, matName, new RegExp(`inputs:${name}\\s*=\\s*([^\\s,;)\\}#]+)`), `inputs:${name}`, fallback);
   return { color, metallic: num('metallic', 0), roughness: num('roughness', 0.5), opacity: num('opacity', 1) };
 }
 
