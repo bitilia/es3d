@@ -53,6 +53,31 @@ test('OpenSCAD: a non-finite size, radius or height is refused', async () => {
   assert.match(omitted.text, /size="1 1 1"/);
 });
 
+test('OpenSCAD: a non-finite transform is refused', async () => {
+  const bad = [
+    'translate(nan) cube(1);',
+    'translate([nan,0,0]) cube(1);',
+    'translate([0,inf,0]) cube(1);',
+    'rotate(nan) cube(1);',
+    'rotate([nan,0,0]) cube(1);',
+    'rotate(45, [nan,0,1]) cube(1);',
+    'scale(nan) cube(1);',
+    'scale(inf) cube(1);',
+    'scale([1,inf,1]) cube(1);',
+    'mirror(nan) cube(1);',
+    'mirror([nan,0,0]) cube(1);',
+    'multmatrix(nan) cube(1);',
+    'multmatrix([[1,0,0,nan],[0,1,0,0],[0,0,1,0],[0,0,0,1]]) cube(1);',
+  ];
+  for (const program of bad) {
+    await assert.rejects(read('a.scad', program), /finite number/, program);
+  }
+  const plain = await read('a.scad', 'cube(1);');
+  assert.match(plain.text, /<box transform="translate\(0\.5,0\.5,-0\.5\) quat\(-0\.707107,0,0,0\.707107\)" size="1 1 1"\/>/);
+  const omitted = await read('a.scad', 'translate() rotate() scale() mirror() multmatrix() cube(1);');
+  assert.match(omitted.text, /size="1 1 1"/);
+});
+
 test('OpenSCAD: values and scope work as OpenSCAD defines them', async () => {
   const programs = {
     'x=5; if (x != undef) cube(x);': 5,
