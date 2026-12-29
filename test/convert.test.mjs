@@ -10,7 +10,7 @@ import { svgToES3D, parseSvgTransform, parseCss, parseSvgColor } from '../src/io
 import { parseSTL, stlToScene, exportSTL, isBinarySTL, weldTriangles } from '../src/io/stl.js';
 import { detectKind, importFiles, exportFormat, OUTPUT_FORMATS } from '../src/io/convert.js';
 import { exportFiles } from '../src/ui/exports.js';
-import { parseGLTF, gltfToScene } from '../src/io/gltf.js';
+import { parseGLTF, gltfToScene, exportGLB } from '../src/io/gltf.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const sample = (f) => new Uint8Array(fs.readFileSync(`${root}docs/public/samples/${f}`));
@@ -340,4 +340,33 @@ test('the CLI imports SVG and exports STL', () => {
   const s = run('stl', 'docs/public/examples/01-rotating-cube.es3d', '--ascii', '--lod', '3');
   assert.equal(s.status, 0, s.stderr);
   assert.match(s.stdout, /^solid es3d/);
+});
+
+test('glTF import warns only on unsupported extensionsRequired', async () => {
+  const c = compile('<es3d version="1"><box size="1"/></es3d>');
+  assert.ok(c.ok);
+  const meshOf = (e, l) => c.cache.mesh(e, Math.min(l, e.lods - 1));
+  const glb = exportGLB(c.scene, meshOf, { quantize: true });
+  const q = await importFiles([{ name: 'q.glb', bytes: glb }]);
+  assert.deepEqual(q.warnings, []);
+  assert.ok(compile(q.text).ok);
+
+  const enc = new TextEncoder();
+  const supported = await importFiles([{
+    name: 'supported.gltf',
+    bytes: enc.encode(JSON.stringify({
+      asset: { version: '2.0' },
+      extensionsRequired: ['KHR_mesh_quantization', 'EXT_mesh_gpu_instancing'],
+    })),
+  }]);
+  assert.deepEqual(supported.warnings, []);
+
+  const unsupported = await importFiles([{
+    name: 'draco.gltf',
+    bytes: enc.encode(JSON.stringify({
+      asset: { version: '2.0' },
+      extensionsRequired: ['KHR_mesh_quantization', 'KHR_draco_mesh_compression'],
+    })),
+  }]);
+  assert.deepEqual(unsupported.warnings, ['The file requires extensions that are not supported: KHR_draco_mesh_compression.']);
 });
