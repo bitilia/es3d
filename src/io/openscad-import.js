@@ -389,10 +389,18 @@ const BUILTINS = {
   offset: unsupported,
   resize: unsupported,
   projection: unsupported,
-  translate: placing((args) => translation(...vec3(arg(args, 'v', [0, 0, 0])))),
+  translate: placing((args) => {
+    const v = arg(args, 'v', [0, 0, 0]);
+    refuseNonFiniteSize(v, 'translate vector');
+    return translation(...vec3(v));
+  }),
   rotate: placing((args) => rotationOf(args)),
   scale: placing((args) => scaleOf(arg(args, 'v', 1))),
-  mirror: placing((args) => mirrorOf(vec3(arg(args, 'v', [0, 0, 1])))),
+  mirror: placing((args) => {
+    const v = arg(args, 'v', [0, 0, 1]);
+    refuseNonFiniteSize(v, 'mirror vector');
+    return mirrorOf(vec3(v));
+  }),
   multmatrix: placing((args) => matrixOf(arg(args, 'm', null))),
   color({ args, child, scope, out, env }) {
     const s = childScope(scope);
@@ -842,6 +850,8 @@ function colorOf(args) {
 function rotationOf(args) {
   const a = args.a !== undefined ? args.a : args['#0'];
   const v = args.v;
+  refuseNonFiniteSize(a, 'rotate angle');
+  refuseNonFiniteSize(v, 'rotate axis');
   if (Array.isArray(a)) return rotationXYZ(num(a[0], 0), num(a[1], 0), num(a[2], 0));
   const deg = num(a, 0);
   const axis = v ? vec3(v) : [0, 0, 1];
@@ -863,6 +873,7 @@ function rotationXYZ(x, y, z) {
 }
 
 function scaleOf(v) {
+  refuseNonFiniteSize(v, 'scale factor');
   const s = typeof v === 'number' ? [v, v, v] : vec3(v, 1);
   const m = mat4.createF64();
   m[0] = s[0]; m[5] = s[1]; m[10] = s[2];
@@ -880,10 +891,12 @@ function mirrorOf(n) {
 }
 
 function matrixOf(v) {
+  refuseNonFiniteSize(v, 'multmatrix entry');
   const rows = asList(v);
   const m = mat4.createF64();
   for (let r = 0; r < 4; r++) {
     const row = asList(rows[r] || [0, 0, 0, r === 3 ? 1 : 0]);
+    refuseNonFiniteSize(row, 'multmatrix entry');
     for (let c = 0; c < 4; c++) m[c * 4 + r] = num(row[c], r === c ? 1 : 0);
   }
   return m;
