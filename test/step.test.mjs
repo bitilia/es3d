@@ -806,3 +806,54 @@ test('parcel STEP files become ES3D shapes, with no mesh and the same surface', 
   assert.match((await importFiles([{ name: 'top_bowtie.step', bytes: bow }])).text, /<revolve[\s>]/);
 });
 
+
+// A box written once in its own representation, then placed by mapped items or by
+// assembly occurrences. `places` lists the x of each copy.
+function placedStep(places, how) {
+  const base = brepStep([boxFaces(0, 0, 0, 2, 4, 6)]);
+  const shell = base.match(/#(\d+)=CLOSED_SHELL/)[1];
+  const lines = [`#900=AXIS2_PLACEMENT_3D('',#901,#902,#903);`, `#901=CARTESIAN_POINT('',(0.,0.,0.));`, `#902=DIRECTION('',(0.,0.,1.));`, `#903=DIRECTION('',(1.,0.,0.));`,
+    `#904=(GEOMETRIC_REPRESENTATION_CONTEXT(3)REPRESENTATION_CONTEXT('',''));`, `#905=SHAPE_REPRESENTATION('part',(#${shell},#900),#904);`];
+  if (how === 'mapped') {
+    const items = places.map((x, i) => {
+      const n = 910 + i * 4;
+      lines.push(`#${n}=CARTESIAN_POINT('',(${x}.,0.,0.));`, `#${n + 1}=AXIS2_PLACEMENT_3D('',#${n},#902,#903);`, `#${n + 2}=REPRESENTATION_MAP(#900,#905);`, `#${n + 3}=MAPPED_ITEM('',#${n + 2},#${n + 1});`);
+      return `#${n + 3}`;
+    });
+    lines.push(`#990=SHAPE_REPRESENTATION('assembly',(${items.join(',')}),#904);`);
+  } else {
+    lines.push(`#990=SHAPE_REPRESENTATION('assembly',(#900),#904);`, `#960=PRODUCT('part','part','',());`, `#961=PRODUCT_DEFINITION('','',#960,#960);`, `#962=PRODUCT_DEFINITION_SHAPE('','',#961);`, `#963=SHAPE_DEFINITION_REPRESENTATION(#962,#905);`,
+      `#964=PRODUCT('assembly','assembly','',());`, `#965=PRODUCT_DEFINITION('','',#964,#964);`, `#966=PRODUCT_DEFINITION_SHAPE('','',#965);`, `#967=SHAPE_DEFINITION_REPRESENTATION(#966,#990);`);
+    places.forEach((x, i) => {
+      const n = 910 + i * 8;
+      lines.push(`#${n}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#965,#961,$);`, `#${n + 1}=PRODUCT_DEFINITION_SHAPE('','',#${n});`, `#${n + 2}=CARTESIAN_POINT('',(${x}.,0.,0.));`, `#${n + 3}=AXIS2_PLACEMENT_3D('',#${n + 2},#902,#903);`,
+        `#${n + 4}=ITEM_DEFINED_TRANSFORMATION('','',#900,#${n + 3});`, `#${n + 5}=(REPRESENTATION_RELATIONSHIP('','',#905,#990)REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#${n + 4})SHAPE_REPRESENTATION_RELATIONSHIP());`,
+        `#${n + 6}=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#${n + 5},#${n + 1});`);
+    });
+  }
+  return base.replace('ENDSEC;\nEND-ISO', `${lines.join('\n')}\nENDSEC;\nEND-ISO`);
+}
+
+for (const [how, places] of [['mapped', [20]], ['mapped', [20, 40]], ['assembly', [20, 40]]]) {
+  test(`STEP ${how} placements put the box at x ${places.join(' and x ')}`, async () => {
+    const src = placedStep(places, how);
+    const want = { min: [Math.min(...places), 0, -4], max: [Math.max(...places) + 2, 6, 0] };
+    const imported = await importFiles([{ name: 'placed.step', bytes: enc(src) }]);
+    assert.match(imported.notes.join('\n'), new RegExp(`STEP B-rep: ${places.length} box`));
+    const doc = compile(imported.text);
+    assert.ok(doc.ok, doc.diagnostics.map((d) => d.message).join('\n'));
+    boundsClose(tightBounds(doc), want, 1e-4);
+    boundsClose(tightBounds(stepToScene(src)), want, 1e-4);
+  });
+}
+
+test('a solid the presented representation already holds is not drawn again by an identity map', async () => {
+  const base = brepStep([boxFaces(0, 0, 0, 2, 4, 6)]);
+  const shell = base.match(/#(\d+)=CLOSED_SHELL/)[1];
+  const src = base.replace('ENDSEC;\nEND-ISO', [`#900=AXIS2_PLACEMENT_3D('',#901,#902,#903);`, `#901=CARTESIAN_POINT('',(0.,0.,0.));`, `#902=DIRECTION('',(0.,0.,1.));`, `#903=DIRECTION('',(1.,0.,0.));`,
+    `#904=(GEOMETRIC_REPRESENTATION_CONTEXT(3)REPRESENTATION_CONTEXT('',''));`, `#905=SHAPE_REPRESENTATION('part',(#${shell},#900),#904);`,
+    `#906=REPRESENTATION_MAP(#900,#905);`, `#907=MAPPED_ITEM('',#906,#900);`, `#908=SHAPE_REPRESENTATION('both',(#${shell},#907),#904);`, 'ENDSEC;\nEND-ISO'].join('\n'));
+  const imported = await importFiles([{ name: 'both.step', bytes: enc(src) }]);
+  assert.match(imported.notes.join('\n'), /STEP B-rep: 1 box/);
+  assert.equal(stepToScene(src).info.meshes, 1);
+});

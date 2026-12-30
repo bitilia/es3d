@@ -3,7 +3,7 @@
 // each face becomes. B-splines that are really straight or circular, as CAD tools often
 // write them, are recognised, so their faces keep exact edges.
 
-import { has, part, coordsOf, directionOf, placementFrame, shellEntries, isFaceEntity, labelOf } from './step.js';
+import { has, part, coordsOf, directionOf, placementFrame, shellEntries, isFaceEntity, labelOf, placedGeometry } from './step.js';
 
 const TAU = Math.PI * 2;
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -416,19 +416,35 @@ export function readBrep(entities) {
   const angle = angleFactor(entities);
   const shells = [];
   const used = new Set();
-  for (const e of entities.values()) {
+  const readShell = (e, matrix, key) => {
     const kind = ['CLOSED_SHELL', 'OPEN_SHELL', 'CONNECTED_FACE_SET'].find((k) => has(e, k));
-    if (!kind) continue;
     const faces = [];
     for (const entry of shellEntries(entities, e)) {
       used.add(entry.face.id);
       faces.push(readFace(entities, entry, angle, tol));
     }
-    if (faces.length) shells.push({ id: e.id, name: labelOf(e), closed: kind === 'CLOSED_SHELL', faces });
+    if (faces.length) shells.push({ id: e.id, name: labelOf(e), closed: kind === 'CLOSED_SHELL', faces, matrix, key });
+  };
+  // the shells the file presents, each with the placement of its mapped item or occurrence
+  const placed = placedGeometry(entities);
+  if (placed && (placed.shells.length || placed.faces.length)) {
+    for (const s of placed.shells) readShell(entities.get(s.id), s.matrix, s.key);
+    const byMatrix = new Map();
+    for (const f of placed.faces) {
+      const k = f.matrix.join(',');
+      if (!byMatrix.has(k)) byMatrix.set(k, { matrix: f.matrix, faces: [] });
+      byMatrix.get(k).faces.push(readFace(entities, { face: entities.get(f.id), flip: false }, angle, tol));
+    }
+    for (const g of byMatrix.values()) shells.push({ id: 0, name: '', closed: false, faces: g.faces, matrix: g.matrix, key: 0 });
+    return { shells, tol };
+  }
+  for (const e of entities.values()) {
+    if (!['CLOSED_SHELL', 'OPEN_SHELL', 'CONNECTED_FACE_SET'].some((k) => has(e, k))) continue;
+    readShell(e, null, e.id);
   }
   const loose = [];
   for (const e of entities.values()) if (isFaceEntity(e) && !used.has(e.id)) loose.push(readFace(entities, { face: e, flip: false }, angle, tol));
-  if (loose.length) shells.push({ id: 0, name: '', closed: false, faces: loose });
+  if (loose.length) shells.push({ id: 0, name: '', closed: false, faces: loose, matrix: null, key: 0 });
   return { shells, tol };
 }
 

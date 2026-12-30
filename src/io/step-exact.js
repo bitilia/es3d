@@ -1185,6 +1185,11 @@ export function stepToExact(input, { up = 'z', name = '' } = {}) {
   const groups = shells.map((shell) => {
     const g = h('group', { material: materialFor(inheritedColour(colours, owners, [shell.id])) });
     if (shell.name) g.setAttr('name', shell.name);
+    // a mapped item or an assembly occurrence places the shell
+    if (shell.matrix) {
+      const m = shell.matrix;
+      for (const [k, v] of Object.entries(placement([m[12], m[13], m[14]], [m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]], fmt).attrs)) g.setAttr(k, v);
+    }
     stats.faces += shell.faces.length;
     const solid = wholeSolid(shell, fmt, tol);
     if (solid) {
