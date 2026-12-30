@@ -416,13 +416,16 @@ export function readBrep(entities) {
   const angle = angleFactor(entities);
   const shells = [];
   const used = new Set();
+  const read = new Map(); // a shell is read once, however many copies it has
   const readShell = (e, matrix, key) => {
     const kind = ['CLOSED_SHELL', 'OPEN_SHELL', 'CONNECTED_FACE_SET'].find((k) => has(e, k));
-    const faces = [];
-    for (const entry of shellEntries(entities, e)) {
-      used.add(entry.face.id);
-      faces.push(readFace(entities, entry, angle, tol));
+    if (!read.has(e.id)) {
+      read.set(e.id, shellEntries(entities, e).map((entry) => {
+        used.add(entry.face.id);
+        return readFace(entities, entry, angle, tol);
+      }));
     }
+    const faces = read.get(e.id);
     if (faces.length) shells.push({ id: e.id, name: labelOf(e), closed: kind === 'CLOSED_SHELL', faces, matrix, key });
   };
   // the shells the file presents, each with the placement of its mapped item or occurrence

@@ -1194,6 +1194,11 @@ export function stepToExact(input, { up = 'z', name = '' } = {}) {
         return { v: [v[0] / s, v[1] / s, v[2] / s], s };
       };
       const x = axis(0), y = axis(4), z = axis(8);
+      // a rotation cannot mirror: a left-handed frame is turned with its z axis reversed, and z scales by -1
+      if (mat4.determinant3(m) < 0) {
+        z.v = z.v.map((c) => -c);
+        z.s = -z.s;
+      }
       for (const [k, v] of Object.entries(placement([m[12], m[13], m[14]], x.v, y.v, z.v, fmt).attrs)) g.setAttr(k, v);
       if (Math.abs(x.s - 1) > 1e-9 || Math.abs(y.s - 1) > 1e-9 || Math.abs(z.s - 1) > 1e-9) {
         const same = Math.abs(x.s - y.s) < 1e-9 && Math.abs(y.s - z.s) < 1e-9;
