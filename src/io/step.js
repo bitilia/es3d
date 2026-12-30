@@ -1283,13 +1283,16 @@ function operatorMatrix(entities, e) {
   const op2 = part(e, 'CARTESIAN_TRANSFORMATION_OPERATOR_2D');
   if (!base && !op3 && !op2) return null;
   // A simple instance lists name, description, axis1, axis2, local_origin, scale and, in 3D, axis3.
-  // A complex instance puts the first four on CARTESIAN_TRANSFORMATION_OPERATOR and axis3 on the 3D part.
+  // A complex instance keeps name and description on CARTESIAN_TRANSFORMATION_OPERATOR, or on
+  // FUNCTIONALLY_DEFINED_TRANSFORMATION when that part is written out, and axis3 on the 3D part.
+  // The origin is the one point among the arguments, so the axes come before it and the scale after it.
   const args = base ? base.args : (op3 || op2).args;
-  const axis1 = base ? args[0] : args[2];
-  const axis2 = base ? args[1] : args[3];
-  const o = coordsOf(entities, base ? args[2] : args[4]);
-  if (!o) return null;
-  const scaleArg = base ? args[3] : args[5];
+  const oi = args.findIndex((a) => coordsOf(entities, a));
+  if (oi < 0) return null;
+  const o = coordsOf(entities, args[oi]);
+  const axes = args.slice(0, oi).filter((a) => directionOf(entities, a));
+  const [axis1, axis2] = axes;
+  const scaleArg = args.slice(oi + 1).find((a) => typeof a === 'number');
   const s = typeof scaleArg === 'number' && scaleArg > 0 ? scaleArg : 1;
   let x = directionOf(entities, axis1);
   let y = directionOf(entities, axis2);
@@ -1301,7 +1304,7 @@ function operatorMatrix(entities, e) {
   const yl = Math.hypot(y[0], y[1], y[2]) || 1;
   y = y.map((v) => v / yl);
   let z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
-  const axis3 = op3 && directionOf(entities, base ? op3.args[0] : op3.args[6]);
+  const axis3 = op3 && directionOf(entities, base ? op3.args.find((a) => directionOf(entities, a)) : op3.args.slice(oi + 1).find((a) => directionOf(entities, a)));
   if (axis3 && axis3[0] * z[0] + axis3[1] * z[1] + axis3[2] * z[2] < 0) z = z.map((v) => -v);
   return [x[0] * s, x[1] * s, x[2] * s, 0, y[0] * s, y[1] * s, y[2] * s, 0, z[0] * s, z[1] * s, z[2] * s, 0, o[0], o[1], o.length > 2 ? o[2] : 0, 1];
 }

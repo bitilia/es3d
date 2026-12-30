@@ -884,6 +884,18 @@ test('a mapped item placed by a transformation operator that names axis3 lands a
   await placedBounds(src, { min: [20, 0, -4], max: [22, 6, 0] });
 });
 
+for (const [form, target] of [['names axis3', `(CARTESIAN_TRANSFORMATION_OPERATOR('',$,#903,#908,#910,1.)CARTESIAN_TRANSFORMATION_OPERATOR_3D(#911))`],
+  ['writes its name on FUNCTIONALLY_DEFINED_TRANSFORMATION', `(FUNCTIONALLY_DEFINED_TRANSFORMATION('',$)CARTESIAN_TRANSFORMATION_OPERATOR(#903,#908,#910,1.)CARTESIAN_TRANSFORMATION_OPERATOR_3D(#911))`]]) {
+  test(`a mapped item placed by a complex transformation operator that ${form} lands at x 20`, async () => {
+    await placedBounds(mappedOperatorStep(`#919=${target};`), { min: [20, 0, -4], max: [22, 6, 0] });
+  });
+}
+
+test('a mapped item scaled by a complex transformation operator is twice the size in both readers', async () => {
+  const src = mappedOperatorStep(`#919=(CARTESIAN_TRANSFORMATION_OPERATOR('',$,#903,#908,#910,2.)CARTESIAN_TRANSFORMATION_OPERATOR_3D());`);
+  await placedBounds(src, { min: [20, 0, -8], max: [24, 12, 0] });
+});
+
 test('a mapped item scaled by a transformation operator is twice the size in both readers', async () => {
   const src = mappedOperatorStep(`#919=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',$,#903,#908,#910,2.);`);
   await placedBounds(src, { min: [20, 0, -8], max: [24, 12, 0] });
