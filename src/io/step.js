@@ -12,6 +12,7 @@
 
 import { computeNormals } from '../geometry/mesh.js';
 import { triangulate } from '../path/triangulate.js';
+import * as mat4 from '../math/mat4.js';
 import { buildExternalScene, exportableInstances, InstanceTable } from './external-scene.js';
 import { Z_UP_TO_Y_UP } from './stl.js';
 import { decimal, isDigit, numberEnd } from './text-scan.js';
@@ -81,11 +82,15 @@ export function stepToScene(input, { up = 'z', smooth = 30 } = {}) {
   let triangles = 0;
   let vertices = 0;
   const base = productName(doc.entities) || doc.name.replace(/\.[^.]+$/, '') || 'step';
+  const shared = new Map(); // copies of one shell share its geometry
   meshes.forEach((m, i) => {
-    geometries.push({ mesh: m.mesh, key: `step:${i}:${m.name}` });
+    if (!shared.has(m.mesh)) {
+      shared.set(m.mesh, geometries.length);
+      geometries.push({ mesh: m.mesh, key: `step:${i}:${m.name}` });
+    }
     const name = meshes.length === 1 ? (m.name || base) : (m.name || `${base} ${i + 1}`);
     materials.push({ name, color: m.color || [0.72, 0.74, 0.78, 1], roughness: 0.45, metallic: 0 });
-    instances.push(i, i, matrix);
+    instances.push(shared.get(m.mesh), i, m.matrix ? mat4.multiply(new Array(16), matrix, m.matrix) : matrix);
     triangles += m.mesh.primitiveCount;
     vertices += m.mesh.vertexCount;
   });
@@ -1248,19 +1253,317 @@ function facesToRecord(entities, entries, colours, owners, smooth, name, extraId
   return { mesh, curved, color, name };
 }
 
+// --- placements ------------------------------------------------------------------------
+//
+// A file presents its shape through the representations its products name. A part can be
+// written once and placed by a MAPPED_ITEM, or by the transformation of an assembly
+// occurrence. Shells are read where they are written; each placement is a matrix.
+
+const get = (entities, ref) => (ref && ref.ref ? entities.get(ref.ref) : null);
+const refList = (args) => args.flatMap((a) => (Array.isArray(a) ? a : [a])).filter((a) => a && a.ref).map((a) => a.ref);
+const isRepresentation = (e) => !!e && e.parts.some((p) => /REPRESENTATION$/.test(p.name) && p.name !== 'REPRESENTATION_MAP');
+
+function representationItems(e) {
+  const out = [];
+  for (const p of e.parts) {
+    if (!/REPRESENTATION$/.test(p.name) || p.name === 'REPRESENTATION_MAP') continue;
+    for (const a of p.args) if (Array.isArray(a)) for (const r of a) if (r && r.ref) out.push(r.ref);
+  }
+  return out;
+}
+
+/** The rigid matrix of an AXIS2_PLACEMENT_3D, or null. */
+function frameMatrix(entities, ref) {
+  const f = placementFrame(entities, ref);
+  if (!f) return null;
+  const { x, y, z, origin: o } = f;
+  return [x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, z[0], z[1], z[2], 0, o[0], o[1], o[2], 1];
+}
+
+/** The matrix of a CARTESIAN_TRANSFORMATION_OPERATOR_3D (or 2D), or null. */
+function operatorMatrix(entities, e) {
+  const base = part(e, 'CARTESIAN_TRANSFORMATION_OPERATOR');
+  const op3 = part(e, 'CARTESIAN_TRANSFORMATION_OPERATOR_3D');
+  const op2 = part(e, 'CARTESIAN_TRANSFORMATION_OPERATOR_2D');
+  if (!base && !op3 && !op2) return null;
+  // A simple instance lists name, description, axis1, axis2, local_origin, scale and, in 3D, axis3.
+  // A complex instance keeps name and description on CARTESIAN_TRANSFORMATION_OPERATOR, or on
+  // FUNCTIONALLY_DEFINED_TRANSFORMATION when that part is written out, and axis3 on the 3D part.
+  // The origin is the one point among the arguments: the two axes are right before it, the scale right after.
+  const args = base ? base.args : (op3 || op2).args;
+  const oi = args.findIndex((a) => coordsOf(entities, a));
+  if (oi < 0) return null;
+  const o = coordsOf(entities, args[oi]);
+  const s = typeof args[oi + 1] === 'number' && args[oi + 1] > 0 ? args[oi + 1] : 1;
+  const axis3 = op3 && directionOf(entities, base ? op3.args.find((a) => directionOf(entities, a)) : args[oi + 2]);
+  // Axes as ISO 10303-42 derives them (base_axis): z is axis3 or +z, x is axis1 made square to z, and y is
+  // axis2 made square to both. The y axis keeps the side axis2 points to, so an operator can mirror.
+  const z = axis3 || [0, 0, 1];
+  const square = (v, ...to) => {
+    let r = v;
+    for (const t of to) {
+      const d = r[0] * t[0] + r[1] * t[1] + r[2] * t[2];
+      r = [r[0] - d * t[0], r[1] - d * t[1], r[2] - d * t[2]];
+    }
+    const l = Math.hypot(r[0], r[1], r[2]);
+    return l < 1e-9 ? null : r.map((c) => c / l);
+  };
+  const x = square(directionOf(entities, args[oi - 2]) || [1, 0, 0], z) || square([1, 0, 0], z) || square([0, 1, 0], z);
+  const y = square(directionOf(entities, args[oi - 1]) || [0, 1, 0], z, x)
+    || [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+  return [x[0] * s, x[1] * s, x[2] * s, 0, y[0] * s, y[1] * s, y[2] * s, 0, z[0] * s, z[1] * s, z[2] * s, 0, o[0], o[1], o.length > 2 ? o[2] : 0, 1];
+}
+
+/** The placement of a representation item used as a map's origin or target: a matrix, or null. */
+function itemMatrix(entities, ref) {
+  const e = get(entities, ref);
+  if (!e) return null;
+  return frameMatrix(entities, ref) || operatorMatrix(entities, e);
+}
+
+/**
+ * The transform of an ITEM_DEFINED_TRANSFORMATION that takes rep_a's space to rep_b's,
+ * or null.
+ */
+function relationshipMatrix(entities, rel, a, b) {
+  const withT = part(rel, 'REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION');
+  if (!withT) return IDENTITY;
+  const opRef = withT.args.find((x) => x && x.ref);
+  const op = get(entities, opRef);
+  const rr = part(rel, 'REPRESENTATION_RELATIONSHIP') || part(rel, 'SHAPE_REPRESENTATION_RELATIONSHIP');
+  const reps = rr ? refList(rr.args) : [];
+  if (!op || reps.length < 2) return null;
+  let m;
+  const idt = part(op, 'ITEM_DEFINED_TRANSFORMATION');
+  if (idt) {
+    let [i1, i2] = refList(idt.args);
+    // each item belongs to one of the two representations; some programs write the items the other way around
+    const holds = (rep, item) => representationItems(entities.get(rep)).includes(item);
+    if (!(holds(reps[0], i1) && holds(reps[1], i2)) && holds(reps[0], i2) && holds(reps[1], i1)) [i1, i2] = [i2, i1];
+    const m1 = itemMatrix(entities, { ref: i1 });
+    const m2 = itemMatrix(entities, { ref: i2 });
+    if (!m1 || !m2) return null;
+    // rep_1 -> rep_2: item_1 lands on item_2
+    m = mat4.multiply(new Array(16), m2, mat4.invert(new Array(16), m1));
+  } else {
+    m = operatorMatrix(entities, op);
+    if (!m) return null;
+  }
+  if (reps[0] === a && reps[1] === b) return m;
+  if (reps[1] === a && reps[0] === b) return mat4.invert(new Array(16), m);
+  return null;
+}
+
+/**
+ * Every placement of every shell, face and tessellated item that the file presents.
+ * Returns null when the file names no shape representation, so every shell is read.
+ * Each entry: { id, matrix, key } where key names the occurrence, for colours.
+ * @returns {{shells: object[], faces: object[], tess: object[]}|null}
+ */
+export function placedGeometry(entities) {
+  // representations each product definition presents
+  const presentedBy = new Map(); // product definition id -> representation ids
+  const shapeOf = new Map(); // product definition shape id -> product definition id
+  for (const e of entities.values()) {
+    const pds = part(e, 'PRODUCT_DEFINITION_SHAPE');
+    if (pds) {
+      const d = refList(pds.args)[0];
+      if (d) shapeOf.set(e.id, d);
+    }
+  }
+  const presented = new Set();
+  for (const e of entities.values()) {
+    const sdr = part(e, 'SHAPE_DEFINITION_REPRESENTATION') || part(e, 'PROPERTY_DEFINITION_REPRESENTATION');
+    if (!sdr) continue;
+    const [def, rep] = refList(sdr.args);
+    if (!isRepresentation(entities.get(rep))) continue;
+    presented.add(rep);
+    const pd = shapeOf.get(def);
+    if (pd) {
+      if (!presentedBy.has(pd)) presentedBy.set(pd, []);
+      presentedBy.get(pd).push(rep);
+    }
+  }
+  // Relationships that say two representations show the same thing. One with a transformation places a component
+  // in an assembly: it goes one way only, and is handled below.
+  const links = new Map(); // representation id -> representation ids
+  const link = (a, b) => {
+    if (!links.has(a)) links.set(a, []);
+    links.get(a).push(b);
+  };
+  const mappedBy = new Map(); // mapped representation id -> representations that map it
+  for (const e of entities.values()) {
+    if (!isRepresentation(e)) continue;
+    for (const id of representationItems(e)) {
+      const item = entities.get(id);
+      const mi = item && part(item, 'MAPPED_ITEM');
+      if (!mi) continue;
+      const map = entities.get(refList(mi.args)[0]);
+      const rm = map && part(map, 'REPRESENTATION_MAP');
+      const mappedId = rm && refList(rm.args)[1];
+      if (!mappedId) continue;
+      if (!mappedBy.has(mappedId)) mappedBy.set(mappedId, new Set());
+      mappedBy.get(mappedId).add(e.id);
+    }
+  }
+  for (const e of entities.values()) {
+    const rr = part(e, 'REPRESENTATION_RELATIONSHIP') || part(e, 'SHAPE_REPRESENTATION_RELATIONSHIP');
+    if (!rr || has(e, 'REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION')) continue;
+    const reps = refList(rr.args).filter((id) => isRepresentation(entities.get(id)));
+    if (reps.length < 2) continue;
+    link(reps[0], reps[1]);
+    link(reps[1], reps[0]);
+  }
+  // assembly occurrences: the component's representations placed in the assembly's
+  const occurrences = new Map(); // assembly representation id -> [{ rep, matrix }]
+  const components = new Set();
+  // the occurrence each relationship belongs to, and which product is whose component
+  const occurrenceOf = new Map(); // relationship id -> the occurrence's child product definition
+  const childOf = new Set(); // "assembly representation|component representation"
+  for (const e of entities.values()) {
+    const cdsr = part(e, 'CONTEXT_DEPENDENT_SHAPE_REPRESENTATION');
+    const use = part(e, 'NEXT_ASSEMBLY_USAGE_OCCURRENCE');
+    if (cdsr) {
+      const [relId, pdsId] = refList(cdsr.args);
+      const nauo = entities.get(shapeOf.get(pdsId));
+      const of = nauo && part(nauo, 'NEXT_ASSEMBLY_USAGE_OCCURRENCE');
+      if (of) occurrenceOf.set(relId, refList(of.args)[1]);
+    } else if (use) {
+      const [parent, child] = refList(use.args);
+      for (const a of presentedBy.get(parent) || []) for (const c of presentedBy.get(child) || []) childOf.add(`${a}|${c}`);
+    }
+  }
+  const relate = (e) => {
+    const rr = part(e, 'REPRESENTATION_RELATIONSHIP') || part(e, 'SHAPE_REPRESENTATION_RELATIONSHIP');
+    if (!rr) return;
+    const [rep1, rep2] = refList(rr.args);
+    // The component side is the one the child product presents, then the one an occurrence names, otherwise rep_1.
+    // Many files leave out the CONTEXT_DEPENDENT_SHAPE_REPRESENTATION, so it is not needed.
+    const childReps = presentedBy.get(occurrenceOf.get(e.id)) || [];
+    const second = childReps.length ? childReps.includes(rep2) && !childReps.includes(rep1) : childOf.has(`${rep1}|${rep2}`) && !childOf.has(`${rep2}|${rep1}`);
+    const [comp, asm] = second ? [rep2, rep1] : [rep1, rep2];
+    const m = relationshipMatrix(entities, e, comp, asm);
+    if (!m) return;
+    components.add(comp);
+    if (!occurrences.has(asm)) occurrences.set(asm, []);
+    occurrences.get(asm).push({ rep: comp, matrix: m });
+  };
+  for (const e of entities.values()) if (has(e, 'REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION') || occurrenceOf.has(e.id)) relate(e);
+  // What nothing places comes first. A presented part that a map or an occurrence places is not a root as well;
+  // it is one only if nothing led to it, such as a map in a drawing that no product presents.
+  let roots = [...presented].filter((id) => !components.has(id) && !mappedBy.has(id));
+  roots.push(...[...presented].filter((id) => !roots.includes(id)));
+  if (!presented.size) {
+    // no product names a shape: a representation that holds a mapped item, and that nothing maps, is a root.
+    // A relationship is followed from that root, so it does not make the representation used.
+    const used = new Set();
+    for (const e of entities.values()) {
+      const rm = part(e, 'REPRESENTATION_MAP');
+      if (rm) for (const id of refList(rm.args)) used.add(id);
+    }
+    for (const e of entities.values()) if (isRepresentation(e) && !used.has(e.id) && representationItems(e).some((id) => has(entities.get(id) || { parts: [] }, 'MAPPED_ITEM'))) roots.push(e.id);
+    roots = roots.filter((id) => !components.has(id));
+  }
+  if (!roots.length) return null;
+
+  const out = { shells: [], faces: [], tess: [] };
+  const seen = new Set();
+  const emit = (list, id, matrix, key) => {
+    const k = `${id}|${matrix.map((v) => Math.round(v * 1e9)).join(',')}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    list.push({ id, matrix, key });
+  };
+  // The shells, or the tessellated pieces, that a representation item is made of. What it refers to otherwise
+  // (placements, points) holds none.
+  const under = (e, is, depth = 0) => {
+    if (is(e)) return [e.id];
+    if (depth > 3 || isFaceEntity(e) || has(e, 'MAPPED_ITEM')) return [];
+    return refList(e.parts.flatMap((p) => p.args)).flatMap((id) => (entities.get(id) ? under(entities.get(id), is, depth + 1) : []));
+  };
+  const isShell = (e) => e.parts.some((p) => SHELL_TYPES.has(p.name));
+  const isTess = (e) => has(e, 'TESSELLATED_SHELL') || e.parts.some((p) => TESS_TYPES.has(p.name));
+  const places = (asm, comp) => (occurrences.get(asm) || []).some((o) => o.rep === comp);
+  const walked = new Set();
+  const visited = new Set();
+  const walk = (repId, matrix, depth) => {
+    const rep = entities.get(repId);
+    if (!rep || depth > 32) return;
+    // a part and its assembly name each other: one visit per representation and placement
+    const visit = `${repId}|${matrix.map((v) => Math.round(v * 1e9)).join(',')}`;
+    if (walked.has(visit)) return;
+    walked.add(visit);
+    visited.add(repId);
+    for (const id of representationItems(rep)) {
+      const e = entities.get(id);
+      if (!e) continue;
+      const mi = part(e, 'MAPPED_ITEM');
+      if (mi) {
+        const [mapId, targetId] = refList(mi.args);
+        const map = entities.get(mapId);
+        const rm = map && part(map, 'REPRESENTATION_MAP');
+        if (!rm) continue;
+        const [originId, mappedId] = refList(rm.args);
+        const from = itemMatrix(entities, { ref: originId });
+        const to = itemMatrix(entities, { ref: targetId });
+        if (!from || !to) continue;
+        const local = mat4.multiply(new Array(16), to, mat4.invert(new Array(16), from));
+        walk(mappedId, mat4.multiply(new Array(16), matrix, local), depth + 1);
+        continue;
+      }
+      if (isFaceEntity(e)) emit(out.faces, id, matrix, id);
+      else {
+        for (const t of under(e, isTess)) emit(out.tess, t, matrix, id);
+        // a tessellated solid names the exact solid it was made from; that one is an item of its own
+        if (!e.parts.some((p) => p.name.startsWith('TESSELLATED_'))) for (const s of under(e, isShell)) emit(out.shells, s, matrix, id);
+      }
+    }
+    for (const other of links.get(repId) || []) {
+      // a map or an occurrence already places the other representation; the relationship must not place it again,
+      // and must not walk back into the representation that does so
+      if (mappedBy.get(repId)?.has(other) || mappedBy.get(other)?.has(repId) || places(repId, other) || places(other, repId)) continue;
+      walk(other, matrix, depth + 1);
+    }
+    for (const o of occurrences.get(repId) || []) walk(o.rep, mat4.multiply(new Array(16), matrix, o.matrix), depth + 1);
+  };
+  for (const r of roots) if (!visited.has(r)) walk(r, IDENTITY, 0);
+  if (!out.shells.length && !out.faces.length && !out.tess.length) return null;
+
+  // What no representation reaches, or only a placement that cannot be read, stays where it is written:
+  // a part in a wrong place is seen, a missing one is not.
+  const reached = new Set([...out.shells, ...out.faces, ...out.tess].map((p) => p.id));
+  if (out.shells.length || out.faces.length) {
+    const inShell = new Set();
+    for (const e of entities.values()) {
+      if (!isShell(e)) continue;
+      for (const f of shellEntries(entities, e)) inShell.add(f.face.id);
+      if (!reached.has(e.id)) emit(out.shells, e.id, IDENTITY, e.id);
+    }
+    // a face that a representation names by itself, for a dimension for example, is drawn with its shell
+    out.faces = out.faces.filter((f) => !inShell.has(f.id));
+    for (const e of entities.values()) if (isFaceEntity(e) && !inShell.has(e.id) && !reached.has(e.id)) emit(out.faces, e.id, IDENTITY, e.id);
+  }
+  if (out.tess.length) {
+    const inShell = new Set();
+    for (const e of entities.values()) if (has(e, 'TESSELLATED_SHELL')) for (const id of refList(e.parts.flatMap((p) => p.args))) inShell.add(id);
+    for (const e of entities.values()) if (isTess(e) && !inShell.has(e.id) && !reached.has(e.id)) emit(out.tess, e.id, IDENTITY, e.id);
+  }
+  return out;
+}
+
 function extractMeshes(entities, smooth) {
   const colours = colourMap(entities);
   const owners = ownerIndex(entities);
-  const tess = collectTess(entities, colours, smooth);
+  const placed = placedGeometry(entities);
+  const tess = collectTess(entities, colours, smooth, placed);
   if (tess.length) return { meshes: tess, curved: 0 };
-  return collectFaceted(entities, colours, owners, smooth);
+  return collectFaceted(entities, colours, owners, smooth, placed);
 }
 
-function collectTess(entities, colours, smooth) {
+function collectTess(entities, colours, smooth, placed) {
   const grouped = new Set();
   const meshes = [];
-  for (const e of entities.values()) {
-    if (!has(e, 'TESSELLATED_SHELL')) continue;
+  const shellMesh = (e) => {
     const items = [];
     for (const a of e.parts.flatMap((p) => p.args)) {
       if (!Array.isArray(a)) continue;
@@ -1274,7 +1577,30 @@ function collectTess(entities, colours, smooth) {
     const soup = new Soup();
     for (const item of items) addTess(soup, entities, item);
     const mesh = soup.finish(smooth);
-    if (mesh) meshes.push({ mesh, name: labelOf(e), color: colours.get(e.id) || items.map((it) => colours.get(it.id)).find(Boolean) || null });
+    return mesh ? { mesh, name: labelOf(e), color: colours.get(e.id) || items.map((it) => colours.get(it.id)).find(Boolean) || null } : null;
+  };
+  if (placed && placed.tess.length) {
+    const read = new Map();
+    for (const t of placed.tess) {
+      const e = entities.get(t.id);
+      let rec = null;
+      if (read.has(t.id)) rec = read.get(t.id);
+      else if (has(e, 'TESSELLATED_SHELL')) rec = shellMesh(e);
+      else {
+        const soup = new Soup();
+        addTess(soup, entities, e);
+        const mesh = soup.finish(smooth);
+        if (mesh) rec = { mesh, name: labelOf(e), color: colours.get(e.id) || null };
+      }
+      read.set(t.id, rec);
+      if (rec) meshes.push({ ...rec, matrix: t.matrix });
+    }
+    return meshes;
+  }
+  for (const e of entities.values()) {
+    if (!has(e, 'TESSELLATED_SHELL')) continue;
+    const rec = shellMesh(e);
+    if (rec) meshes.push(rec);
   }
   for (const e of entities.values()) {
     if (grouped.has(e.id) || !e.parts.some((p) => TESS_TYPES.has(p.name))) continue;
@@ -1286,20 +1612,48 @@ function collectTess(entities, colours, smooth) {
   return meshes;
 }
 
-function collectFaceted(entities, colours, owners, smooth) {
+function collectFaceted(entities, colours, owners, smooth, placed) {
   const used = new Set();
   const meshes = [];
   let curved = 0;
-  for (const e of entities.values()) {
-    if (!e.parts.some((p) => SHELL_TYPES.has(p.name))) continue;
+  const shellMesh = (e, extra) => {
     const entries = shellEntries(entities, e);
     for (const entry of entries) {
       used.add(entry.id);
       used.add(entry.face.id);
     }
-    const rec = facesToRecord(entities, entries, colours, owners, smooth, labelOf(e), [e.id]);
+    const rec = facesToRecord(entities, entries, colours, owners, smooth, labelOf(e), [e.id, ...extra]);
     curved += rec.curved;
-    if (rec.mesh) meshes.push(rec);
+    return rec.mesh ? rec : null;
+  };
+  if (placed && (placed.shells.length || placed.faces.length)) {
+    const read = new Map();
+    for (const s of placed.shells) {
+      const k = `${s.id}|${s.key}`; // the item a shell belongs to can give it its colour
+      if (!read.has(k)) read.set(k, shellMesh(entities.get(s.id), [s.key]));
+      const rec = read.get(k);
+      if (rec) meshes.push({ ...rec, matrix: s.matrix });
+    }
+    if (placed.faces.length) {
+      // faces placed alike make one mesh
+      const byMatrix = new Map();
+      for (const f of placed.faces) {
+        const k = f.matrix.join(',');
+        if (!byMatrix.has(k)) byMatrix.set(k, { matrix: f.matrix, entries: [] });
+        byMatrix.get(k).entries.push({ face: entities.get(f.id), flip: false, id: f.id });
+      }
+      for (const g of byMatrix.values()) {
+        const rec = facesToRecord(entities, g.entries, colours, owners, smooth, '', []);
+        curved += rec.curved;
+        if (rec.mesh) meshes.push({ ...rec, matrix: g.matrix });
+      }
+    }
+    return { meshes, curved };
+  }
+  for (const e of entities.values()) {
+    if (!e.parts.some((p) => SHELL_TYPES.has(p.name))) continue;
+    const rec = shellMesh(e, []);
+    if (rec) meshes.push(rec);
   }
   const loose = [];
   for (const e of entities.values()) {

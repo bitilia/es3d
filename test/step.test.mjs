@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { compile } from '../src/pipeline.js';
 import { exportSTEP, parseSTEP, stepToScene } from '../src/io/step.js';
+import { stepToExact } from '../src/io/step-exact.js';
 import { detectKind, importFiles, exportFormat } from '../src/io/convert.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -806,3 +807,175 @@ test('parcel STEP files become ES3D shapes, with no mesh and the same surface', 
   assert.match((await importFiles([{ name: 'top_bowtie.step', bytes: bow }])).text, /<revolve[\s>]/);
 });
 
+
+// A box written once in its own representation, then placed by mapped items or by
+// assembly occurrences. `places` lists the x of each copy.
+function placedStep(places, how) {
+  const base = brepStep([boxFaces(0, 0, 0, 2, 4, 6)]);
+  const shell = base.match(/#(\d+)=CLOSED_SHELL/)[1];
+  const lines = [`#900=AXIS2_PLACEMENT_3D('',#901,#902,#903);`, `#901=CARTESIAN_POINT('',(0.,0.,0.));`, `#902=DIRECTION('',(0.,0.,1.));`, `#903=DIRECTION('',(1.,0.,0.));`,
+    `#904=(GEOMETRIC_REPRESENTATION_CONTEXT(3)REPRESENTATION_CONTEXT('',''));`, `#905=SHAPE_REPRESENTATION('part',(#${shell},#900),#904);`];
+  if (how === 'mapped') {
+    const items = places.map((x, i) => {
+      const n = 910 + i * 4;
+      lines.push(`#${n}=CARTESIAN_POINT('',(${x}.,0.,0.));`, `#${n + 1}=AXIS2_PLACEMENT_3D('',#${n},#902,#903);`, `#${n + 2}=REPRESENTATION_MAP(#900,#905);`, `#${n + 3}=MAPPED_ITEM('',#${n + 2},#${n + 1});`);
+      return `#${n + 3}`;
+    });
+    lines.push(`#990=SHAPE_REPRESENTATION('assembly',(${items.join(',')}),#904);`);
+  } else {
+    lines.push(`#990=SHAPE_REPRESENTATION('assembly',(#900),#904);`, `#960=PRODUCT('part','part','',());`, `#961=PRODUCT_DEFINITION('','',#960,#960);`, `#962=PRODUCT_DEFINITION_SHAPE('','',#961);`, `#963=SHAPE_DEFINITION_REPRESENTATION(#962,#905);`,
+      `#964=PRODUCT('assembly','assembly','',());`, `#965=PRODUCT_DEFINITION('','',#964,#964);`, `#966=PRODUCT_DEFINITION_SHAPE('','',#965);`, `#967=SHAPE_DEFINITION_REPRESENTATION(#966,#990);`);
+    places.forEach((x, i) => {
+      const n = 910 + i * 8;
+      lines.push(`#${n}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#965,#961,$);`, `#${n + 1}=PRODUCT_DEFINITION_SHAPE('','',#${n});`, `#${n + 2}=CARTESIAN_POINT('',(${x}.,0.,0.));`, `#${n + 3}=AXIS2_PLACEMENT_3D('',#${n + 2},#902,#903);`,
+        `#${n + 4}=ITEM_DEFINED_TRANSFORMATION('','',#900,#${n + 3});`, `#${n + 5}=(REPRESENTATION_RELATIONSHIP('','',#905,#990)REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#${n + 4})SHAPE_REPRESENTATION_RELATIONSHIP());`,
+        `#${n + 6}=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#${n + 5},#${n + 1});`);
+    });
+  }
+  return base.replace('ENDSEC;\nEND-ISO', `${lines.join('\n')}\nENDSEC;\nEND-ISO`);
+}
+
+for (const [how, places] of [['mapped', [20]], ['mapped', [20, 40]], ['assembly', [20, 40]]]) {
+  test(`STEP ${how} placements put the box at x ${places.join(' and x ')}`, async () => {
+    const src = placedStep(places, how);
+    const want = { min: [Math.min(...places), 0, -4], max: [Math.max(...places) + 2, 6, 0] };
+    const imported = await importFiles([{ name: 'placed.step', bytes: enc(src) }]);
+    assert.match(imported.notes.join('\n'), new RegExp(`STEP B-rep: ${places.length} box`));
+    const doc = compile(imported.text);
+    assert.ok(doc.ok, doc.diagnostics.map((d) => d.message).join('\n'));
+    boundsClose(tightBounds(doc), want, 1e-4);
+    boundsClose(tightBounds(stepToScene(src)), want, 1e-4);
+  });
+}
+
+test('a solid the presented representation already holds is not drawn again by an identity map', async () => {
+  const base = brepStep([boxFaces(0, 0, 0, 2, 4, 6)]);
+  const shell = base.match(/#(\d+)=CLOSED_SHELL/)[1];
+  const src = base.replace('ENDSEC;\nEND-ISO', [`#900=AXIS2_PLACEMENT_3D('',#901,#902,#903);`, `#901=CARTESIAN_POINT('',(0.,0.,0.));`, `#902=DIRECTION('',(0.,0.,1.));`, `#903=DIRECTION('',(1.,0.,0.));`,
+    `#904=(GEOMETRIC_REPRESENTATION_CONTEXT(3)REPRESENTATION_CONTEXT('',''));`, `#905=SHAPE_REPRESENTATION('part',(#${shell},#900),#904);`,
+    `#906=REPRESENTATION_MAP(#900,#905);`, `#907=MAPPED_ITEM('',#906,#900);`, `#908=SHAPE_REPRESENTATION('both',(#${shell},#907),#904);`, 'ENDSEC;\nEND-ISO'].join('\n'));
+  const imported = await importFiles([{ name: 'both.step', bytes: enc(src) }]);
+  assert.match(imported.notes.join('\n'), /STEP B-rep: 1 box/);
+  assert.equal(stepToScene(src).info.meshes, 1);
+});
+
+// A mapped item whose target is a transformation operator, and a file with no product.
+function mappedOperatorStep(target, extra = '') {
+  const base = brepStep([boxFaces(0, 0, 0, 2, 4, 6)]);
+  const shell = base.match(/#(\d+)=CLOSED_SHELL/)[1];
+  const lines = [`#900=AXIS2_PLACEMENT_3D('',#901,#902,#903);`, `#901=CARTESIAN_POINT('',(0.,0.,0.));`, `#902=DIRECTION('',(0.,0.,1.));`, `#903=DIRECTION('',(1.,0.,0.));`,
+    `#904=(GEOMETRIC_REPRESENTATION_CONTEXT(3)REPRESENTATION_CONTEXT('',''));`, `#905=SHAPE_REPRESENTATION('part',(#${shell},#900),#904);`,
+    `#908=DIRECTION('',(0.,1.,0.));`, `#910=CARTESIAN_POINT('',(20.,0.,0.));`, `#911=DIRECTION('',(0.,0.,1.));`, target,
+    `#920=REPRESENTATION_MAP(#900,#905);`, `#921=MAPPED_ITEM('',#920,#919);`, `#990=SHAPE_REPRESENTATION('assembly',(#921),#904);`];
+  if (extra) lines.push(extra);
+  return base.replace('ENDSEC;\nEND-ISO', `${lines.join('\n')}\nENDSEC;\nEND-ISO`);
+}
+
+async function placedBounds(src, want, boxes = 1) {
+  const imported = await importFiles([{ name: 'placed.step', bytes: enc(src) }]);
+  assert.match(imported.notes.join('\n'), new RegExp(`STEP B-rep: ${boxes} box`));
+  const doc = compile(imported.text);
+  assert.ok(doc.ok, doc.diagnostics.map((d) => d.message).join('\n'));
+  boundsClose(tightBounds(doc), want, 1e-4);
+  boundsClose(tightBounds(stepToScene(src)), want, 1e-4);
+}
+
+test('a mapped item placed by a transformation operator that names axis3 lands at x 20', async () => {
+  const src = mappedOperatorStep(`#919=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',$,#903,#908,#910,1.,#911);`);
+  await placedBounds(src, { min: [20, 0, -4], max: [22, 6, 0] });
+});
+
+for (const [form, target] of [['names axis3', `(CARTESIAN_TRANSFORMATION_OPERATOR('',$,#903,#908,#910,1.)CARTESIAN_TRANSFORMATION_OPERATOR_3D(#911))`],
+  ['writes its name on FUNCTIONALLY_DEFINED_TRANSFORMATION', `(FUNCTIONALLY_DEFINED_TRANSFORMATION('',$)CARTESIAN_TRANSFORMATION_OPERATOR(#903,#908,#910,1.)CARTESIAN_TRANSFORMATION_OPERATOR_3D(#911))`]]) {
+  test(`a mapped item placed by a complex transformation operator that ${form} lands at x 20`, async () => {
+    await placedBounds(mappedOperatorStep(`#919=${target};`), { min: [20, 0, -4], max: [22, 6, 0] });
+  });
+}
+
+test('a mapped item scaled by a complex transformation operator is twice the size in both readers', async () => {
+  const src = mappedOperatorStep(`#919=(CARTESIAN_TRANSFORMATION_OPERATOR('',$,#903,#908,#910,2.)CARTESIAN_TRANSFORMATION_OPERATOR_3D());`);
+  await placedBounds(src, { min: [20, 0, -8], max: [24, 12, 0] });
+});
+
+test('a mapped item scaled by a transformation operator is twice the size in both readers', async () => {
+  const src = mappedOperatorStep(`#919=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',$,#903,#908,#910,2.);`);
+  await placedBounds(src, { min: [20, 0, -8], max: [24, 12, 0] });
+});
+
+test('with no product, a relationship does not hide the assembly that holds the mapped item', async () => {
+  const src = mappedOperatorStep(`#919=AXIS2_PLACEMENT_3D('',#910,#902,#903);`, `#930=SHAPE_REPRESENTATION_RELATIONSHIP('','',#905,#990);`);
+  await placedBounds(src, { min: [20, 0, -4], max: [22, 6, 0] });
+});
+
+// How files place a 2 by 4 by 6 box, and where each copy must land: bounds in the file's own axes, both readers.
+const PLACE = [`#900=AXIS2_PLACEMENT_3D('',#901,#902,#903);`, `#901=CARTESIAN_POINT('',(0.,0.,0.));`, `#902=DIRECTION('',(0.,0.,1.));`, `#903=DIRECTION('',(1.,0.,0.));`, `#906=DIRECTION('',(0.,1.,0.));`,
+  `#907=DIRECTION('',(0.,0.,-1.));`, `#908=DIRECTION('',(-1.,0.,0.));`, `#909=DIRECTION('',(0.,-1.,0.));`, `#910=CARTESIAN_POINT('',(20.,0.,0.));`, `#911=AXIS2_PLACEMENT_3D('',#910,#902,#903);`,
+  `#912=CARTESIAN_POINT('',(40.,0.,0.));`, `#913=AXIS2_PLACEMENT_3D('',#912,#902,#903);`, `#904=(GEOMETRIC_REPRESENTATION_CONTEXT(3)REPRESENTATION_CONTEXT('',''));`];
+const partRep = (shells = 1) => {
+  const base = brepStep(Array.from({ length: shells }, () => boxFaces(0, 0, 0, 2, 4, 6)));
+  return { base, shells: [...base.matchAll(/#(\d+)=CLOSED_SHELL/g)].map((m) => m[1]), face: base.match(/#(\d+)=FACE\(/)[1] };
+};
+const shape = (id, items) => `#${id}=SHAPE_REPRESENTATION('',(${items.map((i) => `#${i}`).join(',')}),#904);`;
+const product = (id, rep) => [`#${id}=PRODUCT('p${id}','','',());`, `#${id + 1}=PRODUCT_DEFINITION('','',#${id},#${id});`, `#${id + 2}=PRODUCT_DEFINITION_SHAPE('','',#${id + 1});`, `#${id + 3}=SHAPE_DEFINITION_REPRESENTATION(#${id + 2},#${rep});`];
+// part (product 930, representation 920) in assembly (product 940, representation 921)
+const occurrence = (id, target, { items = `#900,#${target}`, reps = '#920,#921', context = true } = {}) => [`#${id}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#941,#931,$);`, `#${id + 1}=PRODUCT_DEFINITION_SHAPE('','',#${id});`,
+  `#${id + 2}=ITEM_DEFINED_TRANSFORMATION('','',${items});`, `#${id + 3}=(REPRESENTATION_RELATIONSHIP('','',${reps})REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#${id + 2})SHAPE_REPRESENTATION_RELATIONSHIP());`,
+  ...(context ? [`#${id + 4}=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#${id + 3},#${id + 1});`] : [])];
+const assembled = (...more) => ({ shells: [s0] }) => [shape(920, [s0, 900]), shape(921, [900, 911, 913]), ...product(930, 920), ...product(940, 921), ...more.flat()];
+const operated = (operator, ...more) => ({ shells: [s0] }) => [shape(920, [s0, 900]), `#950=${operator};`, `#951=REPRESENTATION_MAP(#900,#920);`, `#952=MAPPED_ITEM('',#951,#950);`, shape(921, [952]), ...product(940, 921), ...more.flat()];
+const operator3 = (args) => `CARTESIAN_TRANSFORMATION_OPERATOR_3D('',$,${args})`;
+const AT_0 = '0..2 0..4 0..6', AT_20 = '20..22 0..4 0..6', AT_40 = '40..42 0..4 0..6';
+
+for (const [name, lines, want] of [
+  ['an occurrence whose items are written the other way around', assembled(occurrence(960, 911, { items: '#911,#900' })), [AT_20]],
+  ['an occurrence that names the assembly first', assembled(occurrence(960, 911, { items: '#911,#900', reps: '#921,#920' })), [AT_20]],
+  ['an occurrence that names the assembly first and the items the other way around', assembled(occurrence(960, 911, { reps: '#921,#920' })), [AT_20]],
+  ['two occurrences without a CONTEXT_DEPENDENT_SHAPE_REPRESENTATION', assembled(occurrence(960, 911, { context: false }), occurrence(970, 913, { context: false })), [AT_20, AT_40]],
+  ['an occurrence without one that names the assembly first', assembled(occurrence(960, 911, { items: '#911,#900', reps: '#921,#920', context: false })), [AT_20]],
+  ['an occurrence beside a plain relationship of the same representations', assembled(occurrence(960, 911), `#970=SHAPE_REPRESENTATION_RELATIONSHIP('','',#920,#921);`), [AT_20]],
+  ['a mapped part that is a product too', operated(`AXIS2_PLACEMENT_3D('',#910,#902,#903)`, product(930, 920)), [AT_20]],
+  ['a face that a dimension names by itself', (p) => [...assembled(occurrence(960, 911))(p), `#970=SHAPE_ASPECT('','',#932,.T.);`, `#971=PROPERTY_DEFINITION('','',#970);`, shape(972, [p.face]), `#973=SHAPE_DEFINITION_REPRESENTATION(#971,#972);`], [AT_20]],
+  ['a second solid that no representation holds', assembled(occurrence(960, 911)), [AT_0, AT_20]],
+  ['a second solid whose placement cannot be read', (p) => [...assembled(occurrence(960, 911))(p), shape(980, [p.shells[1], 900]), `#981=REPRESENTATION_MAP(#900,#980);`, `#982=AXIS2_PLACEMENT_2D('',#910,#903);`, `#983=MAPPED_ITEM('',#981,#982);`, shape(984, [983]), ...product(985, 984)], [AT_0, AT_20]],
+  ['an operator without axis1', operated(operator3('$,#906,#910,1.,#902')), [AT_20]],
+  ['an operator mirrored by axis3', operated(operator3('#903,#906,#910,1.,#907')), ['20..22 0..4 -6..0']],
+  ['an operator mirrored by axis2', operated(operator3('#903,#909,#910,1.,#902')), ['20..22 -4..0 0..6']],
+  ['an operator mirrored by axis2 without axis3', operated(operator3('#903,#909,#910,1.,$')), ['20..22 -4..0 0..6']],
+  ['an operator that mirrors and scales', operated(operator3('#908,#906,#910,2.,#902')), ['16..20 0..8 0..12']],
+]) {
+  const boxes = name.startsWith('a second solid') ? 2 : 1;
+  test(`STEP placement: ${name}`, () => {
+    const part = partRep(boxes);
+    const src = part.base.replace('ENDSEC;\nEND-ISO', `${[...PLACE, ...lines(part)].join('\n')}\nENDSEC;\nEND-ISO`);
+    const exact = compile(stepToExact(src, { up: 'y' }).text);
+    assert.ok(exact.ok, exact.diagnostics.map((d) => d.message).join('\n'));
+    assert.deepEqual(copies(stepToScene(src, { up: 'y' })), want, 'triangles');
+    assert.deepEqual(copies(exact), want, 'exact');
+  });
+}
+
+/** The bounds of every instance, sorted. */
+function copies(built) {
+  const { scene } = built;
+  return Array.from({ length: scene.count }, (_, i) => {
+    const m = scene.matrices.subarray(i * 16, i * 16 + 16);
+    const p = takeMesh(built, scene.geometries[scene.geom[i]]).positions;
+    return [0, 1, 2].map((k) => {
+      let lo = Infinity, hi = -Infinity;
+      for (let v = 0; v < p.length; v += 3) {
+        const w = m[k] * p[v] + m[k + 4] * p[v + 1] + m[k + 8] * p[v + 2] + m[k + 12];
+        lo = Math.min(lo, w);
+        hi = Math.max(hi, w);
+      }
+      return `${Math.round(lo * 1e3) / 1e3 + 0}..${Math.round(hi * 1e3) / 1e3 + 0}`;
+    }).join(' ');
+  }).sort();
+}
+
+test('copies of a STEP part share one mesh', () => {
+  const part = partRep();
+  const src = part.base.replace('ENDSEC;\nEND-ISO', `${[...PLACE, ...assembled(occurrence(960, 911), occurrence(970, 913))(part)].join('\n')}\nENDSEC;\nEND-ISO`);
+  const { scene } = stepToScene(src);
+  assert.equal(scene.count, 2);
+  assert.equal(scene.geometries.length, 1);
+});
