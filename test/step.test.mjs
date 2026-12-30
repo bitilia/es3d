@@ -857,3 +857,39 @@ test('a solid the presented representation already holds is not drawn again by a
   assert.match(imported.notes.join('\n'), /STEP B-rep: 1 box/);
   assert.equal(stepToScene(src).info.meshes, 1);
 });
+
+// A mapped item whose target is a transformation operator, and a file with no product.
+function mappedOperatorStep(target, extra = '') {
+  const base = brepStep([boxFaces(0, 0, 0, 2, 4, 6)]);
+  const shell = base.match(/#(\d+)=CLOSED_SHELL/)[1];
+  const lines = [`#900=AXIS2_PLACEMENT_3D('',#901,#902,#903);`, `#901=CARTESIAN_POINT('',(0.,0.,0.));`, `#902=DIRECTION('',(0.,0.,1.));`, `#903=DIRECTION('',(1.,0.,0.));`,
+    `#904=(GEOMETRIC_REPRESENTATION_CONTEXT(3)REPRESENTATION_CONTEXT('',''));`, `#905=SHAPE_REPRESENTATION('part',(#${shell},#900),#904);`,
+    `#908=DIRECTION('',(0.,1.,0.));`, `#910=CARTESIAN_POINT('',(20.,0.,0.));`, `#911=DIRECTION('',(0.,0.,1.));`, target,
+    `#920=REPRESENTATION_MAP(#900,#905);`, `#921=MAPPED_ITEM('',#920,#919);`, `#990=SHAPE_REPRESENTATION('assembly',(#921),#904);`];
+  if (extra) lines.push(extra);
+  return base.replace('ENDSEC;\nEND-ISO', `${lines.join('\n')}\nENDSEC;\nEND-ISO`);
+}
+
+async function placedBounds(src, want, boxes = 1) {
+  const imported = await importFiles([{ name: 'placed.step', bytes: enc(src) }]);
+  assert.match(imported.notes.join('\n'), new RegExp(`STEP B-rep: ${boxes} box`));
+  const doc = compile(imported.text);
+  assert.ok(doc.ok, doc.diagnostics.map((d) => d.message).join('\n'));
+  boundsClose(tightBounds(doc), want, 1e-4);
+  boundsClose(tightBounds(stepToScene(src)), want, 1e-4);
+}
+
+test('a mapped item placed by a transformation operator that names axis3 lands at x 20', async () => {
+  const src = mappedOperatorStep(`#919=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',$,#903,#908,#910,1.,#911);`);
+  await placedBounds(src, { min: [20, 0, -4], max: [22, 6, 0] });
+});
+
+test('a mapped item scaled by a transformation operator is twice the size in both readers', async () => {
+  const src = mappedOperatorStep(`#919=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',$,#903,#908,#910,2.);`);
+  await placedBounds(src, { min: [20, 0, -8], max: [24, 12, 0] });
+});
+
+test('with no product, a relationship does not hide the assembly that holds the mapped item', async () => {
+  const src = mappedOperatorStep(`#919=AXIS2_PLACEMENT_3D('',#910,#902,#903);`, `#930=SHAPE_REPRESENTATION_RELATIONSHIP('','',#905,#990);`);
+  await placedBounds(src, { min: [20, 0, -4], max: [22, 6, 0] });
+});

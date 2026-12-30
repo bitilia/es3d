@@ -1278,15 +1278,21 @@ function frameMatrix(entities, ref) {
 
 /** The matrix of a CARTESIAN_TRANSFORMATION_OPERATOR_3D (or 2D), or null. */
 function operatorMatrix(entities, e) {
-  const op = part(e, 'CARTESIAN_TRANSFORMATION_OPERATOR_3D') || part(e, 'CARTESIAN_TRANSFORMATION_OPERATOR_2D');
-  if (!op) return null;
-  const r = op.args.filter((a) => a && a.ref);
-  const o = coordsOf(entities, r[r.length - 1]);
+  const base = part(e, 'CARTESIAN_TRANSFORMATION_OPERATOR');
+  const op3 = part(e, 'CARTESIAN_TRANSFORMATION_OPERATOR_3D');
+  const op2 = part(e, 'CARTESIAN_TRANSFORMATION_OPERATOR_2D');
+  if (!base && !op3 && !op2) return null;
+  // A simple instance lists name, description, axis1, axis2, local_origin, scale and, in 3D, axis3.
+  // A complex instance puts the first four on CARTESIAN_TRANSFORMATION_OPERATOR and axis3 on the 3D part.
+  const args = base ? base.args : (op3 || op2).args;
+  const axis1 = base ? args[0] : args[2];
+  const axis2 = base ? args[1] : args[3];
+  const o = coordsOf(entities, base ? args[2] : args[4]);
   if (!o) return null;
-  const scaleArg = op.args.find((a) => typeof a === 'number');
-  const s = scaleArg > 0 ? scaleArg : 1;
-  let x = directionOf(entities, r[0]);
-  let y = directionOf(entities, r[1]);
+  const scaleArg = base ? args[3] : args[5];
+  const s = typeof scaleArg === 'number' && scaleArg > 0 ? scaleArg : 1;
+  let x = directionOf(entities, axis1);
+  let y = directionOf(entities, axis2);
   if (!x) x = y ? [y[1], -y[0], 0] : [1, 0, 0];
   if (!y) y = [-x[1], x[0], 0];
   // Gram-Schmidt, as placementFrame does
@@ -1295,7 +1301,7 @@ function operatorMatrix(entities, e) {
   const yl = Math.hypot(y[0], y[1], y[2]) || 1;
   y = y.map((v) => v / yl);
   let z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
-  const axis3 = part(e, 'CARTESIAN_TRANSFORMATION_OPERATOR_3D') && directionOf(entities, r[2] === r[r.length - 1] ? null : r[2]);
+  const axis3 = op3 && directionOf(entities, base ? op3.args[0] : op3.args[6]);
   if (axis3 && axis3[0] * z[0] + axis3[1] * z[1] + axis3[2] * z[2] < 0) z = z.map((v) => -v);
   return [x[0] * s, x[1] * s, x[2] * s, 0, y[0] * s, y[1] * s, y[2] * s, 0, z[0] * s, z[1] * s, z[2] * s, 0, o[0], o[1], o.length > 2 ? o[2] : 0, 1];
 }
@@ -1378,6 +1384,21 @@ export function placedGeometry(entities) {
     if (!links.has(a)) links.set(a, []);
     links.get(a).push({ other: b, rel });
   };
+  const mappedBy = new Map(); // mapped representation id -> representations that map it
+  for (const e of entities.values()) {
+    if (!isRepresentation(e)) continue;
+    for (const id of representationItems(e)) {
+      const item = entities.get(id);
+      const mi = item && part(item, 'MAPPED_ITEM');
+      if (!mi) continue;
+      const map = entities.get(refList(mi.args)[0]);
+      const rm = map && part(map, 'REPRESENTATION_MAP');
+      const mappedId = rm && refList(rm.args)[1];
+      if (!mappedId) continue;
+      if (!mappedBy.has(mappedId)) mappedBy.set(mappedId, new Set());
+      mappedBy.get(mappedId).add(e.id);
+    }
+  }
   for (const e of entities.values()) {
     const rr = part(e, 'REPRESENTATION_RELATIONSHIP') || part(e, 'SHAPE_REPRESENTATION_RELATIONSHIP');
     if (!rr || occurrenceRels.has(e.id)) continue;
@@ -1413,13 +1434,13 @@ export function placedGeometry(entities) {
   }
   let roots = [...presented].filter((id) => !components.has(id));
   if (!presented.size) {
-    // no product names a shape: a representation that nothing maps, relates or uses is a root
+    // no product names a shape: a representation that holds a mapped item, and that nothing maps, is a root.
+    // A relationship is followed from that root, so it does not make the representation used.
     const used = new Set();
     for (const e of entities.values()) {
       const rm = part(e, 'REPRESENTATION_MAP');
       if (rm) for (const id of refList(rm.args)) used.add(id);
     }
-    for (const [a, list] of links) for (const l of list) used.add(l.other);
     for (const e of entities.values()) if (isRepresentation(e) && !used.has(e.id) && representationItems(e).some((id) => has(entities.get(id) || { parts: [] }, 'MAPPED_ITEM'))) roots.push(e.id);
     roots = roots.filter((id) => !components.has(id));
   }
@@ -1480,6 +1501,9 @@ if (!roots.length) return null;
       else if (has(e, 'TESSELLATED_SHELL') || e.parts.some((p) => TESS_TYPES.has(p.name))) emit(out.tess, id, matrix, id);
     }
     for (const l of links.get(repId) || []) {
+      // a map already places the mapped representation; the relationship must not place it again,
+      // and must not walk back into the representation that holds the map
+      if (mappedBy.get(repId)?.has(l.other) || mappedBy.get(l.other)?.has(repId)) continue;
       const m = relationshipMatrix(entities, l.rel, l.other, repId);
       if (m) walk(l.other, mat4.multiply(new Array(16), matrix, m), depth + 1);
     }

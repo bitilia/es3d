@@ -1188,7 +1188,17 @@ export function stepToExact(input, { up = 'z', name = '' } = {}) {
     // a mapped item or an assembly occurrence places the shell
     if (shell.matrix) {
       const m = shell.matrix;
-      for (const [k, v] of Object.entries(placement([m[12], m[13], m[14]], [m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]], fmt).attrs)) g.setAttr(k, v);
+      const axis = (i) => {
+        const v = [m[i], m[i + 1], m[i + 2]];
+        const s = Math.hypot(v[0], v[1], v[2]) || 1;
+        return { v: [v[0] / s, v[1] / s, v[2] / s], s };
+      };
+      const x = axis(0), y = axis(4), z = axis(8);
+      for (const [k, v] of Object.entries(placement([m[12], m[13], m[14]], x.v, y.v, z.v, fmt).attrs)) g.setAttr(k, v);
+      if (Math.abs(x.s - 1) > 1e-9 || Math.abs(y.s - 1) > 1e-9 || Math.abs(z.s - 1) > 1e-9) {
+        const same = Math.abs(x.s - y.s) < 1e-9 && Math.abs(y.s - z.s) < 1e-9;
+        g.setAttr('scale', same ? fmt(x.s) : [x.s, y.s, z.s].map(fmt).join(','));
+      }
     }
     stats.faces += shell.faces.length;
     const solid = wholeSolid(shell, fmt, tol);
