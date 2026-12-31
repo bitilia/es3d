@@ -196,6 +196,22 @@ test('strips, fans and an inline coordinate list', () => {
   assert.ok(near(worldPoints(inline), 0, 2, 0));
 });
 
+test('a COORDINATES_LIST gives the points of a tessellated face', () => {
+  const s = stepToScene(stepFile(`
+#1=COORDINATES_LIST('',3,((0.,0.,0.),(2.,0.,0.),(0.,4.,0.)));
+#2=TRIANGULATED_SURFACE_SET('',#1,0,$,$,((1,2,3)));
+#5=(GEOMETRIC_REPRESENTATION_CONTEXT(3)REPRESENTATION_CONTEXT('',''));
+#6=TESSELLATED_SHAPE_REPRESENTATION('',(#2),#5);
+#7=PRODUCT('p','','',());
+#8=PRODUCT_DEFINITION('','',#7,#7);
+#9=PRODUCT_DEFINITION_SHAPE('','',#8);
+#10=SHAPE_DEFINITION_REPRESENTATION(#9,#6);
+`), { up: 'y' });
+  assert.equal(s.info.triangles, 1);
+  const pts = worldPoints(s);
+  assert.ok(near(pts, 2, 0, 0) && near(pts, 0, 4, 0), JSON.stringify(pts));
+});
+
 test('comments, doubled quotes and odd number spellings survive', () => {
   const text = stepFile(`
 #1=CARTESIAN_POINT('it''s a point',(0.,0.,0.));
