@@ -7,7 +7,8 @@
 //
 // Prims (UsdGeom): Cube.size is one edge, so another box is a Cube of size 1 plus a
 // scale. Cylinder, Cone, Capsule and Plane default to axis "Z", so axis is always
-// written. A frustum is a mesh. Capsule.height leaves out the hemispheres: h − 2r.
+// written. A frustum is a mesh, and so is a cylinder or cone with caps="false",
+// because USD Cylinder and Cone are closed. Capsule.height leaves out the hemispheres: h − 2r.
 // extent is the local bound and goes with every size. Meshes are "rightHanded" with
 // subdivisionScheme "none".
 //
@@ -17,6 +18,9 @@
 // Materials are UsdPreviewSurface with a linear diffuseColor. There is no unlit preview
 // shader, so an unlit material is written as diffuse and noted. Lights and cameras are
 // only counted in the notes.
+//
+// Import: a mesh whose doubleSided is true uses a material with doubleSided. A mesh
+// that leaves the field out stays one-sided.
 //
 // Reuse: a geometry used more than once is a prototype under an invisible Xform. Repeat
 // and scatter become a PointInstancer; a copy that shears is an Xform with a matrix4d.
@@ -145,6 +149,10 @@ export function exportUSD(model) {
     if (s.kind === 'sphere') {
       const r = s.radius;
       return { type: 'Sphere', body: `double radius = ${n(r)}\nfloat3[] extent = ${extent([-r, -r, -r], [r, r, r])}\n`, local: null };
+    }
+    if ((s.kind === 'cylinder' || s.kind === 'cone') && s.caps === false) {
+      const mesh = model.bakedMesh(shape.entry);
+      return { type: 'Mesh', body: meshBody(mesh, shape.doubleSided), local: null, matrix: shape.meshMatrix, note: `open-${s.kind}` };
     }
     if (s.kind === 'cylinder') {
       const r = s.radius, h = s.height;
@@ -281,6 +289,8 @@ export function exportUSD(model) {
 
   if (unlit) notes.push(`${unlit.toLocaleString('en-US')} unlit material${unlit === 1 ? '' : 's'} written as a diffuse colour (UsdPreviewSurface has no unlit shader).`);
   const say = (key, text) => { if (tally.get(key)) notes.push(text(tally.get(key))); };
+  say('open-cylinder', (k) => `${k.toLocaleString('en-US')} open cylinder${k === 1 ? '' : 's'} written as a mesh (USD Cylinder is closed).`);
+  say('open-cone', (k) => `${k.toLocaleString('en-US')} open cone${k === 1 ? '' : 's'} written as a mesh (USD Cone is closed).`);
   say('frustum', (k) => `${k.toLocaleString('en-US')} frustum${k === 1 ? '' : 's'} written as a mesh (USD Cylinder has one radius).`);
   say('torus', (k) => `${k.toLocaleString('en-US')} torus${k === 1 ? '' : 'es'} written as a mesh (USD has no torus).`);
   say('extrude', (k) => `${k.toLocaleString('en-US')} extrusion${k === 1 ? '' : 's'} written as a mesh (USD has no extrusion).`);
@@ -468,7 +478,8 @@ function emitPrim(prim, lib, materials, paint, notes, parent, inherited) {
   const own = ownText(prim.body);
   const local = readXform(own, prim.name);
   const matrix = combine(parent, local);
-  const style = paint(own, materials) || inherited || '';
+  const ownStyle = paint(own, materials);
+  let style = ownStyle || inherited || '';
   // A typeless def takes its type from the prototype it references.
   if (prim.type === 'Xform' || prim.type === '') {
     const ref = /references\s*=\s*<([^>]+)>/.exec(prim.meta);
@@ -483,8 +494,18 @@ function emitPrim(prim, lib, materials, paint, notes, parent, inherited) {
     if (prim.type !== 'Shader' && prim.type !== 'Material' && prim.type !== 'Scope') notes.push(`${prim.type} ${prim.name} was omitted.`);
     return [];
   }
+  // doubleSided sits on the mesh, not on the material binding, so it is read from the prim that is drawn.
+  if (prim.type === 'Mesh' && meshDoubleSided(prim.body)) style = paint.bothSides(style, !!ownStyle);
   const tag = gprimTag(prim, notes, matrix, style);
   return tag ? [tag] : [];
+}
+
+/** USD writes the flag as 1 or true. A mesh that leaves it out, or sets 0, stays one-sided. */
+function meshDoubleSided(body) {
+  const hit = /(?:^|\n)\s*(?:uniform\s+)?bool\s+doubleSided\s*=\s*([^\s#]+)/.exec(body);
+  if (!hit) return false;
+  const value = hit[1].replace(/,$/, '');
+  return value === '1' || value === 'true';
 }
 
 function emitInstancer(prim, lib, materials, paint, notes, parent) {
@@ -715,7 +736,7 @@ function readPreview(body, matName) {
 
 function makePaint(lines) {
   let seq = 0;
-  return (body, materials) => {
+  const paint = (body, materials) => {
     const bind = /material:binding\s*=\s*<([^>]+)>/.exec(body);
     if (!bind) return '';
     const mat = materials.get(bind[1].split('/').pop());
@@ -730,6 +751,29 @@ function makePaint(lines) {
     lines.push(`<material id="${id}" ${bits.join(' ')}/>`);
     return ` material="${id}"`;
   };
+  // A new material, so a parent binding shared with a one-sided sibling stays one-sided.
+  paint.bothSides = (style, own) => {
+    const bits = [];
+    const ref = /material="([^"]+)"/.exec(style);
+    if (ref) {
+      const index = lines.findIndex((entry) => entry.startsWith(`<material id="${ref[1]}"`));
+      // This mesh wrote the material, so the flag can go on it. A shared binding gets a copy.
+      if (own && index >= 0) {
+        lines[index] = lines[index].replace(/\/>$/, ' doubleSided="true"/>');
+        return style;
+      }
+      const line = index >= 0 ? lines[index] : '';
+      const attrs = line ? line.replace(/^<material id="[^"]+"\s*/, '').replace(/\/>$/, '').trim() : '';
+      if (attrs) bits.push(attrs);
+    } else {
+      const color = /color="([^"]+)"/.exec(style);
+      if (color) bits.push(`color="${color[1]}"`);
+    }
+    const id = `m${seq++}`;
+    lines.push(`<material id="${id}" ${[...bits, 'doubleSided="true"'].join(' ')}/>`);
+    return ` material="${id}"`;
+  };
+  return paint;
 }
 
 function linearToSrgb(c) {
