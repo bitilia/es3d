@@ -676,3 +676,34 @@ test('Packed glTF: a shape that starts at size 0 can grow', async () => {
     assert.ok(scales.every((v) => v > 0.99), `instances are baked at ${scales}`);
   }
 });
+
+/** Bounds of the one imported shape, Classic and XML alike. */
+async function x3dBounds(name, text) {
+  const { text: es3d } = await read(name, text);
+  const scene = compile(es3d);
+  assert.ok(scene.ok, `${es3d}\n${scene.diagnostics.map((d) => d.message).join('\n')}`);
+  return scene.scene.bounds;
+}
+
+function nearBounds(got, min, max) {
+  for (let i = 0; i < 3; i++) {
+    assert.ok(Math.abs(got.min[i] - min[i]) < 1e-4, `min ${got.min} != ${min}`);
+    assert.ok(Math.abs(got.max[i] - max[i]) < 1e-4, `max ${got.max} != ${max}`);
+  }
+}
+
+test('X3D: Transform center is the point rotation turns about', async () => {
+  const classic = '#X3D V4.0 utf8\nTransform { center 1 0 0 rotation 0 0 1 1.5707963 children [ Shape { geometry Box { } } ] }\n';
+  const xml = '<X3D><Scene><Transform center="1 0 0" rotation="0 0 1 1.5707963"><Shape><Box/></Shape></Transform></Scene></X3D>';
+  // Same placement as translate(1,0,0) rotateZ(90) translate(-1,0,0).
+  nearBounds(await x3dBounds('center.x3dv', classic), [0, -2, -1], [2, 0, 1]);
+  nearBounds(await x3dBounds('center.x3d', xml), [0, -2, -1], [2, 0, 1]);
+});
+
+test('X3D: scaleOrientation turns the axes that scale uses', async () => {
+  const classic = '#X3D V4.0 utf8\nTransform { scale 2 1 1 scaleOrientation 0 0 1 0.785398 children [ Shape { geometry Box { } } ] }\n';
+  const xml = '<X3D><Scene><Transform scale="2 1 1" scaleOrientation="0 0 1 0.785398"><Shape><Box/></Shape></Transform></Scene></X3D>';
+  // Same placement as rotateZ(45) scale(2,1,1) rotateZ(-45).
+  nearBounds(await x3dBounds('orient.x3dv', classic), [-2, -2, -1], [2, 2, 1]);
+  nearBounds(await x3dBounds('orient.x3d', xml), [-2, -2, -1], [2, 2, 1]);
+});
