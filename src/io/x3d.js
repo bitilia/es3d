@@ -2,7 +2,8 @@
 // `#X3D V4.0 utf8`. The XML encoding holds the same graph and is read too.
 //
 // Geometry (clause 13): Box size is full edge lengths, default 2 2 2. Sphere radius 1.
-// Cylinder radius 1 and height 2 along Y; Cone the same, apex up. An Extrusion's
+// Cylinder radius 1 and height 2 along Y; Cone the same, apex up. A Cylinder or Cone
+// with one cap off, or with side FALSE, is read as the faces it still draws. An Extrusion's
 // crossSection is (x, z) in the Y=0 plane; a straight spine along +Y uses the identity
 // frame, and a closed spine repeats its first point (§13.3.5). Faces are
 // counter-clockwise from outside unless ccw is FALSE, and a face list need not end in
@@ -982,6 +983,42 @@ function materialAttrs(appearance, ctx) {
   return ` material="${id}"`;
 }
 
+/** Sides of the fixed tessellation a partial cylinder or cone is written with. */
+const ROUND_SIDES = 48;
+
+/**
+ * A filled disc of `radius` at height `y`, as a mesh: `up` faces +Y (a top), else −Y (a bottom).
+ * The rim points are those of a cylinder or cone with `segments` ROUND_SIDES, so the disc meets the side.
+ */
+function discMesh(radius, y, up) {
+  const pos = [0, y, 0];
+  const index = [];
+  for (let i = 0; i <= ROUND_SIDES; i++) {
+    const ph = ((i % ROUND_SIDES) / ROUND_SIDES) * Math.PI * 2;
+    pos.push(radius * Math.cos(ph), y, -radius * Math.sin(ph));
+  }
+  for (let i = 0; i < ROUND_SIDES; i++) {
+    if (up) index.push(0, i + 1, i + 2);
+    else index.push(0, i + 2, i + 1);
+  }
+  return `<mesh positions="${fixedList(pos, DIGITS)}" indices="${intList(index)}"/>`;
+}
+
+/**
+ * A cylinder or cone that X3D draws with one cap only, or without its side: ES3D's single `caps`
+ * flag cannot say that, so the faces that remain are written, the side with a fixed tessellation
+ * that the caps' rim matches. The radius and height stay those of the file.
+ */
+function roundFaces(kind, radius, height, topRadius, top, bottom, side, id, style) {
+  const parts = [];
+  if (side) parts.push(`<${kind} radius="${n(radius)}" height="${n(height)}" segments="${ROUND_SIDES}" caps="false"/>`);
+  if (top) parts.push(discMesh(topRadius, height / 2, true));
+  if (bottom) parts.push(discMesh(radius, -height / 2, false));
+  if (!parts.length) return '';
+  if (parts.length === 1) return parts[0].replace('<mesh', `<mesh${id}${style}`);
+  return `<group${id}${style}>\n${parts.join('\n')}\n</group>`;
+}
+
 function emitGeom(node, id, style, ctx) {
   const f = node.fields || {};
   if (node.name === 'Box') {
@@ -995,14 +1032,21 @@ function emitGeom(node, id, style, ctx) {
   if (node.name === 'Cylinder') {
     const r = typeof f.radius === 'number' ? f.radius : 1;
     const h = typeof f.height === 'number' ? f.height : 2;
-    const caps = f.top !== 'FALSE' && f.bottom !== 'FALSE';
-    return `<cylinder${id}${style} radius="${n(r)}" height="${n(h)}"${caps ? '' : ' caps="false"'}/>`;
+    const top = f.top !== 'FALSE';
+    const bottom = f.bottom !== 'FALSE';
+    if (f.side !== 'FALSE' && top === bottom) {
+      return `<cylinder${id}${style} radius="${n(r)}" height="${n(h)}"${top ? '' : ' caps="false"'}/>`;
+    }
+    return roundFaces('cylinder', r, h, r, top, bottom, f.side !== 'FALSE', id, style);
   }
   if (node.name === 'Cone') {
     const r = typeof f.bottomRadius === 'number' ? f.bottomRadius : 1;
     const h = typeof f.height === 'number' ? f.height : 2;
     const caps = f.bottom !== 'FALSE';
-    return `<cone${id}${style} radius="${n(r)}" height="${n(h)}"${caps ? '' : ' caps="false"'}/>`;
+    if (f.side !== 'FALSE') {
+      return `<cone${id}${style} radius="${n(r)}" height="${n(h)}"${caps ? '' : ' caps="false"'}/>`;
+    }
+    return roundFaces('cone', r, h, 0, false, caps, false, id, style);
   }
   if (node.name === 'Extrusion') return emitExtrusion(node, id, style, ctx);
   if (node.name === 'IndexedFaceSet' || node.name === 'IndexedLineSet') return emitIndexed(node, id, style, ctx);
