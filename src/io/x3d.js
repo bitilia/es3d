@@ -22,7 +22,7 @@
 import * as mat4 from '../math/mat4.js';
 import { linearToSrgb, colorToShortHex } from '../format/colors.js';
 import { matrixToTransformString } from '../transform/transform.js';
-import { DIGITS, n, numList, trsOf, axisAngle, metresPerUnit } from './text-encode.js';
+import { DIGITS, METRES_PER_UNIT, n, numList, trsOf, axisAngle, metresPerUnit } from './text-encode.js';
 import { decimal, numberEnd } from './text-scan.js';
 import { fixedList, intList } from './text-writer.js';
 import { repeatCopies, scatterCopies, paint } from './export-model.js';
@@ -561,7 +561,9 @@ export function importX3D(text) {
   while (i < tokens.length) {
     if (tokens[i].t === 'word' && STATEMENTS.has(tokens[i].v)) {
       if (tokens[i].v === 'ROUTE') notes.push('A ROUTE was ignored.');
-      i = skipStatement(tokens, i);
+      const end = skipStatement(tokens, i);
+      if (tokens[i].v === 'UNIT') readUnit(tokens.slice(i + 1, end).map((t) => t.v), ctx);
+      i = end;
       continue;
     }
     const step = parseNode(tokens, i, ctx.defs);
@@ -577,12 +579,38 @@ const STATEMENTS = new Set(['PROFILE', 'COMPONENT', 'UNIT', 'META', 'ROUTE']);
 
 /** What the writers share: notes, nodes by DEF name, and the materials and ids written so far. */
 function newContext(notes) {
-  return { notes, defs: new Map(), materials: [], materialIds: new Map(), ids: new Set() };
+  return { notes, defs: new Map(), materials: [], materialIds: new Map(), ids: new Set(), unit: 'm' };
 }
+
+/**
+ * Read a UNIT statement, given as its words: `length Millimeters 0.001` or the
+ * attributes of an XML <unit>. A length unit ES3D knows becomes the document's
+ * unit. Any other factor has no ES3D unit, so the lengths stay as written and a
+ * note says so.
+ */
+function readUnit(words, ctx) {
+  const [category, name, factorText] = words;
+  if (category !== 'length') return;
+  const factor = Number(factorText);
+  if (!(factor > 0) || !Number.isFinite(factor)) {
+    ctx.notes.push(`UNIT length ${name} ${factorText} was ignored: the factor is not a positive number.`);
+    return;
+  }
+  const unit = Object.keys(METRES_PER_UNIT).find((u) => Math.abs(METRES_PER_UNIT[u] - factor) < 1e-9 * factor);
+  if (unit) {
+    ctx.unit = unit;
+    ctx.notes.push(`UNIT length ${name} ${factorText}: lengths are in ${UNIT_WORD[unit]}.`);
+  } else {
+    ctx.notes.push(`UNIT length ${name} ${factorText} is not a unit ES3D knows; lengths were kept as written.`);
+  }
+}
+
+const UNIT_WORD = { m: 'metres', cm: 'centimetres', mm: 'millimetres', km: 'kilometres', in: 'inches', ft: 'feet' };
 
 function documentOf(nodes, ctx) {
   const parts = nodes.map((node) => emitEs3d(node, ctx)).filter(Boolean);
-  return `<es3d version="1">\n${[...ctx.materials, ...parts].join('\n')}\n</es3d>\n`;
+  const unit = ctx.unit !== 'm' ? ` unit="${ctx.unit}"` : '';
+  return `<es3d version="1"${unit}>\n${[...ctx.materials, ...parts].join('\n')}\n</es3d>\n`;
 }
 
 /** The node itself, or the one it names with USE; null when there is none. */
@@ -1222,6 +1250,10 @@ function importX3DXml(text, notes) {
   const root = named(tags, 'x3d') || { children: tags };
   const scene = named(root.children, 'scene') || root;
   const ctx = newContext(notes);
+  const head = named(root.children, 'head');
+  for (const t of head ? head.children : []) {
+    if (t.name.toLowerCase() === 'unit') readUnit([t.attrs.category, t.attrs.name, t.attrs.conversionFactor], ctx);
+  }
   const nodes = scene.children.filter((t) => t.name !== 'ROUTE' && t.name !== 'head').map((t) => xmlNode(t, ctx.defs));
   return { text: documentOf(nodes, ctx), notes };
 }

@@ -677,6 +677,18 @@ test('Packed glTF: a shape that starts at size 0 can grow', async () => {
   }
 });
 
+test('X3D: a millimetre scene exported to X3D comes back in millimetres', async () => {
+  const src = '<es3d version="1" unit="mm"><box size="10 10 10"/></es3d>';
+  const { files } = exportFormat(src, 'x3dv');
+  assert.match(files[0].data, /UNIT length Millimeters 0\.001/);
+  const back = await read('scene.x3dv', files[0].data);
+  assert.match(back.text, /<es3d version="1" unit="mm">/);
+  assert.match(back.text, /<box [^>]*size="10 10 10"/);
+  assert.ok(back.notes.some((note) => /Millimeters/.test(note)), back.notes.join('\n'));
+  const xml = await read('scene.x3d', '<?xml version="1.0"?><X3D><head><unit category="length" name="Millimeters" conversionFactor="0.001"/></head><Scene><Shape><Box size="10 10 10"/></Shape></Scene></X3D>');
+  assert.match(xml.text, /<es3d version="1" unit="mm">/);
+});
+
 /** Bounds of the one imported shape, Classic and XML alike. */
 async function x3dBounds(name, text) {
   const { text: es3d } = await read(name, text);
