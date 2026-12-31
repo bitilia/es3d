@@ -7,7 +7,8 @@
 //
 // Prims (UsdGeom): Cube.size is one edge, so another box is a Cube of size 1 plus a
 // scale. Cylinder, Cone, Capsule and Plane default to axis "Z", so axis is always
-// written. A frustum is a mesh. Capsule.height leaves out the hemispheres: h − 2r.
+// written. A frustum is a mesh, and so is a cylinder or cone with caps="false",
+// because USD Cylinder and Cone are closed. Capsule.height leaves out the hemispheres: h − 2r.
 // extent is the local bound and goes with every size. Meshes are "rightHanded" with
 // subdivisionScheme "none".
 //
@@ -149,6 +150,10 @@ export function exportUSD(model) {
       const r = s.radius;
       return { type: 'Sphere', body: `double radius = ${n(r)}\nfloat3[] extent = ${extent([-r, -r, -r], [r, r, r])}\n`, local: null };
     }
+    if ((s.kind === 'cylinder' || s.kind === 'cone') && s.caps === false) {
+      const mesh = model.bakedMesh(shape.entry);
+      return { type: 'Mesh', body: meshBody(mesh, shape.doubleSided), local: null, matrix: shape.meshMatrix, note: `open-${s.kind}` };
+    }
     if (s.kind === 'cylinder') {
       const r = s.radius, h = s.height;
       return { type: 'Cylinder', body: `uniform token axis = "Y"\ndouble radius = ${n(r)}\ndouble height = ${n(h)}\nfloat3[] extent = ${extent([-r, -h / 2, -r], [r, h / 2, r])}\n`, local: null };
@@ -284,6 +289,8 @@ export function exportUSD(model) {
 
   if (unlit) notes.push(`${unlit.toLocaleString('en-US')} unlit material${unlit === 1 ? '' : 's'} written as a diffuse colour (UsdPreviewSurface has no unlit shader).`);
   const say = (key, text) => { if (tally.get(key)) notes.push(text(tally.get(key))); };
+  say('open-cylinder', (k) => `${k.toLocaleString('en-US')} open cylinder${k === 1 ? '' : 's'} written as a mesh (USD Cylinder is closed).`);
+  say('open-cone', (k) => `${k.toLocaleString('en-US')} open cone${k === 1 ? '' : 's'} written as a mesh (USD Cone is closed).`);
   say('frustum', (k) => `${k.toLocaleString('en-US')} frustum${k === 1 ? '' : 's'} written as a mesh (USD Cylinder has one radius).`);
   say('torus', (k) => `${k.toLocaleString('en-US')} torus${k === 1 ? '' : 'es'} written as a mesh (USD has no torus).`);
   say('extrude', (k) => `${k.toLocaleString('en-US')} extrusion${k === 1 ? '' : 's'} written as a mesh (USD has no extrusion).`);
