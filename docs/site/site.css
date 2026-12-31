@@ -1699,6 +1699,11 @@ textarea.code {
   pointer-events: none;
 }
 
+/* the whole window while his rocket flies (rocket.js) */
+.blubert.blubert-tall {
+  height: 100%;
+}
+
 /* on the home page he also leans over the top edge (leanOverTop) */
 .blubert.blubert-top {
   top: 0;
