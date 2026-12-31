@@ -17,7 +17,8 @@
 // Materials (clause 12): PhysicalMaterial is glTF's model with a linear baseColor.
 // metallic and roughness are always written, because their default is 1. transparency
 // is 1 − opacity. UnlitMaterial carries the colour as emissiveColor, clamped to 0..1
-// and counted in the notes.
+// and counted in the notes. A geometry with solid FALSE is drawn on both sides, so
+// the importer gives its shape a material with doubleSided.
 
 import * as mat4 from '../math/mat4.js';
 import { linearToSrgb, colorToShortHex } from '../format/colors.js';
@@ -886,9 +887,9 @@ function emitEs3d(node, ctx) {
     const { geometry, appearance } = node.fields || {};
     // geometry USE G names a node defined earlier; draw that geometry here too
     const geom = resolved(geometry, ctx);
-    return geom ? emitGeom(geom, idAttr(node, ctx), materialAttrs(appearance, ctx), ctx) : '';
+    return geom ? emitGeom(geom, idAttr(node, ctx), shapeStyle(appearance, geom, ctx), ctx) : '';
   }
-  if (isGeom(node.name)) return emitGeom(node, idAttr(node, ctx), '', ctx);
+  if (isGeom(node.name)) return emitGeom(node, idAttr(node, ctx), shapeStyle(null, node, ctx), ctx);
   if (LIGHTS.has(node.name)) return emitLight(node, idAttr(node, ctx));
   if (node.name === 'Viewpoint' || node.name === 'OrthoViewpoint') return emitCamera(node, idAttr(node, ctx), ctx);
   if (!SETTINGS.has(node.name)) ctx.notes.push(`${node.name} was omitted.`);
@@ -975,17 +976,42 @@ function quatFromAxis(x, y, z, angle) {
   return [(x / l) * s, (y / l) * s, (z / l) * s, Math.cos(h)];
 }
 
+/**
+ * The appearance of a shape. X3D `solid FALSE` draws both sides of every face, which ES3D says with
+ * `doubleSided` on the material, so such a geometry gets a material that has it. A geometry that
+ * leaves `solid` at its default keeps the plain appearance.
+ */
+function shapeStyle(appearance, geom, ctx) {
+  const bothSides = !!geom.fields && geom.fields.solid === 'FALSE';
+  return materialAttrs(appearance, ctx, bothSides);
+}
+
+/** The material attribute for a shape drawn on both sides: the appearance's numbers plus `doubleSided`. */
+function bothSidesMaterial(bits, ctx) {
+  const text = [...bits, 'doubleSided="true"'].join(' ');
+  let id = ctx.materialIds.get(text);
+  if (!id) {
+    // a node of the file may already have the name
+    for (let k = ctx.materials.length; !id || ctx.ids.has(id) || ctx.defs.has(id); k++) id = `m${k}`;
+    ctx.ids.add(id);
+    ctx.materialIds.set(text, id);
+    ctx.materials.push(`<material id="${id}" ${text}/>`);
+  }
+  return ` material="${id}"`;
+}
+
 /** The attributes that give a shape its appearance: a colour, or a <material> when there is more to say. */
-function materialAttrs(appearance, ctx) {
+function materialAttrs(appearance, ctx, bothSides = false) {
   const holder = resolved(appearance, ctx);
   const mat = holder && holder.fields ? resolved(holder.fields.material, ctx) : null;
-  if (!mat || !mat.fields) return '';
+  // both sides need a material even when the shape has no appearance; its colour stays the default
+  if (!mat || !mat.fields) return bothSides ? bothSidesMaterial([], ctx) : '';
   const f = mat.fields;
   if (mat.name === 'Material') ctx.notes.push('A Phong Material was read as a colour (X3D Material is not the glTF model).');
   const physical = mat.name === 'PhysicalMaterial';
   let base = numAttr(f.baseColor || f.diffuseColor || f.emissiveColor, 3);
   if (!base || base.length < 3) {
-    if (!physical && mat.name !== 'UnlitMaterial') return '';
+    if (!physical && mat.name !== 'UnlitMaterial') return bothSides ? bothSidesMaterial([], ctx) : '';
     base = [1, 1, 1];
   }
   const numberOr = (v, fallback) => (typeof v === 'number' ? v : fallback);
@@ -997,6 +1023,7 @@ function materialAttrs(appearance, ctx) {
   if (Math.abs(metallic) >= 1e-6) bits.push(`metallic="${n(metallic)}"`);
   if (Math.abs(roughness - 0.5) >= 1e-6) bits.push(`roughness="${n(roughness)}"`);
   if (opacity <= 0.999) bits.push(`opacity="${n(opacity)}"`);
+  if (bothSides) return bothSidesMaterial(bits, ctx);
   if (bits.length === 1) return ` ${color}`;
   const text = bits.join(' ');
   let id = ctx.materialIds.get(text);
