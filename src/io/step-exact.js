@@ -1,8 +1,9 @@
 // STEP solids to procedural ES3D, from their exact geometry (step-brep.js). Each shell
 // is written as the most direct ES3D it can be:
 //
-// 1. one shape: a box, an <extrude> (a prism), a <cylinder>, <cone>, <sphere>,
-//    <torus> or a <revolve> (a turned part);
+// 1. one shape: a box (sharp, or with every edge rounded at one radius), an
+//    <extrude> (a prism), a <cylinder>, <cone>, <sphere>, <torus> or a <revolve>
+//    (a turned part);
 // 2. else face by face: a flat face is a <path>; a round face bounded by its own
 //    circles and meridians (a fillet, a hole wall) is a <revolve>;
 // 3. a face ES3D v1 cannot describe (NURBS, or a round face cut along another
@@ -1087,11 +1088,77 @@ function extentOf(shells) {
   return edges.reduce((extent, e) => Math.max(extent, len(e.start), len(e.end)), 0);
 }
 
+/**
+ * A box with every edge and corner rounded at one radius: six planes in three parallel pairs,
+ * twelve quarter cylinders along the edges and eight sphere octants at the corners, all of that
+ * radius. Written as one <box> with the radius. Null for any other shell, such as a box with
+ * only some edges rounded.
+ */
+function roundedBoxSolid(shell, fmt, tol) {
+  const faces = shell.faces;
+  if (!shell.closed || faces.length !== 26) return null;
+  const planes = faces.filter((fc) => fc.surface.kind === 'plane');
+  const rounds = faces.filter((fc) => fc.surface.kind === 'cylinder');
+  const corners = faces.filter((fc) => fc.surface.kind === 'sphere');
+  if (planes.length !== 6 || rounds.length !== 12 || corners.length !== 8) return null;
+  if (!faces.every((fc) => fc.loops.length === 1)) return null;
+  const radius = rounds[0].surface.radius;
+  const sameRadius = (fc) => Math.abs(fc.surface.radius - radius) <= tol;
+  if (!(radius > tol) || !rounds.every(sameRadius) || !corners.every(sameRadius)) return null;
+
+  // the three pairs of opposite planes give the box axes, sizes and centre
+  const outward = (fc) => (fc.sense ? fc.surface.frame.z : neg(fc.surface.frame.z));
+  const pairs = [];
+  for (const plane of planes) {
+    const pair = pairs.find((pr) => parallelDir(outward(pr[0]), outward(plane)));
+    if (pair) pair.push(plane);
+    else pairs.push([plane]);
+  }
+  if (pairs.length !== 3 || !pairs.every((pr) => pr.length === 2)) return null;
+  const axes = [];
+  let centre = [0, 0, 0];
+  for (const [a, b] of pairs) {
+    const n = outward(a);
+    if (dot(n, outward(b)) > -1 + 1e-7) return null;
+    const ha = dot(a.surface.frame.origin, n);
+    const hb = dot(b.surface.frame.origin, n);
+    const half = Math.abs(ha - hb) / 2;
+    if (half <= radius + tol) return null;
+    axes.push({ n, half });
+    centre = add(centre, mul(n, (ha + hb) / 2));
+  }
+  if (!axes.every((ax, i) => Math.abs(dot(ax.n, axes[(i + 1) % 3].n)) < 1e-7)) return null;
+
+  // every round sits on the edge of two planes, every corner where three rounds meet
+  const offset = (p, ax) => dot(sub(p, centre), ax.n);
+  const onEdge = (p, along) => axes.every((ax) => ax === along || Math.abs(Math.abs(offset(p, ax)) - (ax.half - radius)) <= tol * 10);
+  for (const fc of rounds) {
+    const along = axes.find((ax) => parallelDir(fc.surface.frame.z, ax.n));
+    if (!along || !onEdge(fc.surface.frame.origin, along)) return null;
+  }
+  if (!corners.every((fc) => onEdge(fc.surface.frame.origin, null))) return null;
+  // each edge and corner once: no two rounds on the same edge
+  const place = (p) => axes.map((ax) => Math.sign(offset(p, ax))).join(',');
+  if (new Set(rounds.map((fc) => `${axes.indexOf(axes.find((ax) => parallelDir(fc.surface.frame.z, ax.n)))}:${place(fc.surface.frame.origin)}`)).size !== 12) return null;
+  if (new Set(corners.map((fc) => place(fc.surface.frame.origin))).size !== 8) return null;
+
+  // a right-handed frame: X along the axis nearest the file's X, then Y, and Z = X × Y
+  const pick = (dir, taken) => {
+    const ax = axes.filter((a) => !taken.includes(a)).sort((a, b) => Math.abs(dot(b.n, dir)) - Math.abs(dot(a.n, dir)))[0];
+    return { ...ax, n: dot(ax.n, dir) < 0 ? neg(ax.n) : ax.n };
+  };
+  const X = pick([1, 0, 0], []);
+  const Y = pick([0, 1, 0], [axes.find((a) => parallelDir(a.n, X.n))]);
+  const Z = axes.find((a) => !parallelDir(a.n, X.n) && !parallelDir(a.n, Y.n));
+  const { attrs } = placement(centre, X.n, Y.n, cross(X.n, Y.n), fmt);
+  return { el: h('box', { ...attrs, size: [X.half, Y.half, Z.half].map((v) => fmt(2 * v)).join(','), radius: fmt(radius) }), kind: 'box' };
+}
+
 /** A closed shell as one shape {el, kind, exact?}, or null when it has to be written face by face. */
 function wholeSolid(shell, fmt, tol) {
   const primitive = primitiveSolid(shell, fmt, tol);
   if (primitive) return { el: primitive, kind: primitive.name };
-  return shell.closed ? revolvedSolid(shell, fmt, tol) || prismSolid(shell, fmt, tol) : null;
+  return shell.closed ? roundedBoxSolid(shell, fmt, tol) || revolvedSolid(shell, fmt, tol) || prismSolid(shell, fmt, tol) : null;
 }
 
 /** A face as one ES3D shape {el, exact}, or null. */
