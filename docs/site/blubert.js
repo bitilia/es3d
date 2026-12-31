@@ -2,20 +2,23 @@
 //
 // His canvas lies under the page panel and is cleared to the background colour, so he
 // shows only where he steps out past the panel's edge. Now and then he peeks, waves,
-// strolls, sits, hops, tumbles, juggles or rises. Come close and he hurries back; click beside
-// him and he waves.
+// strolls, sits, hops, tumbles, juggles or rises. With enough room he takes off in a rocket
+// (rocket.js), crashes in from the other side and wobbles home. Come close and he hurries
+// back; click beside him and he waves.
 //
 // site.js loads this file only when the browser is idle, motion is allowed and the
 // margin is wide enough. Remove that call and he is gone.
 //
 // ?blubert=all shows every routine in turn; =peek, stroll, sit, hop, tumble, juggle,
-// rise or thrown repeats one; =lean repeats the home page's climb over the top edge
+// rise, thrown or rocket repeats one; =lean repeats the home page's climb over the top edge
 // (leanOverTop, home.js); =off hides him.
 
 import { createStage } from '../../src/render/stage.js';
+import { RIM, ROCKET, TALL, parked, pointOf, rocketTransforms, smoke } from './rocket.js';
 
 const HEIGHT = 230; // canvas height in CSS pixels; one world unit is one pixel
 const MIN_MARGIN = 96; // room he needs beside the panel
+const ROCKET_ROOM = { margin: 220, height: 480 }; // and with the rocket: beside the panel, and in the window
 
 // --- the doll -------------------------------------------------------------------
 
@@ -78,7 +81,7 @@ const DOLL = `<es3d version="1">
   <!-- for juggling, in the logo's other colours; parked below the window otherwise -->
   <sphere id="ball0" radius="7" segments="24" position="0,-2000,0" material="red"/>
   <sphere id="ball1" radius="7" segments="24" position="0,-2000,0" material="green"/>
-  <sphere id="ball2" radius="7" segments="24" position="0,-2000,0" material="orange"/>
+  <sphere id="ball2" radius="7" segments="24" position="0,-2000,0" material="orange"/>${ROCKET}
 </es3d>`;
 
 // --- matrices (column-major, as setTransforms takes them) ------------------------
@@ -172,6 +175,29 @@ const walk = (target, speed = 52) => {
       p.armR = 8;
       p.bob = Math.abs(Math.sin(phase)) * 2.2;
       p.headZ = Math.sin(phase * 0.5) * 3;
+    },
+  };
+};
+
+/** Walk to x on unsteady legs, seeing stars: he sways, stops short and staggers on. */
+const wobble = (target, speed = 40) => {
+  const plain = walk(target, speed);
+  return {
+    dur: 0,
+    start(from) {
+      plain.start(from);
+      this.dur = plain.dur;
+    },
+    set(p, u, from, t) {
+      plain.set(p, u, from, t);
+      const drunk = Math.min(1, t * 2);
+      p.x += Math.sin(t * 2.7) * 9 * Math.min(drunk, (1 - u) * 6);
+      p.lean = lerp(from.lean, Math.sin(t * 2.7 + 0.8) * 12, drunk);
+      p.headZ = Math.sin(t * 4.1) * 14 * drunk;
+      p.armL = -28 + Math.sin(t * 3.3) * 18;
+      p.armR = 28 + Math.sin(t * 3.3 + 0.9) * 18;
+      p.stars = 1;
+      p.starTurn = from.starTurn + t * 240;
     },
   };
 };
@@ -294,6 +320,10 @@ export async function startBlubert(opts = {}) {
   let dirty = true;
   let floor = 0;
   let held = []; // positions of the balls he is juggling, by number
+  const rocket = parked();
+  const clouds = smoke();
+  let tall = false; // the canvas fills the window while the rocket is out
+  let time = 0;
   let loose = []; // balls that bounce and roll away: { i, at, v }
 
   const stage = await createStage(canvas, {
@@ -313,6 +343,17 @@ export async function startBlubert(opts = {}) {
   cam.up = [0, 1, 0];
   cam.near = 1;
   cam.far = 1500;
+
+  /** The canvas as tall as the window, or its strip along the bottom. Changed while nothing shows. */
+  const view = () => {
+    const h = tall ? window.innerHeight : HEIGHT;
+    if (cam.orthoHeight === h) return;
+    box.classList.toggle('blubert-tall', tall);
+    cam.orthoHeight = h;
+    cam.position = [0, h / 2, 600];
+    cam.target = [0, h / 2, 0];
+    dirty = true;
+  };
 
   // where things are on screen, in the doll's units (pixels from the window's centre)
   const layout = () => {
@@ -542,6 +583,146 @@ export async function startBlubert(opts = {}) {
         to(0, { y: -400 }),
       ]);
     },
+    // slides a rocket out, climbs in through its nose and takes off; a little later it crashes in
+    // from the other side of the page. He crawls out, wobbles home, and the rocket slides away
+    rocket(L, s) {
+      const c = -s; // where it crashes
+      const r = rocket;
+      const spot = edge(L, s) + s * 120;
+      const gap = clamp(L.margin * 0.35, 70, 130); // between the page and the nose of the wreck
+      const wreck = edge(L, c) + c * (gap + TALL);
+      const inside = (up) => pointOf(r, up);
+      let nextPuff = 0;
+      /** A cloud every `every` seconds. */
+      const puffs = (t, every, make) => {
+        if (t < nextPuff) return;
+        nextPuff = t + every;
+        make();
+      };
+      const step = (dur, set, start) => ({ dur, set, start: (from) => { nextPuff = 0; if (start) start(from); } });
+      const lid = (dur, open) => {
+        let was = 0;
+        return step(dur, (q, u) => { r.open = lerp(was, open, smooth(u)); }, () => { was = r.open; });
+      };
+      tall = true;
+      return run([
+        to(0, { x: behind(L, s), y: 0, lean: 0, face: 0 }),
+        // the rocket slides out from behind the page and rocks to a stop
+        step(1.5, (q, u, from, t) => {
+          const e = 1 - (1 - u) ** 3;
+          r.x = lerp(edge(L, s) - s * 90, spot, e);
+          r.y = 0;
+          r.tilt = s * 9 * Math.sin(u * 14) * (1 - u);
+          puffs(t, 0.16, () => u < 0.7 && clouds.puff([r.x - s * 40, 8], [-s * 40, 20], 0.7, 0.7));
+        }, () => Object.assign(r, parked(), { hinge: s })),
+        walk(() => edge(layout(), s) + s * 27),
+        stand(0.25),
+        to(0.35, { headX: -24, headY: s * 34 }),
+        lid(0.4, 1),
+        // a crouch, and up over the rim
+        to(0.22, { bob: -9, legL: -24, legR: -24, armLx: 30, armRx: 30, headX: 0, headY: 0 }),
+        step(0.95, (q, u, from) => {
+          q.y = u < 0.55 ? (RIM + 52) * Math.sin((u / 0.55) * (Math.PI / 2)) : lerp(RIM + 52, 6, ((u - 0.55) / 0.45) ** 2);
+          q.x = lerp(from.x, spot, smooth(clamp((u - 0.18) / 0.4)));
+          q.bob = 0;
+          q.armLx = q.armRx = 0;
+          // arms up, or they would not fit through the rim
+          q.armL = -165 * smooth(clamp(u * 4));
+          q.armR = 165 * smooth(clamp(u * 4));
+          q.legL = Math.sin(u * 20) * 24 * (1 - u);
+          q.legR = -q.legL;
+        }),
+        to(0, { y: -400, armL: 0, armR: 0, legL: 0, legR: 0 }),
+        // he lands inside: the rocket gives, the lid falls shut, his face comes to the window
+        step(0.55, (q, u) => {
+          r.squash = 1 - 0.13 * Math.sin(u * Math.PI * 3) * (1 - u);
+          r.open = 1 - smooth(clamp(u * 1.8));
+          r.aboard = u > 0.3;
+        }),
+        wait(0.35),
+        // it coughs, shakes and lights
+        step(1.2, (q, u, from, t) => {
+          r.fire = u < 0.35 ? Math.max(0, Math.sin(t * 22)) * 0.4 : smooth((u - 0.35) / 0.65);
+          r.tilt = Math.sin(t * 46) * 2.4 * u;
+          r.squash = 1 - 0.09 * u + Math.sin(t * 60) * 0.012;
+          puffs(t, 0.1, () => {
+            const d = Math.random() < 0.5 ? -1 : 1;
+            clouds.puff([r.x + d * 26, 8], [d * rand(60, 130), rand(5, 30)], 1.1 + u, 1);
+          });
+        }),
+        // up it goes, wobbling
+        step(2.5, (q, u, from, t) => {
+          const up = window.innerHeight + 120;
+          r.fire = 1;
+          r.squash = lerp(0.91, 1.07, clamp(u * 5));
+          r.y = up * u ** 2.1;
+          r.x = spot + Math.sin(t * 4.6) * 24 * clamp(u * 3);
+          r.tilt = -Math.cos(t * 4.6) * 13 * clamp(u * 3);
+          puffs(t, 0.075, () => clouds.puff(pointOf(r, -40), [rand(-25, 25), -50], 1.5 + 0.7 * u, 1));
+        }),
+        step(0, () => Object.assign(r, parked(), { hinge: c })),
+        wait(2),
+        // in from the other side, nose first
+        step(0.95, (q, u, from, t) => {
+          const w = window.innerWidth;
+          const high = Math.min(window.innerHeight * 0.6, 460);
+          r.aboard = true;
+          r.fire = 0.55 + Math.sin(t * 40) * 0.3;
+          r.x = lerp(c * (w / 2 + 40), wreck + c * 46, u);
+          r.y = lerp(high, 48, u ** 1.7);
+          r.tilt = c * (lerp(82, 122, u) + Math.sin(t * 19) * 9 * (1 - u));
+          puffs(t, 0.07, () => clouds.puff(pointOf(r, -26), [c * 60, 25], 1.5, 1));
+        }, () => { side = c; }),
+        // the crash: a burst of dust, a bounce, and it skids to rest on its side
+        step(0.85, (q, u) => {
+          r.fire = 0;
+          r.x = wreck + c * 46 * (1 - u) ** 2;
+          r.y = 42 + Math.abs(Math.sin(u * Math.PI * 2)) * 46 * (1 - u) ** 1.5;
+          r.tilt = c * (86 + 36 * Math.cos(u * 9) * (1 - u) ** 2);
+          r.squash = 1 - 0.24 * Math.max(0, 1 - u * 5);
+        }, () => {
+          const nose = pointOf(r, TALL);
+          for (let i = 0; i < 9; i++) clouds.puff([nose[0] + rand(-30, 30), 10], [rand(-150, 150), rand(30, 150)], rand(1.2, 2.2), rand(0.8, 1.3));
+        }),
+        step(0.7, (q, u, from, t) => {
+          puffs(t, 0.3, () => clouds.puff(pointOf(r, 4), [c * 12, 40], 0.8, 1.1));
+        }),
+        // the lid pops up, and out he crawls
+        step(0.3, (q, u) => {
+          r.open = Math.min(1, u * 1.25) - 0.15 * Math.sin(u * Math.PI);
+          r.tilt = c * (86 + 3 * Math.sin(u * Math.PI));
+        }),
+        step(1.5, (q, u, from, t) => {
+          r.aboard = false;
+          const pull = u + Math.sin(u * Math.PI * 6) * 0.03; // in heaves
+          [q.x, q.y] = inside(lerp(-6, RIM + 78, pull));
+          q.y = Math.max(lerp(q.y, 16, clamp(u * 1.4 - 0.4)), 16);
+          q.lean = r.tilt;
+          q.armL = -150 + Math.sin(t * 11) * 22;
+          q.armR = 150 + Math.sin(t * 11) * 22;
+          q.legL = Math.sin(t * 13) * 14;
+          q.legR = -q.legL;
+        }),
+        wait(0.3),
+        to(0.8, { lean: 0, y: 0, armL: -12, armR: 12, legL: 0, legR: 0 }),
+        // dazed
+        {
+          dur: 1.5,
+          set(q, u, from, t) {
+            const fade = Math.min(1, t * 3);
+            q.stars = fade;
+            q.starTurn = t * 260;
+            q.lean = Math.sin(t * 2.6) * 9 * fade;
+            q.headZ = Math.sin(t * 5) * 15 * fade;
+            q.headX = Math.cos(t * 5) * 9 * fade;
+          },
+        },
+        // home, behind the middle of the page
+        wobble(() => behind(layout(), c) - c * 30),
+        to(0, { y: -400, stars: 0, lean: 0, headX: 0, headZ: 0, armL: 0, armR: 0, armLx: 0, armRx: 0, legL: 0, legR: 0, bob: 0 }),
+        wait(0.5),
+      ]);
+    },
     // rises from below the window in the margin, waves, sinks again
     rise(L, s) {
       return run([
@@ -577,6 +758,23 @@ export async function startBlubert(opts = {}) {
     });
   };
 
+  // Left alone, the rocket slides out of the window on its side of the page.
+  let gliding = 0;
+  const slideAway = (dt) => {
+    const step = Math.min(dt, 0.04);
+    if (!gliding) clouds.puff(pointOf(rocket, 0), [-side * 30, 40], 1.4, 1);
+    gliding += step;
+    rocket.fire = 0;
+    rocket.open = Math.max(0, rocket.open - step * 3);
+    rocket.x += side * Math.min(gliding * 330, 520) * step;
+    if (rocket.y > 0 && Math.abs(rocket.tilt) < 45) rocket.y = Math.max(0, rocket.y - 300 * step);
+    if (Math.random() < step * 9) clouds.puff([rocket.x - side * 30, 8], [-side * 30, 25], 0.8, 0.8);
+    if (Math.abs(rocket.x) > window.innerWidth / 2 + TALL + 30) {
+      Object.assign(rocket, parked());
+      gliding = 0;
+    }
+  };
+
   // he hurries back behind the panel
   const flee = () => {
     dropBalls();
@@ -594,10 +792,12 @@ export async function startBlubert(opts = {}) {
     if (L.margin < MIN_MARGIN) return;
     side = Math.random() < 0.5 ? -1 : 1;
     // rising from below the window needs the panel to reach the window's edge
-    const all = Object.keys(routines).filter((n) => n !== 'rise' || L.covered);
-    let names = L.covered ? ['peek', 'peek', 'stroll', 'stroll', 'sit', 'hop', 'tumble', 'juggle', 'thrown', 'rise'] : all;
+    const roomy = L.margin >= ROCKET_ROOM.margin && window.innerHeight >= ROCKET_ROOM.height;
+    const fits = (n) => (n !== 'rise' || L.covered) && (n !== 'rocket' || (L.covered && roomy));
+    const all = Object.keys(routines).filter(fits);
+    let names = L.covered ? ['peek', 'peek', 'stroll', 'stroll', 'sit', 'hop', 'tumble', 'juggle', 'thrown', 'rise', 'rocket'].filter(fits) : all;
     if (showcase === 'all') names = [all[next++ % all.length]];
-    else if (routines[showcase] && (showcase !== 'rise' || L.covered)) names = [showcase];
+    else if (routines[showcase] && fits(showcase)) names = [showcase];
     floor = L.floor;
     routine = routines[pick(names)](L, side);
   };
@@ -622,11 +822,14 @@ export async function startBlubert(opts = {}) {
       ['ball0', ballPose(0)],
       ['ball1', ballPose(1)],
       ['ball2', ballPose(2)],
+      ...rocketTransforms(rocket, pose, floor, time),
+      ...clouds.transforms(pose, floor),
     ]);
   };
 
   function frame(dt) {
     const now = performance.now();
+    time += dt;
     // follow the panel's bottom edge while the page scrolls
     if (routine || loose.length || p.y > -100) {
       const f = layout().floor;
@@ -639,7 +842,13 @@ export async function startBlubert(opts = {}) {
       rollBalls(dt);
       dirty = true;
     }
-    if (!routine && !loose.length && now > idleUntil) begin();
+    const out = rocket.y > -1000;
+    if (out || tall) dirty = true;
+    if (out && (!routine || routine.fleeing)) slideAway(dt);
+    const cloudy = clouds.tick(dt);
+    if (tall && !routine && !out && !cloudy) tall = false;
+    if (!routine && !loose.length && !tall && now > idleUntil) begin();
+    view();
     if (routine) {
       // too close: back behind the panel
       const L = layout();
