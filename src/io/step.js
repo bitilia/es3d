@@ -480,7 +480,8 @@ function pointListOf(entities, v) {
   if (!v || !v.ref) return null;
   const e = entities.get(v.ref);
   if (!e) return null;
-  const p = part(e, 'CARTESIAN_POINT_LIST_3D') || part(e, 'CARTESIAN_POINT_LIST_2D');
+  // COORDINATES_LIST is the AP242 name; its count comes before the coordinates, which are found the same way
+  const p = part(e, 'CARTESIAN_POINT_LIST_3D') || part(e, 'CARTESIAN_POINT_LIST_2D') || part(e, 'COORDINATES_LIST');
   if (!p) return null;
   const lists = p.args.find((a) => Array.isArray(a) && a.length && Array.isArray(a[0]));
   if (!lists) return null;

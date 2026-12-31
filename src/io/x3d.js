@@ -791,7 +791,7 @@ function parseValue(tokens, i, defs) {
 }
 
 const VEC = {
-  translation: 3, rotation: 4, scale: 3, size: 3, center: 3, point: 0,
+  translation: 3, rotation: 4, scale: 3, scaleOrientation: 4, size: 3, center: 3, point: 0,
   baseColor: 3, emissiveColor: 3, diffuseColor: 3, color: 3,
   location: 3, direction: 3, position: 3,
 };
@@ -922,26 +922,42 @@ function x3dMatrix(f) {
   const t = full(f.translation, 3);
   const s = full(f.scale, 3);
   const r = full(f.rotation, 4);
+  const c = full(f.center, 3);
+  const so = full(f.scaleOrientation, 4);
   if (!t && !s && !r) return null;
-  const sm = mat4.createF64();
-  const scale = s || [1, 1, 1];
-  sm[0] = scale[0];
-  sm[5] = scale[1];
-  sm[10] = scale[2];
-  const rm = mat4.createF64();
-  if (r) {
-    const q = quatFromAxis(r[0], r[1], r[2], r[3]);
-    mat4.fromQuat(rm, q[0], q[1], q[2], q[3]);
-  }
-  const tm = mat4.createF64();
-  const pos = t || [0, 0, 0];
-  tm[12] = pos[0];
-  tm[13] = pos[1];
-  tm[14] = pos[2];
-  const rs = mat4.createF64();
-  mat4.multiply(rs, rm, sm);
+  // X3D places a point by T * C * R * SR * S * SR^-1 * C^-1.
   const out = mat4.createF64();
-  mat4.multiply(out, tm, rs);
+  const apply = (m) => {
+    const next = mat4.createF64();
+    mat4.multiply(next, out, m);
+    out.set(next);
+  };
+  const shift = (x, y, z) => {
+    const m = mat4.createF64();
+    m[12] = x;
+    m[13] = y;
+    m[14] = z;
+    return m;
+  };
+  const turn = (rot) => {
+    const m = mat4.createF64();
+    const q = quatFromAxis(rot[0], rot[1], rot[2], rot[3]);
+    mat4.fromQuat(m, q[0], q[1], q[2], q[3]);
+    return m;
+  };
+  if (t) apply(shift(t[0], t[1], t[2]));
+  if (c) apply(shift(c[0], c[1], c[2]));
+  if (r) apply(turn(r));
+  if (s) {
+    if (so) apply(turn(so));
+    const sm = mat4.createF64();
+    sm[0] = s[0];
+    sm[5] = s[1];
+    sm[10] = s[2];
+    apply(sm);
+    if (so) apply(turn([so[0], so[1], so[2], -so[3]]));
+  }
+  if (c) apply(shift(-c[0], -c[1], -c[2]));
   return out;
 }
 
