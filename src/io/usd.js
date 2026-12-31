@@ -18,6 +18,9 @@
 // shader, so an unlit material is written as diffuse and noted. Lights and cameras are
 // only counted in the notes.
 //
+// Import: a mesh whose doubleSided is true uses a material with doubleSided. A mesh
+// that leaves the field out stays one-sided.
+//
 // Reuse: a geometry used more than once is a prototype under an invisible Xform. Repeat
 // and scatter become a PointInstancer; a copy that shears is an Xform with a matrix4d.
 
@@ -468,7 +471,8 @@ function emitPrim(prim, lib, materials, paint, notes, parent, inherited) {
   const own = ownText(prim.body);
   const local = readXform(own, prim.name);
   const matrix = combine(parent, local);
-  const style = paint(own, materials) || inherited || '';
+  const ownStyle = paint(own, materials);
+  let style = ownStyle || inherited || '';
   // A typeless def takes its type from the prototype it references.
   if (prim.type === 'Xform' || prim.type === '') {
     const ref = /references\s*=\s*<([^>]+)>/.exec(prim.meta);
@@ -483,8 +487,18 @@ function emitPrim(prim, lib, materials, paint, notes, parent, inherited) {
     if (prim.type !== 'Shader' && prim.type !== 'Material' && prim.type !== 'Scope') notes.push(`${prim.type} ${prim.name} was omitted.`);
     return [];
   }
+  // doubleSided sits on the mesh, not on the material binding, so it is read from the prim that is drawn.
+  if (prim.type === 'Mesh' && meshDoubleSided(prim.body)) style = paint.bothSides(style, !!ownStyle);
   const tag = gprimTag(prim, notes, matrix, style);
   return tag ? [tag] : [];
+}
+
+/** USD writes the flag as 1 or true. A mesh that leaves it out, or sets 0, stays one-sided. */
+function meshDoubleSided(body) {
+  const hit = /(?:^|\n)\s*(?:uniform\s+)?bool\s+doubleSided\s*=\s*([^\s#]+)/.exec(body);
+  if (!hit) return false;
+  const value = hit[1].replace(/,$/, '');
+  return value === '1' || value === 'true';
 }
 
 function emitInstancer(prim, lib, materials, paint, notes, parent) {
@@ -715,7 +729,7 @@ function readPreview(body, matName) {
 
 function makePaint(lines) {
   let seq = 0;
-  return (body, materials) => {
+  const paint = (body, materials) => {
     const bind = /material:binding\s*=\s*<([^>]+)>/.exec(body);
     if (!bind) return '';
     const mat = materials.get(bind[1].split('/').pop());
@@ -730,6 +744,29 @@ function makePaint(lines) {
     lines.push(`<material id="${id}" ${bits.join(' ')}/>`);
     return ` material="${id}"`;
   };
+  // A new material, so a parent binding shared with a one-sided sibling stays one-sided.
+  paint.bothSides = (style, own) => {
+    const bits = [];
+    const ref = /material="([^"]+)"/.exec(style);
+    if (ref) {
+      const index = lines.findIndex((entry) => entry.startsWith(`<material id="${ref[1]}"`));
+      // This mesh wrote the material, so the flag can go on it. A shared binding gets a copy.
+      if (own && index >= 0) {
+        lines[index] = lines[index].replace(/\/>$/, ' doubleSided="true"/>');
+        return style;
+      }
+      const line = index >= 0 ? lines[index] : '';
+      const attrs = line ? line.replace(/^<material id="[^"]+"\s*/, '').replace(/\/>$/, '').trim() : '';
+      if (attrs) bits.push(attrs);
+    } else {
+      const color = /color="([^"]+)"/.exec(style);
+      if (color) bits.push(`color="${color[1]}"`);
+    }
+    const id = `m${seq++}`;
+    lines.push(`<material id="${id}" ${[...bits, 'doubleSided="true"'].join(' ')}/>`);
+    return ` material="${id}"`;
+  };
+  return paint;
 }
 
 function linearToSrgb(c) {
