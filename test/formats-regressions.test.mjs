@@ -73,3 +73,32 @@ test('X3D Classic import: geometry USE draws the geometry again', async () => {
   assert.ok(r.ok);
   assert.equal(r.scene.count, 2);
 });
+
+const usda = (root, body) => `#usda 1.0\n(\n    defaultPrim = "${root}"\n    upAxis = "Y"\n    metersPerUnit = 1\n)\ndef Xform "${root}" {\n${body}}\n`;
+
+test('USD import: the root Xform World keeps its own transform', async () => {
+  const cube = '    def Cube "C" {}\n';
+  const moved = [
+    '    double3 xformOp:translate = (0, 10, 0)\n    uniform token[] xformOpOrder = ["xformOp:translate"]\n',
+    '    matrix4d xformOp:transform = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 10, 0, 1))\n    uniform token[] xformOpOrder = ["xformOp:transform"]\n',
+  ];
+  for (const op of moved) {
+    for (const root of ['World', 'Scene']) {
+      const back = await importFiles([{ name: 'world.usda', bytes: enc.encode(usda(root, op + cube)) }]);
+      const r = compile(back.text);
+      assert.ok(r.ok, back.text);
+      const b = r.scene.bounds;
+      assert.ok(Math.abs(b.min[1] - 9) < 1e-6 && Math.abs(b.max[1] - 11) < 1e-6, `${root}: y ${b.min[1]} to ${b.max[1]}`);
+    }
+  }
+  // A child's own transform still comes after the root's.
+  const nested = await importFiles([{ name: 'nested.usda', bytes: enc.encode(usda('World', `${moved[0]}    def Xform "G" {\n        double3 xformOp:translate = (0, 2, 0)\n        uniform token[] xformOpOrder = ["xformOp:translate"]\n        def Cube "C" {}\n    }\n`)) }]);
+  const g = compile(nested.text).scene.bounds;
+  assert.ok(Math.abs(g.min[1] - 11) < 1e-6 && Math.abs(g.max[1] - 13) < 1e-6, `nested y ${g.min[1]} to ${g.max[1]}`);
+});
+
+test('USD import: a material bound on the root Xform World paints its children', async () => {
+  const text = usda('World', '    rel material:binding = </World/Materials/Red>\n    def Scope "Materials" {\n        def Material "Red" {\n            def Shader "Surface" {\n                color3f inputs:diffuseColor = (1, 0, 0)\n            }\n        }\n    }\n    def Cube "C" {}\n    def Cube "D" {\n        double3 xformOp:translate = (3, 0, 0)\n    }\n');
+  const back = await importFiles([{ name: 'red.usda', bytes: enc.encode(text) }]);
+  assert.equal((back.text.match(/color="#f00"/g) || []).length, 2, back.text);
+});
