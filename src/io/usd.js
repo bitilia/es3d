@@ -374,22 +374,28 @@ export function importUSD(text) {
   }
   const unit = unitFromMetres(metresValue);
   if (!meters) notes.push('metersPerUnit was missing, so the file was read in centimetres, the USD default.');
-  const world = blockNamed(src, 'Xform', 'World') || src;
+  const world = blockNamed(src, 'Xform', 'World');
+  const root = world ?? src;
   const lib = new Map();
   const materials = new Map();
   const lines = [];
   const matLines = [];
   const paint = makePaint(matLines);
-  for (const prim of listPrims(world)) {
-    if (prim.type === 'Xform' && prim.name === 'Prototypes') {
-      for (const child of listPrims(prim.body)) lib.set(child.name, child);
-      continue;
-    }
-    if (prim.type === 'Scope' && prim.name === 'Materials') {
-      for (const mat of listPrims(prim.body)) if (mat.type === 'Material') materials.set(mat.name, readPreview(mat.body, mat.name));
-      continue;
-    }
-    lines.push(...emitPrim(prim, lib, materials, paint, notes, null));
+  const prims = listPrims(root);
+  const isLibrary = (prim) => prim.type === 'Xform' && prim.name === 'Prototypes';
+  const isMaterials = (prim) => prim.type === 'Scope' && prim.name === 'Materials';
+  // Materials are read first, so a binding on World itself finds its material.
+  for (const prim of prims) {
+    if (isLibrary(prim)) for (const child of listPrims(prim.body)) lib.set(child.name, child);
+    if (isMaterials(prim)) for (const mat of listPrims(prim.body)) if (mat.type === 'Material') materials.set(mat.name, readPreview(mat.body, mat.name));
+  }
+  // World is a prim like any other: its own transform and binding apply to its children.
+  const own = world === null ? '' : ownText(world);
+  const parent = world === null ? null : readXform(own, 'World');
+  const inherited = paint(own, materials) || '';
+  for (const prim of prims) {
+    if (isLibrary(prim) || isMaterials(prim)) continue;
+    lines.push(...emitPrim(prim, lib, materials, paint, notes, parent, inherited));
   }
   const body = [...matLines, ...lines].filter(Boolean);
   return { text: `<es3d version="1" unit="${unit}">\n${body.join('\n')}\n</es3d>\n`, notes };
