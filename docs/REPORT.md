@@ -28,7 +28,7 @@ Every scene starts as an ES3D document. OBJ and glTF files are **exported from t
 | Procedural placement | yes, part of the format | no | no | no | no (needs scripts) |
 | Materials | minimal metallic/roughness, procedural textures, SVG-like inheritance | metallic/roughness core + many extensions, embedded images | Phong (MTL) | none | Phong; PBR in X3D 4 |
 | Animation | transform tweens (move, turn, scale) | keyframe channels, skins, morph targets | no | no | interpolators, routes, scripts |
-| Encoding | XML-like text (canonical), compact text, JSON, binary | JSON + binary buffers (.gltf/.glb) | text | text or binary | XML, ClassicVRML, JSON, binary (EXI) |
+| Encoding | XML-like text (canonical), compact text, JSON | JSON + binary buffers (.gltf/.glb) | text | text or binary | XML, ClassicVRML, JSON, binary (EXI) |
 | Validation | strict; every error located with a suggestion | validator exists, loaders vary | lenient | lenient | strict schema |
 | Ecosystem | this repository | universal (engines, DCC tools, viewers, CDNs) | universal, legacy | universal for 3D printing | niche, mostly scientific/legacy |
 
@@ -153,7 +153,7 @@ Non-blank, non-comment lines of the reference implementation:
 The *syntax* is cheap. A strict markup parser is ~350 lines and the compact syntax ~300. The *semantics* are not. A conforming reader needs robust polygon triangulation with holes and fill rules, contour offsetting for bevels, rotation-minimising frames, arc conversion, involute gear profiles, crease-angle normals and a level-of-detail policy. Each of these has edge cases (self-intersections, degenerate contours, near-zero bevels) where implementations will disagree. Consequences:
 
 - **Two readers will never produce identical meshes.** That is acceptable for visualisation and fatal for engineering, measurement, collision or anything that hashes geometry. glTF has no such problem because it ships the triangles.
-- **Procedural placement is only mostly deterministic.** `<scatter>` specifies its random sequence exactly (integer arithmetic), but positions on a disc and Euler rotations use `sin`/`cos`, which IEEE 754 does not require to be correctly rounded; different math libraries can differ in the last bit.
+- **Placement is bit-specified; tessellation may vary.** `<scatter>` specifies its random sequence exactly (integer arithmetic), and disc positions and rotation matrices use `es3dSin`/`es3dCos` (a binary64 polynomial), so two readers produce the same bits. Tessellation may use the platform sine and cosine, because those meshes are bounded rather than hashed.
 - **Cost moves from the producer to every consumer.** glTF puts the work in the exporter, once; ES3D asks every viewer, on every device, to do it on every load.
 
 On the positive side, strictness is cheap and valuable: the validator reports every problem with a line, column, code and suggestion (`Unknown attribute: raduis. Did you mean: radius?`), never repairs input silently, and costs about a millisecond for a typical document. Text parsing speed is adequate (1 ms for typical documents, 183 MB/s for number-heavy mesh data), but it is a cost that binary buffers do not have.

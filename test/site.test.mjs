@@ -39,6 +39,7 @@ test('Markdown: tables with alignment, nested and loose lists, block quotes', ()
 test('a ready / frame table marks the fastest of each, and a tie, and leaves other tables alone', () => {
   const { html } = renderMarkdown(
     ['| Scene | A | B |', '|---|---:|---:|', '| Cube | 2.00 / 0.50 | 1.00 / 0.80 |', '| Tie | 1.5 / 0.2 | 1.5 / 0.2 |', '| Skip | – | 3 / 1 |', '', '| Name | Note |', '|---|---|', '| PC | a chip |'].join('\n'),
+    { timings: true },
   );
   const cube = html.slice(html.indexOf('<td>Cube</td>'), html.indexOf('<td>Tie</td>'));
   assert.match(cube, /<td class="pair" style="text-align:right">2\.00<span class="sep"> \/ <\/span><span class="fast" title="Fastest frame time in this row">0\.50<\/span><\/td>/);
@@ -51,6 +52,21 @@ test('a ready / frame table marks the fastest of each, and a tie, and leaves oth
   assert.match(skip, /<td class="pair best" style="text-align:right"><span class="fast" title="Fastest ready time in this row">3<\/span><span class="sep"> \/ <\/span><span class="fast" title="Fastest frame time in this row">1<\/span><\/td>/);
   assert.match(html, /<table class="timings">/);
   assert.match(html, /<table>\n<thead><tr><th>Name<\/th>/);
+});
+
+test('only benchmark pages mark numeric pairs as timings', () => {
+  const spec = expandPage('<!--#markdown file="docs/SPEC.md" -->');
+  const torus = /<tr>[^\n]*Torus sweep \/ tube[^\n]*<\/tr>/.exec(spec)?.[0];
+  assert.ok(torus);
+  assert.match(torus, /<td style="text-align:right">64 \/ 24<\/td><td style="text-align:right">8 \/ 6<\/td>/);
+  assert.doesNotMatch(spec, /class="(?:timings|pair|fast)/);
+
+  const page = fs.readFileSync(path.join(import.meta.dirname, '..', 'docs/benchmark-devices/index.html'), 'utf8');
+  const bench = expandPage(page);
+  assert.match(bench, /<table class="timings">/);
+  assert.match(bench, /class="fast" title="Fastest ready time in this row"/);
+  assert.match(bench, /class="fast" title="Fastest frame time in this row"/);
+  assert.doesNotMatch(renderMarkdown('| Name | Value |\n|---|---|\n| Ratio | 8 / 6 |').html, /class="(?:timings|pair|fast)/);
 });
 
 test('site links: documents become pages, other files point to the repository', () => {
@@ -350,4 +366,14 @@ test('release history: newest first, version and npm links, the latest marked, h
   assert.ok(list.length >= 6);
   for (let i = 1; i < list.length; i++) assert.ok(list[i - 1].published >= list[i].published);
   assert.match(expandPage('<!--#releases -->'), /class="releases"/);
+});
+
+test('file converter Browse control is a keyboard-reachable button wired to the file input', () => {
+  const docs = path.join(import.meta.dirname, '..', 'docs');
+  const html = fs.readFileSync(path.join(docs, 'convert/index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(docs, 'site/convert-page.js'), 'utf8');
+  assert.match(html, /<button\s+type="button"\s+class="button"\s+id="browse">Browse&hellip;<\/button>/);
+  assert.doesNotMatch(html, /<label[^>]*for="file"/);
+  assert.match(html, /<input\s+type="file"\s+id="file"[\s>]/);
+  assert.match(js, /\$\('#browse'\)\.addEventListener\('click',\s*\(\)\s*=>\s*\$\('#file'\)\.click\(\)\)/);
 });

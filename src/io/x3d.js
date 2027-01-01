@@ -2,7 +2,8 @@
 // `#X3D V4.0 utf8`. The XML encoding holds the same graph and is read too.
 //
 // Geometry (clause 13): Box size is full edge lengths, default 2 2 2. Sphere radius 1.
-// Cylinder radius 1 and height 2 along Y; Cone the same, apex up. An Extrusion's
+// Cylinder radius 1 and height 2 along Y; Cone the same, apex up. A Cylinder or Cone
+// with one cap off, or with side FALSE, is read as the faces it still draws. An Extrusion's
 // crossSection is (x, z) in the Y=0 plane; a straight spine along +Y uses the identity
 // frame, and a closed spine repeats its first point (§13.3.5). Faces are
 // counter-clockwise from outside unless ccw is FALSE, and a face list need not end in
@@ -17,12 +18,13 @@
 // Materials (clause 12): PhysicalMaterial is glTF's model with a linear baseColor.
 // metallic and roughness are always written, because their default is 1. transparency
 // is 1 − opacity. UnlitMaterial carries the colour as emissiveColor, clamped to 0..1
-// and counted in the notes.
+// and counted in the notes. A geometry with solid FALSE is drawn on both sides, so
+// the importer gives its shape a material with doubleSided.
 
 import * as mat4 from '../math/mat4.js';
 import { linearToSrgb, colorToShortHex } from '../format/colors.js';
 import { matrixToTransformString } from '../transform/transform.js';
-import { DIGITS, n, numList, trsOf, axisAngle, metresPerUnit } from './text-encode.js';
+import { DIGITS, METRES_PER_UNIT, n, numList, trsOf, axisAngle, metresPerUnit } from './text-encode.js';
 import { decimal, numberEnd } from './text-scan.js';
 import { fixedList, intList } from './text-writer.js';
 import { repeatCopies, scatterCopies, paint } from './export-model.js';
@@ -561,7 +563,9 @@ export function importX3D(text) {
   while (i < tokens.length) {
     if (tokens[i].t === 'word' && STATEMENTS.has(tokens[i].v)) {
       if (tokens[i].v === 'ROUTE') notes.push('A ROUTE was ignored.');
-      i = skipStatement(tokens, i);
+      const end = skipStatement(tokens, i);
+      if (tokens[i].v === 'UNIT') readUnit(tokens.slice(i + 1, end).map((t) => t.v), ctx);
+      i = end;
       continue;
     }
     const step = parseNode(tokens, i, ctx.defs);
@@ -577,12 +581,38 @@ const STATEMENTS = new Set(['PROFILE', 'COMPONENT', 'UNIT', 'META', 'ROUTE']);
 
 /** What the writers share: notes, nodes by DEF name, and the materials and ids written so far. */
 function newContext(notes) {
-  return { notes, defs: new Map(), materials: [], materialIds: new Map(), ids: new Set() };
+  return { notes, defs: new Map(), materials: [], materialIds: new Map(), ids: new Set(), unit: 'm' };
 }
+
+/**
+ * Read a UNIT statement, given as its words: `length Millimeters 0.001` or the
+ * attributes of an XML <unit>. A length unit ES3D knows becomes the document's
+ * unit. Any other factor has no ES3D unit, so the lengths stay as written and a
+ * note says so.
+ */
+function readUnit(words, ctx) {
+  const [category, name, factorText] = words;
+  if (category !== 'length') return;
+  const factor = Number(factorText);
+  if (!(factor > 0) || !Number.isFinite(factor)) {
+    ctx.notes.push(`UNIT length ${name} ${factorText} was ignored: the factor is not a positive number.`);
+    return;
+  }
+  const unit = Object.keys(METRES_PER_UNIT).find((u) => Math.abs(METRES_PER_UNIT[u] - factor) < 1e-9 * factor);
+  if (unit) {
+    ctx.unit = unit;
+    ctx.notes.push(`UNIT length ${name} ${factorText}: lengths are in ${UNIT_WORD[unit]}.`);
+  } else {
+    ctx.notes.push(`UNIT length ${name} ${factorText} is not a unit ES3D knows; lengths were kept as written.`);
+  }
+}
+
+const UNIT_WORD = { m: 'metres', cm: 'centimetres', mm: 'millimetres', km: 'kilometres', in: 'inches', ft: 'feet' };
 
 function documentOf(nodes, ctx) {
   const parts = nodes.map((node) => emitEs3d(node, ctx)).filter(Boolean);
-  return `<es3d version="1">\n${[...ctx.materials, ...parts].join('\n')}\n</es3d>\n`;
+  const unit = ctx.unit !== 'm' ? ` unit="${ctx.unit}"` : '';
+  return `<es3d version="1"${unit}>\n${[...ctx.materials, ...parts].join('\n')}\n</es3d>\n`;
 }
 
 /** The node itself, or the one it names with USE; null when there is none. */
@@ -639,7 +669,9 @@ function numericList(text, i) {
     if (text.charCodeAt(at) === 93) return v.length ? { v, end: at + 1 } : null;
     const end = numberEnd(text, at);
     if (end === at || end >= text.length || !endsWord(text, end)) return null;
-    v.push(decimal(text, at, end));
+    const value = decimal(text, at, end);
+    if (!Number.isFinite(value)) throw new Error(`X3D number must be a finite number (found ${text.slice(at, end)}).`);
+    v.push(value);
     at = end;
   }
 }
@@ -664,7 +696,11 @@ function tokenize(text) {
     else {
       let end = i + 1;
       while (end < text.length && !endsWord(text, end)) end++;
-      out.push(numberEnd(text, i) === end ? { t: 'num', v: decimal(text, i, end) } : { t: 'word', v: text.slice(i, end) });
+      if (numberEnd(text, i) === end) {
+        const value = decimal(text, i, end);
+        if (!Number.isFinite(value)) throw new Error(`X3D number must be a finite number (found ${text.slice(i, end)}).`);
+        out.push({ t: 'num', v: value });
+      } else out.push({ t: 'word', v: text.slice(i, end) });
       i = end;
     }
   }
@@ -699,14 +735,16 @@ function parseNode(tokens, i, defs) {
   while (i < tokens.length && tokens[i].t !== '}') {
     if (tokens[i].t !== 'word') { i++; continue; }
     const key = tokens[i++].v;
-    if (VEC[key] && tokens[i] && tokens[i].t === 'num') {
-      const got = takeNumbers(tokens, i, VEC[key] || undefined);
+    if (VEC[key] && tokens[i] && (tokens[i].t === 'num' || nonFiniteWord(tokens[i]))) {
+      if (nonFiniteWord(tokens[i])) refuseNonFinite(tokens[i].v, key);
+      const got = takeNumbers(tokens, i, VEC[key] || undefined, key);
       fields[key] = VEC[key] === 1 ? got.list[0] : got.list;
       i = got.i;
       continue;
     }
     const value = parseValue(tokens, i, defs);
     fields[key] = value.v;
+    if (NUMBER_FIELD.has(key)) checkFiniteField(fields[key], key);
     i = value.i;
   }
   if (tokens[i] && tokens[i].t === '}') i++;
@@ -755,22 +793,81 @@ function parseValue(tokens, i, defs) {
 }
 
 const VEC = {
-  translation: 3, rotation: 4, scale: 3, size: 3, center: 3, point: 0,
+  translation: 3, rotation: 4, scale: 3, scaleOrientation: 4, size: 3, center: 3, point: 0,
   baseColor: 3, emissiveColor: 3, diffuseColor: 3, color: 3,
   location: 3, direction: 3, position: 3,
 };
 
-function takeNumbers(tokens, i, count) {
+/** Fields whose values are numbers. A string field may spell NaN or Infinity. */
+const NUMBER_FIELD = new Set([
+  ...Object.keys(VEC),
+  'radius', 'height', 'bottomRadius', 'topRadius',
+  'creaseAngle', 'metallic', 'roughness', 'transparency', 'shininess', 'ambientIntensity',
+  'intensity', 'cutOffAngle', 'beamWidth', 'orientation', 'fieldOfView',
+  'coordIndex', 'crossSection', 'spine', 'specularColor',
+]);
+
+/** NaN and Infinity are words in Classic X3D; a written number can also overflow. */
+const NONFINITE_WORD = /^[+-]?(?:NaN|Infinity)$/;
+
+function nonFiniteWord(tok) {
+  return tok && tok.t === 'word' && NONFINITE_WORD.test(tok.v);
+}
+
+function refuseNonFinite(value, field) {
+  throw new Error(`X3D ${field} must be a finite number (found ${value}).`);
+}
+
+function checkFiniteValue(value, field) {
+  if (typeof value === 'number' && !Number.isFinite(value)) refuseNonFinite(value, field);
+  if (typeof value === 'string' && NONFINITE_WORD.test(value)) refuseNonFinite(value, field);
+}
+
+function checkFiniteField(value, field) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (item && typeof item === 'object') continue;
+      checkFiniteValue(item, field);
+    }
+    return;
+  }
+  checkFiniteValue(value, field);
+}
+
+function numericWord(word) {
+  if (NONFINITE_WORD.test(word)) return true;
+  const end = numberEnd(word, 0);
+  return end > 0 && end === word.length;
+}
+
+function takeNumbers(tokens, i, count, field) {
   const list = [];
   const limit = count || 1e9;
-  while (list.length < limit && tokens[i] && tokens[i].t === 'num') list.push(tokens[i++].v);
+  while (list.length < limit && tokens[i]) {
+    if (tokens[i].t === 'num') {
+      if (!Number.isFinite(tokens[i].v)) refuseNonFinite(tokens[i].v, field);
+      list.push(tokens[i++].v);
+      continue;
+    }
+    if (nonFiniteWord(tokens[i])) refuseNonFinite(tokens[i].v, field);
+    break;
+  }
   return { list, i };
 }
 
 function numAttr(list, count) {
-  if (typeof list === 'number') return [list];
+  if (typeof list === 'number') {
+    if (!Number.isFinite(list)) refuseNonFinite(list, 'number');
+    return [list];
+  }
   if (!Array.isArray(list)) return null;
-  const nums = list.filter((v) => typeof v === 'number');
+  const nums = [];
+  for (const v of list) {
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v)) refuseNonFinite(v, 'number');
+      nums.push(v);
+    } else if (typeof v === 'string' && NONFINITE_WORD.test(v)) refuseNonFinite(v, 'number');
+  }
   return nums.slice(0, count);
 }
 
@@ -791,9 +888,9 @@ function emitEs3d(node, ctx) {
     const { geometry, appearance } = node.fields || {};
     // geometry USE G names a node defined earlier; draw that geometry here too
     const geom = resolved(geometry, ctx);
-    return geom ? emitGeom(geom, idAttr(node, ctx), materialAttrs(appearance, ctx), ctx) : '';
+    return geom ? emitGeom(geom, idAttr(node, ctx), shapeStyle(appearance, geom, ctx), ctx) : '';
   }
-  if (isGeom(node.name)) return emitGeom(node, idAttr(node, ctx), '', ctx);
+  if (isGeom(node.name)) return emitGeom(node, idAttr(node, ctx), shapeStyle(null, node, ctx), ctx);
   if (LIGHTS.has(node.name)) return emitLight(node, idAttr(node, ctx));
   if (node.name === 'Viewpoint' || node.name === 'OrthoViewpoint') return emitCamera(node, idAttr(node, ctx), ctx);
   if (!SETTINGS.has(node.name)) ctx.notes.push(`${node.name} was omitted.`);
@@ -827,26 +924,42 @@ function x3dMatrix(f) {
   const t = full(f.translation, 3);
   const s = full(f.scale, 3);
   const r = full(f.rotation, 4);
+  const c = full(f.center, 3);
+  const so = full(f.scaleOrientation, 4);
   if (!t && !s && !r) return null;
-  const sm = mat4.createF64();
-  const scale = s || [1, 1, 1];
-  sm[0] = scale[0];
-  sm[5] = scale[1];
-  sm[10] = scale[2];
-  const rm = mat4.createF64();
-  if (r) {
-    const q = quatFromAxis(r[0], r[1], r[2], r[3]);
-    mat4.fromQuat(rm, q[0], q[1], q[2], q[3]);
-  }
-  const tm = mat4.createF64();
-  const pos = t || [0, 0, 0];
-  tm[12] = pos[0];
-  tm[13] = pos[1];
-  tm[14] = pos[2];
-  const rs = mat4.createF64();
-  mat4.multiply(rs, rm, sm);
+  // X3D places a point by T * C * R * SR * S * SR^-1 * C^-1.
   const out = mat4.createF64();
-  mat4.multiply(out, tm, rs);
+  const apply = (m) => {
+    const next = mat4.createF64();
+    mat4.multiply(next, out, m);
+    out.set(next);
+  };
+  const shift = (x, y, z) => {
+    const m = mat4.createF64();
+    m[12] = x;
+    m[13] = y;
+    m[14] = z;
+    return m;
+  };
+  const turn = (rot) => {
+    const m = mat4.createF64();
+    const q = quatFromAxis(rot[0], rot[1], rot[2], rot[3]);
+    mat4.fromQuat(m, q[0], q[1], q[2], q[3]);
+    return m;
+  };
+  if (t) apply(shift(t[0], t[1], t[2]));
+  if (c) apply(shift(c[0], c[1], c[2]));
+  if (r) apply(turn(r));
+  if (s) {
+    if (so) apply(turn(so));
+    const sm = mat4.createF64();
+    sm[0] = s[0];
+    sm[5] = s[1];
+    sm[10] = s[2];
+    apply(sm);
+    if (so) apply(turn([so[0], so[1], so[2], -so[3]]));
+  }
+  if (c) apply(shift(-c[0], -c[1], -c[2]));
   return out;
 }
 
@@ -864,17 +977,42 @@ function quatFromAxis(x, y, z, angle) {
   return [(x / l) * s, (y / l) * s, (z / l) * s, Math.cos(h)];
 }
 
+/**
+ * The appearance of a shape. X3D `solid FALSE` draws both sides of every face, which ES3D says with
+ * `doubleSided` on the material, so such a geometry gets a material that has it. A geometry that
+ * leaves `solid` at its default keeps the plain appearance.
+ */
+function shapeStyle(appearance, geom, ctx) {
+  const bothSides = !!geom.fields && geom.fields.solid === 'FALSE';
+  return materialAttrs(appearance, ctx, bothSides);
+}
+
+/** The material attribute for a shape drawn on both sides: the appearance's numbers plus `doubleSided`. */
+function bothSidesMaterial(bits, ctx) {
+  const text = [...bits, 'doubleSided="true"'].join(' ');
+  let id = ctx.materialIds.get(text);
+  if (!id) {
+    // a node of the file may already have the name
+    for (let k = ctx.materials.length; !id || ctx.ids.has(id) || ctx.defs.has(id); k++) id = `m${k}`;
+    ctx.ids.add(id);
+    ctx.materialIds.set(text, id);
+    ctx.materials.push(`<material id="${id}" ${text}/>`);
+  }
+  return ` material="${id}"`;
+}
+
 /** The attributes that give a shape its appearance: a colour, or a <material> when there is more to say. */
-function materialAttrs(appearance, ctx) {
+function materialAttrs(appearance, ctx, bothSides = false) {
   const holder = resolved(appearance, ctx);
   const mat = holder && holder.fields ? resolved(holder.fields.material, ctx) : null;
-  if (!mat || !mat.fields) return '';
+  // both sides need a material even when the shape has no appearance; its colour stays the default
+  if (!mat || !mat.fields) return bothSides ? bothSidesMaterial([], ctx) : '';
   const f = mat.fields;
   if (mat.name === 'Material') ctx.notes.push('A Phong Material was read as a colour (X3D Material is not the glTF model).');
   const physical = mat.name === 'PhysicalMaterial';
   let base = numAttr(f.baseColor || f.diffuseColor || f.emissiveColor, 3);
   if (!base || base.length < 3) {
-    if (!physical && mat.name !== 'UnlitMaterial') return '';
+    if (!physical && mat.name !== 'UnlitMaterial') return bothSides ? bothSidesMaterial([], ctx) : '';
     base = [1, 1, 1];
   }
   const numberOr = (v, fallback) => (typeof v === 'number' ? v : fallback);
@@ -886,6 +1024,7 @@ function materialAttrs(appearance, ctx) {
   if (Math.abs(metallic) >= 1e-6) bits.push(`metallic="${n(metallic)}"`);
   if (Math.abs(roughness - 0.5) >= 1e-6) bits.push(`roughness="${n(roughness)}"`);
   if (opacity <= 0.999) bits.push(`opacity="${n(opacity)}"`);
+  if (bothSides) return bothSidesMaterial(bits, ctx);
   if (bits.length === 1) return ` ${color}`;
   const text = bits.join(' ');
   let id = ctx.materialIds.get(text);
@@ -897,6 +1036,42 @@ function materialAttrs(appearance, ctx) {
     ctx.materials.push(`<material id="${id}" ${text}/>`);
   }
   return ` material="${id}"`;
+}
+
+/** Sides of the fixed tessellation a partial cylinder or cone is written with. */
+const ROUND_SIDES = 48;
+
+/**
+ * A filled disc of `radius` at height `y`, as a mesh: `up` faces +Y (a top), else −Y (a bottom).
+ * The rim points are those of a cylinder or cone with `segments` ROUND_SIDES, so the disc meets the side.
+ */
+function discMesh(radius, y, up) {
+  const pos = [0, y, 0];
+  const index = [];
+  for (let i = 0; i <= ROUND_SIDES; i++) {
+    const ph = ((i % ROUND_SIDES) / ROUND_SIDES) * Math.PI * 2;
+    pos.push(radius * Math.cos(ph), y, -radius * Math.sin(ph));
+  }
+  for (let i = 0; i < ROUND_SIDES; i++) {
+    if (up) index.push(0, i + 1, i + 2);
+    else index.push(0, i + 2, i + 1);
+  }
+  return `<mesh positions="${fixedList(pos, DIGITS)}" indices="${intList(index)}"/>`;
+}
+
+/**
+ * A cylinder or cone that X3D draws with one cap only, or without its side: ES3D's single `caps`
+ * flag cannot say that, so the faces that remain are written, the side with a fixed tessellation
+ * that the caps' rim matches. The radius and height stay those of the file.
+ */
+function roundFaces(kind, radius, height, topRadius, top, bottom, side, id, style) {
+  const parts = [];
+  if (side) parts.push(`<${kind} radius="${n(radius)}" height="${n(height)}" segments="${ROUND_SIDES}" caps="false"/>`);
+  if (top) parts.push(discMesh(topRadius, height / 2, true));
+  if (bottom) parts.push(discMesh(radius, -height / 2, false));
+  if (!parts.length) return '';
+  if (parts.length === 1) return parts[0].replace('<mesh', `<mesh${id}${style}`);
+  return `<group${id}${style}>\n${parts.join('\n')}\n</group>`;
 }
 
 function emitGeom(node, id, style, ctx) {
@@ -912,14 +1087,21 @@ function emitGeom(node, id, style, ctx) {
   if (node.name === 'Cylinder') {
     const r = typeof f.radius === 'number' ? f.radius : 1;
     const h = typeof f.height === 'number' ? f.height : 2;
-    const caps = f.top !== 'FALSE' && f.bottom !== 'FALSE';
-    return `<cylinder${id}${style} radius="${n(r)}" height="${n(h)}"${caps ? '' : ' caps="false"'}/>`;
+    const top = f.top !== 'FALSE';
+    const bottom = f.bottom !== 'FALSE';
+    if (f.side !== 'FALSE' && top === bottom) {
+      return `<cylinder${id}${style} radius="${n(r)}" height="${n(h)}"${top ? '' : ' caps="false"'}/>`;
+    }
+    return roundFaces('cylinder', r, h, r, top, bottom, f.side !== 'FALSE', id, style);
   }
   if (node.name === 'Cone') {
     const r = typeof f.bottomRadius === 'number' ? f.bottomRadius : 1;
     const h = typeof f.height === 'number' ? f.height : 2;
     const caps = f.bottom !== 'FALSE';
-    return `<cone${id}${style} radius="${n(r)}" height="${n(h)}"${caps ? '' : ' caps="false"'}/>`;
+    if (f.side !== 'FALSE') {
+      return `<cone${id}${style} radius="${n(r)}" height="${n(h)}"${caps ? '' : ' caps="false"'}/>`;
+    }
+    return roundFaces('cone', r, h, 0, false, caps, false, id, style);
   }
   if (node.name === 'Extrusion') return emitExtrusion(node, id, style, ctx);
   if (node.name === 'IndexedFaceSet' || node.name === 'IndexedLineSet') return emitIndexed(node, id, style, ctx);
@@ -1139,6 +1321,10 @@ function importX3DXml(text, notes) {
   const root = named(tags, 'x3d') || { children: tags };
   const scene = named(root.children, 'scene') || root;
   const ctx = newContext(notes);
+  const head = named(root.children, 'head');
+  for (const t of head ? head.children : []) {
+    if (t.name.toLowerCase() === 'unit') readUnit([t.attrs.category, t.attrs.name, t.attrs.conversionFactor], ctx);
+  }
   const nodes = scene.children.filter((t) => t.name !== 'ROUTE' && t.name !== 'head').map((t) => xmlNode(t, ctx.defs));
   return { text: documentOf(nodes, ctx), notes };
 }
@@ -1165,6 +1351,12 @@ function xmlValue(raw, key) {
   if (/^(true|false)$/i.test(text)) return text.toUpperCase();
   const words = text.split(/[\s,]+/).filter(Boolean);
   const list = words.map(Number);
+  if (NUMBER_FIELD.has(key) && words.length && words.every(numericWord)) {
+    for (let i = 0; i < list.length; i++) {
+      if (!Number.isFinite(list[i])) refuseNonFinite(words[i], key);
+    }
+    return list.length === 1 && !VEC[key] ? list[0] : list;
+  }
   if (!list.length || !list.every(Number.isFinite)) return raw;
   return list.length === 1 && !VEC[key] ? list[0] : list;
 }

@@ -52,7 +52,7 @@ const SHAPES = {
   'ellipse.step': { extrude: 1 },
   'bracket.step': { path: 8, revolve: 2 },
   'plate.step': { path: 11, revolve: 14 },
-  'rounded_box.step': { path: 6, revolve: 20 },
+  'rounded_box.step': { box: 1 },
   'cross_holes.step': { path: 2, mesh: 1 },
   'loft.step': { path: 2, mesh: 1 },
 };
@@ -104,7 +104,8 @@ test('exact edges: elliptical arcs, circular arcs, and splines written as circle
 test('the converter uses the exact path for STEP, and says what it did', async () => {
   const r = await importFiles([{ name: 'rounded_box.step', bytes: new Uint8Array(read('rounded_box.step')) }]);
   assert.doesNotMatch(r.text, /<mesh/);
-  assert.match(r.notes.join('\n'), /STEP B-rep: 6 flat faces, 20 revolves\. All 26 faces are ES3D shapes; nothing is a mesh\. Coordinates are in millimetres/);
+  assert.match(r.text, /<box size="30,20,10" radius="3"\/>/);
+  assert.match(r.notes.join('\n'), /STEP B-rep: 1 box\. All 26 faces are ES3D shapes; nothing is a mesh\. Coordinates are in millimetres/);
   const loft = await importFiles([{ name: 'loft.step', bytes: new Uint8Array(read('loft.step')) }]);
   assert.match(loft.notes.join('\n'), /2 of 7 faces are ES3D shapes; 5 faces are free-form or cross-cut surfaces ES3D cannot describe/);
 });

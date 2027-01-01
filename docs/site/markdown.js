@@ -90,7 +90,7 @@ function renderTable(lines, ctx) {
     while (cells.length < head.length) cells.push('');
     return cells.slice(0, head.length);
   });
-  const timings = body.map((cells) => cells.map(timingOf));
+  const timings = body.map((cells) => cells.map((cell, k) => (ctx.timings && k > 0 ? timingOf(cell) : null)));
   const bestReady = timings.map((row) => fastest(row.filter(Boolean).map((t) => t.ready)));
   const bestFrame = timings.map((row) => fastest(row.filter(Boolean).map((t) => t.frame)));
   const hasTimings = timings.some((row) => row.some(Boolean));
@@ -259,12 +259,12 @@ function blocks(lines, ctx) {
 /**
  * Render Markdown to HTML.
  * @param {string} src
- * @param {{linkMap?: (href: string) => string, ids?: Set<string>}} [opts]
- *        linkMap rewrites link targets; ids is shared by documents rendered into one page
+ * @param {{linkMap?: (href: string) => string, ids?: Set<string>, timings?: boolean}} [opts]
+ *        linkMap rewrites links; ids is shared across documents; timings marks ready/frame cells
  * @returns {{html: string, headings: {level: number, id: string, html: string}[]}}
  */
 export function renderMarkdown(src, opts = {}) {
-  const ctx = { linkMap: opts.linkMap || ((h) => h), headings: [], ids: opts.ids || new Set() };
+  const ctx = { linkMap: opts.linkMap || ((h) => h), headings: [], ids: opts.ids || new Set(), timings: opts.timings === true };
   const lines = String(src).replace(/\r\n?/g, '\n').split('\n');
   return { html: blocks(lines, ctx), headings: ctx.headings };
 }

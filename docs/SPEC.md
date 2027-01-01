@@ -74,7 +74,7 @@ Supported: elements, single- or double-quoted attributes, comments, the five pre
 
 ### 4.2 Compact syntax (ES3D-C)
 
-A brace-structured syntax for hand writing. On the example scenes it is 15–23 % smaller than minified markup and about half the size of indented markup (after gzip the difference shrinks to 5–12 %):
+A brace-structured syntax for hand writing. On the shape-based example scenes it is 15–23 % smaller than minified markup and about half the size of indented markup (after gzip the difference shrinks to 5–12 %). A mesh-heavy scene (mostly vertex numbers) is only a few percent smaller than minified markup (about 2 % after gzip); against indented markup it is still smaller, but not by about half. A shape scene in compact syntax:
 
 ```
 es3d version=1
@@ -107,7 +107,7 @@ VALUE     := bare-value | '"' escaped-string '"'
 
 ### 4.4 Document encoding
 
-A document is UTF-8 text in one of the three syntaxes above. Gzip (`.es3d.gz`) is ordinary HTTP compression of that text. Meshes that have no procedural description stay inline as `<mesh>` (section 10). The format does not reference glTF, OBJ or any other container for its geometry.
+A document is UTF-8 text in one of the three syntaxes above. A leading UTF-8 byte order mark (`U+FEFF`) is ignored and is not part of the first significant character. Gzip (`.es3d.gz`) is ordinary HTTP compression of that text. Meshes that have no procedural description stay inline as `<mesh>` (section 10). The format does not reference glTF, OBJ or any other container for its geometry.
 
 ### 4.5 Attribute aliases
 
@@ -133,7 +133,7 @@ Each element's allowed children are listed in REFERENCE.md. Placing an element w
 
 The exact syntax of every value type is listed at the end of REFERENCE.md. General rules:
 
-- Numbers follow the SVG/CSS number grammar: optional sign, digits with an optional fraction or a leading `.`, optional exponent (`-0.5`, `.5`, `2e-3`). `NaN`, `Infinity` and hexadecimal are not numbers.
+- Numbers follow the SVG/CSS number grammar: optional sign, digits with an optional fraction or a leading `.`, optional exponent (`-0.5`, `.5`, `2e-3`). `NaN`, `Infinity` and hexadecimal are not numbers. A literal whose value is not finite, such as `1e400`, is an error.
 - Lists accept commas, whitespace or both as separators (`1,2,3`, `1 2 3`, `1, 2, 3`), but not empty items.
 - Vectors have fixed arity; `size` and `scale` also accept one number for all components.
 - Booleans are `true` or `false`.

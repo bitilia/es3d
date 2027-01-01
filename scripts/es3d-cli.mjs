@@ -8,7 +8,7 @@
 //   npm run es3d -- import drawing.svg -o drawing.es3d
 //
 // Run it without arguments for every command. "-" reads stdin; text goes to stdout
-// without -o, binary output needs it.
+// without -o. Binary output and OBJ (which writes a .mtl beside the file) need -o.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,7 +36,7 @@ Commands
   json       convert to the JsonML form              (--pretty for indentation)
   optimize   run the optimizer and print its report to stderr
   expand     replace <repeat>/<scatter> with explicit elements, keeping the input syntax
-  obj        export Wavefront OBJ (+ .mtl next to -o) (--lod <0-3>)
+  obj        export Wavefront OBJ and .mtl; needs -o (--lod <0-3>)
   glb        export glTF binary                     (--lod <0-3>, --instancing, --quantize, --pack)
   stl        export STL for 3D printing, Z-up        (--lod <0-3>, --ascii)
   step       export tessellated STEP (AP242), Z-up  (--lod <0-3>)
@@ -338,10 +338,10 @@ function optimizeCommand(opts, text) {
 }
 
 function objCommand(opts, text) {
+  if (!opts.out) fail('OBJ needs -o <file> (the .mtl is written next to it)');
   const r = compiled(text);
   const o = exportOBJ(r.scene, meshReader(r), { lod: opts.lod, name: outName(opts, /\.obj$/i, 'scene') });
   write(opts, o.obj);
-  if (!opts.out) return;
   const mtl = opts.out.replace(/\.obj$/i, '') + '.mtl';
   fs.writeFileSync(mtl, o.mtl);
   process.stderr.write(`wrote ${mtl}\n${o.vertices.toLocaleString('en-US')} vertices, ${o.triangles.toLocaleString('en-US')} triangles\n`);

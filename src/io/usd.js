@@ -7,7 +7,8 @@
 //
 // Prims (UsdGeom): Cube.size is one edge, so another box is a Cube of size 1 plus a
 // scale. Cylinder, Cone, Capsule and Plane default to axis "Z", so axis is always
-// written. A frustum is a mesh. Capsule.height leaves out the hemispheres: h − 2r.
+// written. A frustum is a mesh, and so is a cylinder or cone with caps="false",
+// because USD Cylinder and Cone are closed. Capsule.height leaves out the hemispheres: h − 2r.
 // extent is the local bound and goes with every size. Meshes are "rightHanded" with
 // subdivisionScheme "none".
 //
@@ -17,6 +18,9 @@
 // Materials are UsdPreviewSurface with a linear diffuseColor. There is no unlit preview
 // shader, so an unlit material is written as diffuse and noted. Lights and cameras are
 // only counted in the notes.
+//
+// Import: a mesh whose doubleSided is true uses a material with doubleSided. A mesh
+// that leaves the field out stays one-sided.
 //
 // Reuse: a geometry used more than once is a prototype under an invisible Xform. Repeat
 // and scatter become a PointInstancer; a copy that shears is an Xform with a matrix4d.
@@ -145,6 +149,10 @@ export function exportUSD(model) {
     if (s.kind === 'sphere') {
       const r = s.radius;
       return { type: 'Sphere', body: `double radius = ${n(r)}\nfloat3[] extent = ${extent([-r, -r, -r], [r, r, r])}\n`, local: null };
+    }
+    if ((s.kind === 'cylinder' || s.kind === 'cone') && s.caps === false) {
+      const mesh = model.bakedMesh(shape.entry);
+      return { type: 'Mesh', body: meshBody(mesh, shape.doubleSided), local: null, matrix: shape.meshMatrix, note: `open-${s.kind}` };
     }
     if (s.kind === 'cylinder') {
       const r = s.radius, h = s.height;
@@ -281,6 +289,8 @@ export function exportUSD(model) {
 
   if (unlit) notes.push(`${unlit.toLocaleString('en-US')} unlit material${unlit === 1 ? '' : 's'} written as a diffuse colour (UsdPreviewSurface has no unlit shader).`);
   const say = (key, text) => { if (tally.get(key)) notes.push(text(tally.get(key))); };
+  say('open-cylinder', (k) => `${k.toLocaleString('en-US')} open cylinder${k === 1 ? '' : 's'} written as a mesh (USD Cylinder is closed).`);
+  say('open-cone', (k) => `${k.toLocaleString('en-US')} open cone${k === 1 ? '' : 's'} written as a mesh (USD Cone is closed).`);
   say('frustum', (k) => `${k.toLocaleString('en-US')} frustum${k === 1 ? '' : 's'} written as a mesh (USD Cylinder has one radius).`);
   say('torus', (k) => `${k.toLocaleString('en-US')} torus${k === 1 ? '' : 'es'} written as a mesh (USD has no torus).`);
   say('extrude', (k) => `${k.toLocaleString('en-US')} extrusion${k === 1 ? '' : 's'} written as a mesh (USD has no extrusion).`);
@@ -364,25 +374,38 @@ export function importUSD(text) {
   const notes = [];
   const src = String(text).replace(/^\uFEFF/, '');
   if (!/^\s*#usda\b/.test(src)) notes.push('The file does not start with #usda; it was read as USDA anyway.');
-  const meters = /metersPerUnit\s*=\s*([0-9.eE+-]+)/.exec(src);
-  const unit = unitFromMetres(meters ? Number(meters[1]) : FALLBACK_METRES);
+  const meters = /metersPerUnit\s*=\s*([^\s),#]+)/.exec(src);
+  let metresValue = FALLBACK_METRES;
+  if (meters) {
+    metresValue = Number(meters[1]);
+    if (!Number.isFinite(metresValue)) {
+      throw new Error(`USD stage has a metersPerUnit value that is not a finite number (found ${meters[1]}).`);
+    }
+  }
+  const unit = unitFromMetres(metresValue);
   if (!meters) notes.push('metersPerUnit was missing, so the file was read in centimetres, the USD default.');
-  const world = blockNamed(src, 'Xform', 'World') || src;
+  const world = blockNamed(src, 'Xform', 'World');
+  const root = world ?? src;
   const lib = new Map();
   const materials = new Map();
   const lines = [];
   const matLines = [];
   const paint = makePaint(matLines);
-  for (const prim of listPrims(world)) {
-    if (prim.type === 'Xform' && prim.name === 'Prototypes') {
-      for (const child of listPrims(prim.body)) lib.set(child.name, child);
-      continue;
-    }
-    if (prim.type === 'Scope' && prim.name === 'Materials') {
-      for (const mat of listPrims(prim.body)) if (mat.type === 'Material') materials.set(mat.name, readPreview(mat.body));
-      continue;
-    }
-    lines.push(...emitPrim(prim, lib, materials, paint, notes, null));
+  const prims = listPrims(root);
+  const isLibrary = (prim) => prim.type === 'Xform' && prim.name === 'Prototypes';
+  const isMaterials = (prim) => prim.type === 'Scope' && prim.name === 'Materials';
+  // Materials are read first, so a binding on World itself finds its material.
+  for (const prim of prims) {
+    if (isLibrary(prim)) for (const child of listPrims(prim.body)) lib.set(child.name, child);
+    if (isMaterials(prim)) for (const mat of listPrims(prim.body)) if (mat.type === 'Material') materials.set(mat.name, readPreview(mat.body, mat.name));
+  }
+  // World is a prim like any other: its own transform and binding apply to its children.
+  const own = world === null ? '' : ownText(world);
+  const parent = world === null ? null : readXform(own, 'World');
+  const inherited = paint(own, materials) || '';
+  for (const prim of prims) {
+    if (isLibrary(prim) || isMaterials(prim)) continue;
+    lines.push(...emitPrim(prim, lib, materials, paint, notes, parent, inherited));
   }
   const body = [...matLines, ...lines].filter(Boolean);
   return { text: `<es3d version="1" unit="${unit}">\n${body.join('\n')}\n</es3d>\n`, notes };
@@ -453,9 +476,10 @@ function listPrims(text) {
 function emitPrim(prim, lib, materials, paint, notes, parent, inherited) {
   // A prim's own transform and binding, not those of the prims nested in it.
   const own = ownText(prim.body);
-  const local = readXform(own);
+  const local = readXform(own, prim.name);
   const matrix = combine(parent, local);
-  const style = paint(own, materials) || inherited || '';
+  const ownStyle = paint(own, materials);
+  let style = ownStyle || inherited || '';
   // A typeless def takes its type from the prototype it references.
   if (prim.type === 'Xform' || prim.type === '') {
     const ref = /references\s*=\s*<([^>]+)>/.exec(prim.meta);
@@ -470,18 +494,28 @@ function emitPrim(prim, lib, materials, paint, notes, parent, inherited) {
     if (prim.type !== 'Shader' && prim.type !== 'Material' && prim.type !== 'Scope') notes.push(`${prim.type} ${prim.name} was omitted.`);
     return [];
   }
+  // doubleSided sits on the mesh, not on the material binding, so it is read from the prim that is drawn.
+  if (prim.type === 'Mesh' && meshDoubleSided(prim.body)) style = paint.bothSides(style, !!ownStyle);
   const tag = gprimTag(prim, notes, matrix, style);
   return tag ? [tag] : [];
+}
+
+/** USD writes the flag as 1 or true. A mesh that leaves it out, or sets 0, stays one-sided. */
+function meshDoubleSided(body) {
+  const hit = /(?:^|\n)\s*(?:uniform\s+)?bool\s+doubleSided\s*=\s*([^\s#]+)/.exec(body);
+  if (!hit) return false;
+  const value = hit[1].replace(/,$/, '');
+  return value === '1' || value === 'true';
 }
 
 function emitInstancer(prim, lib, materials, paint, notes, parent) {
   const names = [...prim.body.matchAll(/<([^>]+)>/g)].map((m) => m[1].split('/').pop());
   const rel = /prototypes\s*=\s*\[([^\]]*)\]/.exec(prim.body);
   const protoNames = rel ? [...rel[1].matchAll(/<([^>]+)>/g)].map((m) => m[1].split('/').pop()) : names;
-  const indices = intsNamed(prim.body, 'protoIndices');
-  const positions = tupleList(prim.body, 'positions');
-  const orients = tupleList(prim.body, 'orientations');
-  const scales = tupleList(prim.body, 'scales');
+  const indices = intsNamed(prim.body, 'protoIndices', prim.name);
+  const positions = tupleList(prim.body, 'positions', prim.name);
+  const orients = tupleList(prim.body, 'orientations', prim.name);
+  const scales = tupleList(prim.body, 'scales', prim.name);
   const count = Math.max(indices.length, positions.length);
   if (!count || !protoNames.length) { notes.push(`PointInstancer ${prim.name} had no instances.`); return []; }
   const out = [];
@@ -496,10 +530,7 @@ function emitInstancer(prim, lib, materials, paint, notes, parent) {
 }
 
 function gprimTag(prim, notes, matrix, style) {
-  const num = (name, fallback) => {
-    const hit = new RegExp(`(?:double|float)\\s+${name}\\s*=\\s*([0-9.eE+-]+)`).exec(prim.body);
-    return hit ? Number(hit[1]) : fallback;
-  };
+  const num = (name, fallback) => scalarField(prim.body, prim.name, new RegExp(`(?:double|float)\\s+${name}\\s*=\\s*([^\\s,;)\\}#]+)`), name, fallback);
   const axis = ((/axis\s*=\s*"([XYZ])"/.exec(prim.body) || [])[1]) || (prim.type === 'Cylinder' || prim.type === 'Cone' || prim.type === 'Capsule' || prim.type === 'Plane' ? 'Z' : 'Y');
   const posed = prim.type === 'Cube' ? matrix : combine(matrix, axisFix(axis));
   if (prim.type === 'Cube') {
@@ -524,9 +555,9 @@ function gprimTag(prim, notes, matrix, style) {
 }
 
 function meshTag(prim, notes, matrix, style) {
-  const points = tupleList(prim.body, 'points');
-  const counts = intsNamed(prim.body, 'faceVertexCounts');
-  const indices = intsNamed(prim.body, 'faceVertexIndices');
+  const points = meshPoints(prim.body, prim.name);
+  const counts = meshInts(prim.body, prim.name, 'faceVertexCounts');
+  const indices = meshInts(prim.body, prim.name, 'faceVertexIndices');
   if (!points.length || !indices.length) { notes.push(`Mesh ${prim.name} had no points.`); return ''; }
   const left = /orientation\s*=\s*"leftHanded"/.test(prim.body);
   const tris = [];
@@ -543,18 +574,29 @@ function meshTag(prim, notes, matrix, style) {
   return `<mesh${xformAttr(matrix)}${style} positions="${pos}" indices="${tris.join(' ')}"/>`;
 }
 
-function readXform(body) {
-  const at = body.indexOf('xformOp:transform');
-  if (at >= 0) {
-    const nums = body.slice(at).match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g);
-    if (nums && nums.length >= 16) {
-      const m = mat4.createF64();
-      for (let i = 0; i < 16; i++) m[i] = Number(nums[i]);
-      return m;
+function readXform(body, primName) {
+  const hit = /xformOp:transform\s*=\s*\(/.exec(body);
+  if (hit) {
+    const open = hit.index + hit[0].length - 1;
+    let depth = 0;
+    let end = -1;
+    for (let i = open; i < body.length; i++) {
+      if (body[i] === '(') depth++;
+      else if (body[i] === ')' && --depth === 0) { end = i; break; }
     }
+    const inner = end > open ? body.slice(open + 1, end) : '';
+    const tokens = inner.replace(/[()]/g, ' ').split(/[\s,]+/).filter(Boolean);
+    const vals = tokens.map(Number);
+    const bad = tokens.find((token, i) => !Number.isFinite(vals[i]));
+    if (vals.length < 16 || bad !== undefined) {
+      throw new Error(`USD prim "${primName}" has an xformOp:transform value that is not a finite number (found ${bad ?? inner.trim()}).`);
+    }
+    const m = mat4.createF64();
+    for (let i = 0; i < 16; i++) m[i] = vals[i];
+    return m;
   }
-  const t = vecField(body, 'xformOp:translate');
-  const s = vecField(body, 'xformOp:scale');
+  const t = vecField(body, 'xformOp:translate', primName);
+  const s = vecField(body, 'xformOp:scale', primName);
   if (!t && !s) return null;
   const tm = mat4.createF64();
   if (t) { tm[12] = t[0]; tm[13] = t[1]; tm[14] = t[2]; }
@@ -597,45 +639,104 @@ function xformAttr(m) {
   return text ? ` transform="${text}"` : '';
 }
 
-function vecField(body, name) {
-  const hit = new RegExp(`${name}\\s*=\\s*\\(([^)]*)\\)`).exec(body);
-  if (!hit) return null;
-  const v = hit[1].split(',').map((s) => Number(s.trim()));
-  if (v.length < 3 || v.some((x) => !Number.isFinite(x))) return null;
+function scalarField(body, primName, pattern, field, fallback) {
+  const hit = pattern.exec(body);
+  if (!hit) return fallback;
+  const token = hit[1];
+  const v = Number(token);
+  if (!Number.isFinite(v)) {
+    throw new Error(`USD prim "${primName}" has a ${field} value that is not a finite number (found ${token}).`);
+  }
   return v;
 }
 
-function tupleList(body, name) {
+function vecField(body, name, primName) {
+  const hit = new RegExp(`${name}\\s*=\\s*\\(([^)]*)\\)`).exec(body);
+  if (!hit) return null;
+  const parts = hit[1].split(',').map((s) => s.trim());
+  const v = parts.map(Number);
+  const bad = parts.find((part, i) => !part || !Number.isFinite(v[i]));
+  if (v.length < 3 || bad !== undefined) {
+    throw new Error(`USD prim "${primName}" has a ${name} value that is not a finite number (found ${bad ?? hit[1]}).`);
+  }
+  return v;
+}
+
+function tupleList(body, name, primName) {
   const hit = new RegExp(`${name}\\s*=\\s*\\[([\\s\\S]*?)\\]`).exec(body);
+  if (!hit) return [];
+  const leftover = hit[1].replace(/\([^)]*\)/g, '').replace(/[\s,]+/g, '');
+  if (leftover) {
+    throw new Error(`USD prim "${primName}" has a ${name} value that is not a finite number (found ${leftover}).`);
+  }
+  const out = [];
+  const re = /\(([^)]*)\)/g;
+  let m;
+  while ((m = re.exec(hit[1]))) {
+    const parts = m[1].split(',').map((s) => s.trim());
+    const v = parts.map(Number);
+    const bad = parts.find((part, i) => !part || !Number.isFinite(v[i]));
+    if (!v.length || bad !== undefined) {
+      throw new Error(`USD prim "${primName}" has a ${name} value that is not a finite number (found ${bad ?? m[1]}).`);
+    }
+    out.push(v);
+  }
+  return out;
+}
+
+function intsNamed(body, name, primName) {
+  const hit = new RegExp(`${name}\\s*=\\s*\\[([^\\]]*)\\]`).exec(body);
+  if (!hit) return [];
+  return hit[1].split(/[\s,]+/).filter(Boolean).map((token) => {
+    const v = Number(token);
+    if (!Number.isInteger(v)) {
+      throw new Error(`USD prim "${primName}" has a ${name} value that is not a finite whole number (found ${token}).`);
+    }
+    return v;
+  });
+}
+
+/** Mesh points stay in file order, so a later index still names the same vertex. */
+function meshPoints(body, mesh) {
+  const hit = /points\s*=\s*\[([\s\S]*?)\]/.exec(body);
   if (!hit) return [];
   const out = [];
   const re = /\(([^)]*)\)/g;
   let m;
   while ((m = re.exec(hit[1]))) {
-    const v = m[1].split(',').map((s) => Number(s.trim()));
-    if (v.length && v.every((x) => Number.isFinite(x))) out.push(v);
+    const parts = m[1].split(',').map((s) => s.trim());
+    const v = parts.map(Number);
+    const bad = parts.find((part, i) => !Number.isFinite(v[i]));
+    if (!v.length || bad !== undefined) {
+      throw new Error(`USD mesh "${mesh}" has a point that is not a finite number (found ${bad ?? m[1]}).`);
+    }
+    out.push(v);
   }
   return out;
 }
 
-function intsNamed(body, name) {
-  const hit = new RegExp(`${name}\\s*=\\s*\\[([^\\]]*)\\]`).exec(body);
+/** Face counts and indices must stay whole numbers; dropping one would shift every later face. */
+function meshInts(body, mesh, field) {
+  const hit = new RegExp(`${field}\\s*=\\s*\\[([^\\]]*)\\]`).exec(body);
   if (!hit) return [];
-  return hit[1].split(/[\s,]+/).filter(Boolean).map(Number).filter((v) => Number.isFinite(v));
+  return hit[1].split(/[\s,]+/).filter(Boolean).map((token) => {
+    const v = Number(token);
+    if (!Number.isInteger(v)) {
+      throw new Error(`USD mesh "${mesh}" has a ${field} value that is not a finite whole number (found ${token}).`);
+    }
+    return v;
+  });
 }
 
-function readPreview(body) {
-  const color = vecField(body, 'inputs:diffuseColor') || [0.8, 0.8, 0.8];
-  const num = (name, fallback) => {
-    const hit = new RegExp(`inputs:${name}\\s*=\\s*([0-9.eE+-]+)`).exec(body);
-    return hit ? Number(hit[1]) : fallback;
-  };
+function readPreview(body, matName) {
+  const color = vecField(body, 'inputs:diffuseColor', matName) || [0.8, 0.8, 0.8];
+  const num = (name, fallback) => scalarField(body, matName, new RegExp(`inputs:${name}\\s*=\\s*([^\\s,;)\\}#]+)`), `inputs:${name}`, fallback);
   return { color, metallic: num('metallic', 0), roughness: num('roughness', 0.5), opacity: num('opacity', 1) };
 }
 
 function makePaint(lines) {
   let seq = 0;
-  return (body, materials) => {
+  const paint = (body, materials) => {
     const bind = /material:binding\s*=\s*<([^>]+)>/.exec(body);
     if (!bind) return '';
     const mat = materials.get(bind[1].split('/').pop());
@@ -650,6 +751,29 @@ function makePaint(lines) {
     lines.push(`<material id="${id}" ${bits.join(' ')}/>`);
     return ` material="${id}"`;
   };
+  // A new material, so a parent binding shared with a one-sided sibling stays one-sided.
+  paint.bothSides = (style, own) => {
+    const bits = [];
+    const ref = /material="([^"]+)"/.exec(style);
+    if (ref) {
+      const index = lines.findIndex((entry) => entry.startsWith(`<material id="${ref[1]}"`));
+      // This mesh wrote the material, so the flag can go on it. A shared binding gets a copy.
+      if (own && index >= 0) {
+        lines[index] = lines[index].replace(/\/>$/, ' doubleSided="true"/>');
+        return style;
+      }
+      const line = index >= 0 ? lines[index] : '';
+      const attrs = line ? line.replace(/^<material id="[^"]+"\s*/, '').replace(/\/>$/, '').trim() : '';
+      if (attrs) bits.push(attrs);
+    } else {
+      const color = /color="([^"]+)"/.exec(style);
+      if (color) bits.push(`color="${color[1]}"`);
+    }
+    const id = `m${seq++}`;
+    lines.push(`<material id="${id}" ${[...bits, 'doubleSided="true"'].join(' ')}/>`);
+    return ` material="${id}"`;
+  };
+  return paint;
 }
 
 function linearToSrgb(c) {

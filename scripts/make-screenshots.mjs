@@ -28,7 +28,7 @@ const SHOTS = [
   { name: 'studio-primitives', url: 'studio/?example=primitives&renderer=webgl2&paused', size: STUDIO, wait: 3500 },
   { name: 'studio-forest', url: 'studio/?example=forest&renderer=webgl2&paused', size: STUDIO, wait: 6000 },
   { name: 'studio-errors', url: 'studio/?example=errors&renderer=webgl2&paused', size: STUDIO, wait: 3000 },
-  { name: 'demo-parcel', url: 'demo/parcel/', size: DEMO, wait: 5000, reducedMotion: true },
+  { name: 'demo-buds', url: 'demo/buds/', size: DEMO, wait: 5000, reducedMotion: true },
   { name: 'demo-spoke', url: 'demo/spoke/', size: DEMO, wait: 3500, reducedMotion: true },
   { name: 'demo-dragon', url: 'demo/dragon/', size: DEMO, wait: 4000, reducedMotion: true, before: (page) => scrollToStop(page, '0.84', 4000) },
   {

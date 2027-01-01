@@ -3,7 +3,7 @@
 // they can be edited like any other document. Several files may be given at once:
 // the main document plus companions such as an OBJ's .mtl, a glTF's .bin or an OpenSCAD include.
 
-import { isGzip, gunzip } from './compression.js';
+import { isGzip, unpackGzip } from './compression.js';
 import { detectKind, importFiles, INPUT_KINDS, pickMainFile } from './convert.js';
 
 /** One File, or every file of a FileList or array. */
@@ -19,7 +19,7 @@ async function readOne(file) {
   let name = file.name || 'untitled.es3d';
   let note = '';
   if (isGzip(bytes)) {
-    bytes = await gunzip(bytes);
+    bytes = await unpackGzip(bytes, name);
     name = name.replace(/\.svgz$/i, '.svg').replace(/\.gz$/i, '');
     note = `decompressed from ${originalSize.toLocaleString('en-US')} gzip bytes`;
   }

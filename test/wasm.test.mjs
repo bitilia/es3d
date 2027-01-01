@@ -159,6 +159,20 @@ test('primitives, smooth spines and gear outlines', () => {
   }
 });
 
+test('mesh indices outside Uint32 range are rejected before they can wrap', () => {
+  for (const prefix of ['', '0 1 2 '.repeat(200)]) {
+    const readMesh = (index) => compile(`<es3d version="1"><mesh positions="0 0 0 1 0 0 0 1 0" indices="${prefix}${index} 1 2"/></es3d>`);
+    for (const index of ['4294967296', '4294967297', '1e20']) {
+      for (const result of both(() => readMesh(index))) {
+        assert.equal(result.ok, false, index);
+        assert.equal(result.diagnostics[0].code, 'E_MESH');
+        assert.match(result.diagnostics[0].message, /out of range/);
+      }
+    }
+    for (const result of both(() => readMesh('0'))) assert.ok(result.ok);
+  }
+});
+
 test('long number lists: values, types and errors', () => {
   const token = () => {
     let s = rnd() < 0.3 ? '-' : '';

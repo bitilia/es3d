@@ -25,8 +25,12 @@ export function clear(el) {
   return el;
 }
 
+const HTML_ESCAPE_TEST = /[&<>]/;
+const HTML_ESCAPE_RE = /[&<>]/g;
+const HTML_ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;' };
+
 export function escapeHtml(s) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return HTML_ESCAPE_TEST.test(s) ? s.replace(HTML_ESCAPE_RE, (c) => HTML_ESCAPE_MAP[c]) : s;
 }
 
 export function formatBytes(n) {

@@ -10,7 +10,7 @@ import { svgToES3D, parseSvgTransform, parseCss, parseSvgColor } from '../src/io
 import { parseSTL, stlToScene, exportSTL, isBinarySTL, weldTriangles } from '../src/io/stl.js';
 import { detectKind, importFiles, exportFormat, OUTPUT_FORMATS } from '../src/io/convert.js';
 import { exportFiles } from '../src/ui/exports.js';
-import { parseGLTF, gltfToScene } from '../src/io/gltf.js';
+import { parseGLTF, gltfToScene, exportGLB } from '../src/io/gltf.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const sample = (f) => new Uint8Array(fs.readFileSync(`${root}docs/public/samples/${f}`));
@@ -162,6 +162,22 @@ test('STL: binary and ASCII parsing, welding, Z-up to Y-up', () => {
   // z (up in the file) becomes y
   assert.ok(Math.abs(s.scene.bounds.max[1] - 1) < 1e-6 && Math.abs(s.scene.bounds.min[2] + 1) < 1e-6, JSON.stringify(s.scene.bounds));
   assert.throws(() => parseSTL(new TextEncoder().encode('solid x\n facet normal 0 0 1\n outer loop\n vertex 0 0 0\n vertex 1 0 0\n endloop\n endfacet\nendsolid')), /multiple of 3/);
+});
+
+/** One binary STL triangle whose first vertex coordinate is `first`. */
+function binarySTLWith(first) {
+  const buf = new ArrayBuffer(84 + 50);
+  const dv = new DataView(buf);
+  dv.setUint32(80, 1, true);
+  [first, 0, 0, 1, 0, 0, 0, 1, 0].forEach((v, i) => dv.setFloat32(84 + 12 + i * 4, v, true));
+  return new Uint8Array(buf);
+}
+
+test('STL: a binary facet with a non-finite coordinate is refused', () => {
+  for (const bad of [NaN, Infinity, -Infinity]) {
+    assert.throws(() => parseSTL(binarySTLWith(bad)), /STL triangle 1: vertex coordinates must be finite numbers/, String(bad));
+  }
+  assert.equal(parseSTL(binarySTLWith(0.5)).triangles, 1);
 });
 
 test('STL export writes world-space triangles, Z-up, binary or ASCII', () => {
@@ -340,4 +356,33 @@ test('the CLI imports SVG and exports STL', () => {
   const s = run('stl', 'docs/public/examples/01-rotating-cube.es3d', '--ascii', '--lod', '3');
   assert.equal(s.status, 0, s.stderr);
   assert.match(s.stdout, /^solid es3d/);
+});
+
+test('glTF import warns only on unsupported extensionsRequired', async () => {
+  const c = compile('<es3d version="1"><box size="1"/></es3d>');
+  assert.ok(c.ok);
+  const meshOf = (e, l) => c.cache.mesh(e, Math.min(l, e.lods - 1));
+  const glb = exportGLB(c.scene, meshOf, { quantize: true });
+  const q = await importFiles([{ name: 'q.glb', bytes: glb }]);
+  assert.deepEqual(q.warnings, []);
+  assert.ok(compile(q.text).ok);
+
+  const enc = new TextEncoder();
+  const supported = await importFiles([{
+    name: 'supported.gltf',
+    bytes: enc.encode(JSON.stringify({
+      asset: { version: '2.0' },
+      extensionsRequired: ['KHR_mesh_quantization', 'EXT_mesh_gpu_instancing'],
+    })),
+  }]);
+  assert.deepEqual(supported.warnings, []);
+
+  const unsupported = await importFiles([{
+    name: 'draco.gltf',
+    bytes: enc.encode(JSON.stringify({
+      asset: { version: '2.0' },
+      extensionsRequired: ['KHR_mesh_quantization', 'KHR_draco_mesh_compression'],
+    })),
+  }]);
+  assert.deepEqual(unsupported.warnings, ['The file requires extensions that are not supported: KHR_draco_mesh_compression.']);
 });

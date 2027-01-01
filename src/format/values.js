@@ -33,6 +33,7 @@ export function parseNumber(raw) {
     if (raw[j] === ',' || isWs(raw.charCodeAt(end))) throw new ValueError(`Expected a single number but found a list ${describe(raw.trim())}.`, j, 1);
     throw new ValueError(`Unexpected '${raw[j]}' after number.`, j, 1);
   }
+  if (!Number.isFinite(value)) throw new ValueError(`Expected a finite number but found ${describe(raw.slice(i, end))}.`, i, Math.max(1, end - i));
   return value;
 }
 
@@ -65,6 +66,7 @@ function readNumberList(raw) {
       grown.set(buf);
       buf = grown;
     }
+    if (!Number.isFinite(numberValue)) throw new ValueError(`Expected a finite number but found ${describe(raw.slice(i, end))}.`, i, Math.max(1, end - i));
     buf[count++] = numberValue;
     i = end;
     let sep = false;
@@ -421,6 +423,8 @@ export function parseTyped(spec, raw) {
       for (let i = 0; i < l.length; i++) {
         const v = l[i];
         if (!Number.isInteger(v) || v < 0) throw new ValueError(`Indices must be non-negative whole numbers; found ${v} at position ${i}.`, 0, raw.length);
+        // Check before the Uint32Array assignment wraps an oversized index.
+        if (v > 0xffffffff) throw new ValueError(`Index ${v} at position ${i} is out of range for a 32-bit index.`, 0, raw.length, { code: 'E_MESH' });
         out[i] = v;
       }
       return out;

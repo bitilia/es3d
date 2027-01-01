@@ -48,10 +48,10 @@ for (const f of files) sizes[f] = measure(fs.readFileSync(path.join(ROOT, f), 'u
 
 // the demo sites, as each one first shows its scene
 const { villageScene } = await at('docs/demo/ashby/scene.js');
-const { giftScene, loadGift } = await at('docs/demo/parcel/scene.js');
+const { earbudScene, firstBuild } = await at('docs/demo/buds/scene.js');
 const { bikeScene } = await at('docs/demo/spoke/scene.js');
 sizes['demo/ashby'] = measure(villageScene({ tour: true }));
-sizes['demo/parcel'] = measure(giftScene('red', await loadGift()));
+sizes['demo/buds'] = measure(earbudScene(firstBuild));
 sizes['demo/spoke'] = measure(bikeScene('signal'));
 sizes['demo/spoke-tour'] = measure(bikeScene('signal', { tour: true }));
 sizes['demo/dragon'] = measure(fs.readFileSync(path.join(ROOT, 'docs/demo/dragon/scene/dragon.es3d'), 'utf8'));

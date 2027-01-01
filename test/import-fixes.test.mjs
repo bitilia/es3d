@@ -1,4 +1,4 @@
-// Files that used to be read wrongly: OpenSCAD, SVG, X3D, OBJ and glTF
+// Files that used to be read wrongly: OpenSCAD, SVG, X3D, OBJ, USD and glTF
 // input, the retired <v3d> root, and the notes of the exporters.
 
 import test from 'node:test';
@@ -10,6 +10,8 @@ import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { importFiles, exportFormat, compile, parse, svgToES3D } from '../src/index.js';
 import { parseOBJ } from '../src/io/obj.js';
+import { importX3D } from '../src/io/x3d.js';
+import { importUSD } from '../src/io/usd.js';
 
 const bytes = (text) => new TextEncoder().encode(text);
 const read = (name, text) => importFiles([{ name, bytes: bytes(text) }]);
@@ -22,6 +24,59 @@ async function cube(program) {
   assert.equal(found.length, 1, `${program}\n${text}`);
   return Number(/size="([\d.]+)/.exec(found[0])[1]);
 }
+
+test('OpenSCAD: a non-finite size, radius or height is refused', async () => {
+  const bad = [
+    'sphere(r=nan);',
+    'sphere(r=inf);',
+    'sphere(d=nan);',
+    'cylinder(h=nan, r=1);',
+    'cylinder(h=5, r=nan);',
+    'cube([nan,1,1]);',
+    'cube(nan);',
+    'circle(r=nan);',
+    'square([nan,1]);',
+    'linear_extrude(height=nan) square(2);',
+  ];
+  for (const program of bad) {
+    await assert.rejects(read('a.scad', program), /finite number/, program);
+  }
+  const sphere = await read('a.scad', 'sphere(r=2);');
+  assert.match(sphere.text, /radius="2"/);
+  const cyl = await read('a.scad', 'cylinder(h=5, r=1);');
+  assert.match(cyl.text, /height="5"/);
+  const box = await read('a.scad', 'cube([2,1,1]);');
+  assert.match(box.text, /size="2 1 1"/);
+  const omitted = await read('a.scad', 'sphere(); cylinder(); cube();');
+  assert.match(omitted.text, /radius="1"/);
+  assert.match(omitted.text, /height="1"/);
+  assert.match(omitted.text, /size="1 1 1"/);
+});
+
+test('OpenSCAD: a non-finite transform is refused', async () => {
+  const bad = [
+    'translate(nan) cube(1);',
+    'translate([nan,0,0]) cube(1);',
+    'translate([0,inf,0]) cube(1);',
+    'rotate(nan) cube(1);',
+    'rotate([nan,0,0]) cube(1);',
+    'rotate(45, [nan,0,1]) cube(1);',
+    'scale(nan) cube(1);',
+    'scale(inf) cube(1);',
+    'scale([1,inf,1]) cube(1);',
+    'mirror(nan) cube(1);',
+    'mirror([nan,0,0]) cube(1);',
+    'multmatrix(nan) cube(1);',
+    'multmatrix([[1,0,0,nan],[0,1,0,0],[0,0,1,0],[0,0,0,1]]) cube(1);',
+  ];
+  for (const program of bad) {
+    await assert.rejects(read('a.scad', program), /finite number/, program);
+  }
+  const plain = await read('a.scad', 'cube(1);');
+  assert.match(plain.text, /<box transform="translate\(0\.5,0\.5,-0\.5\) quat\(-0\.707107,0,0,0\.707107\)" size="1 1 1"\/>/);
+  const omitted = await read('a.scad', 'translate() rotate() scale() mirror() multmatrix() cube(1);');
+  assert.match(omitted.text, /size="1 1 1"/);
+});
 
 test('OpenSCAD: values and scope work as OpenSCAD defines them', async () => {
   const programs = {
@@ -91,6 +146,47 @@ test('X3D: the camera looks where the viewpoint is turned', async () => {
   const [camera] = compile(text).scene.cameras;
   const along = camera.target[0] - camera.position[0];
   assert.ok(along < 0 && Math.abs(camera.target[2] - camera.position[2]) < 1e-3 * Math.abs(along), text);
+});
+
+test('X3D: a field that is not a finite number is refused', () => {
+  const classicFace = (bad) => `#X3D V4.0 utf8
+Shape {
+  geometry IndexedFaceSet {
+    coord Coordinate { point [ ${bad} 0 0, 1 0 0, 0 1 0, 0 0 1 ] }
+    coordIndex [ 1 2 3 -1 ]
+  }
+}
+`;
+  const xmlFace = (bad) => `<X3D><Scene><Shape>
+<IndexedFaceSet coordIndex="0 1 2 -1">
+<Coordinate point="${bad} 0 0 1 0 0 0 1 0"/>
+</IndexedFaceSet>
+</Shape></Scene></X3D>`;
+  for (const bad of ['NaN', 'Infinity']) {
+    assert.throws(() => importX3D(classicFace(bad)), /X3D point must be a finite number/, bad);
+    assert.throws(() => importX3D(`#X3D V4.0 utf8\nShape { geometry Box { size 3 ${bad} 1 } }\n`), /X3D size must be a finite number/, bad);
+    assert.throws(() => importX3D(`#X3D V4.0 utf8\nShape { geometry Box { size ${bad} 1 1 } }\n`), /X3D size must be a finite number/, bad);
+    assert.throws(() => importX3D(xmlFace(bad)), /X3D point must be a finite number/, bad);
+  }
+  const ok = importX3D(classicFace('9'));
+  assert.match(ok.text, /positions="9 0 0 1 0 0 0 1 0 0 0 1"/);
+  const box = importX3D('#X3D V4.0 utf8\nShape { geometry Box { size 2 3 4 } }\n');
+  assert.match(box.text, /size="2 3 4"/);
+  const missing = importX3D('#X3D V4.0 utf8\nShape { geometry Box { } }\n');
+  assert.match(missing.text, /size="2 2 2"/);
+});
+
+test('X3D: a string field may spell NaN or Infinity', () => {
+  const classic = importX3D('#X3D V4.0 utf8\nWorldInfo { title "NaN" info [ "Infinity" ] }\nShape { geometry Box { } }\n');
+  assert.match(classic.text, /<box size="2 2 2"\/>/);
+  const family = importX3D('#X3D V4.0 utf8\nShape { appearance Appearance { fontStyle FontStyle { family "NaN" } } geometry Box { } }\n');
+  assert.match(family.text, /<box size="2 2 2"\/>/);
+  const xmlTitle = importX3D('<X3D><Scene><WorldInfo title="NaN" info="Infinity"/><Shape><Box/></Shape></Scene></X3D>');
+  assert.match(xmlTitle.text, /<box size="2 2 2"\/>/);
+  const xmlFamily = importX3D('<X3D><Scene><Shape><Appearance><FontStyle family="NaN"/></Appearance><Box/></Shape></Scene></X3D>');
+  assert.match(xmlFamily.text, /<box size="2 2 2"\/>/);
+  assert.throws(() => importX3D('#X3D V4.0 utf8\nShape { geometry Sphere { radius NaN } }\n'), /X3D radius must be a finite number/);
+  assert.throws(() => importX3D('<X3D><Scene><Shape><Sphere radius="Infinity"/></Shape></Scene></X3D>'), /X3D radius must be a finite number/);
 });
 
 test('OBJ: a continued line, and a concave face without triangles outside it', async () => {
@@ -444,6 +540,84 @@ test('USD: a stage without metersPerUnit is in centimetres', async () => {
   assert.match(text, /unit="cm"/);
 });
 
+test('USD: a mesh point or index that is not a finite number is refused', () => {
+  const mesh = (points, indices = '1, 2, 3') => `#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+def Mesh "m" {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [${indices}]
+    point3f[] points = [${points}]
+}
+`;
+  const good = '(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)';
+  for (const bad of ['nan', 'inf', 'NaN', 'Infinity']) {
+    assert.throws(() => importUSD(mesh(`(${bad}, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)`)), /USD mesh "m" has a point that is not a finite number/, bad);
+    assert.throws(() => importUSD(mesh(good, `0, ${bad}, 2`)), /USD mesh "m" has a faceVertexIndices value that is not a finite whole number/, bad);
+  }
+  assert.throws(() => importUSD(mesh(good, '0, 1.5, 2')), /USD mesh "m" has a faceVertexIndices value that is not a finite whole number/);
+  const ok = importUSD(mesh(good));
+  assert.match(ok.text, /positions="0 0 0 1 0 0 0 1 0 0 0 1"/);
+  assert.match(ok.text, /indices="1 2 3"/);
+});
+
+test('USD: non-finite shape sizes, transforms, materials and instancer fields are refused', () => {
+  const head = '#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = "Y"\n)\n';
+  for (const bad of ['1e400', 'nan', 'inf', 'Infinity']) {
+    assert.throws(
+      () => importUSD(`${head}def Sphere "S" {\n    double radius = ${bad}\n}\n`),
+      /USD prim "S" has a radius value that is not a finite number/,
+      `radius=${bad}`,
+    );
+    assert.throws(
+      () => importUSD(`${head}def Sphere "S" {\n    double3 xformOp:translate = (${bad}, 0, 0)\n}\n`),
+      /USD prim "S" has a xformOp:translate value that is not a finite number/,
+      `translate=${bad}`,
+    );
+    assert.throws(
+      () => importUSD(`${head}def Sphere "S" {\n    float3 xformOp:scale = (1, ${bad}, 1)\n}\n`),
+      /USD prim "S" has a xformOp:scale value that is not a finite number/,
+      `scale=${bad}`,
+    );
+    assert.throws(
+      () => importUSD(`${head}def Sphere "S" {\n    matrix4d xformOp:transform = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (${bad}, 0, 0, 1))\n}\n`),
+      /USD prim "S" has an xformOp:transform value that is not a finite number/,
+      `transform=${bad}`,
+    );
+  }
+  const instancer = (extra) => `${head}def Xform "Prototypes" {\n    def Sphere "Proto" {\n        double radius = 1\n    }\n}\ndef PointInstancer "I" {\n    rel prototypes = [</Prototypes/Proto>]\n${extra}\n}\n`;
+  assert.throws(
+    () => importUSD(instancer('    int[] protoIndices = [0, 0]\n    point3f[] positions = [(0, 0, 0), (nan, 0, 0)]')),
+    /USD prim "I" has a positions value that is not a finite number/,
+  );
+  assert.throws(
+    () => importUSD(instancer('    int[] protoIndices = [0]\n    point3f[] positions = [(0, 0, 0)]\n    quath[] orientations = [(1, 0, inf, 0)]')),
+    /USD prim "I" has a orientations value that is not a finite number/,
+  );
+  assert.throws(
+    () => importUSD(instancer('    int[] protoIndices = [0]\n    point3f[] positions = [(0, 0, 0)]\n    float3[] scales = [(1, 1e400, 1)]')),
+    /USD prim "I" has a scales value that is not a finite number/,
+  );
+  assert.throws(
+    () => importUSD(instancer('    int[] protoIndices = [0, nan]\n    point3f[] positions = [(0, 0, 0), (1, 0, 0)]')),
+    /USD prim "I" has a protoIndices value that is not a finite whole number/,
+  );
+  assert.throws(
+    () => importUSD(instancer('    int[] protoIndices = [0.5]\n    point3f[] positions = [(0, 0, 0)]')),
+    /USD prim "I" has a protoIndices value that is not a finite whole number/,
+  );
+  assert.throws(
+    () => importUSD(`${head}def Scope "Materials" {\n    def Material "M0" {\n        def Shader "Surface" {\n            color3f inputs:diffuseColor = (nan, 0.5, 0.5)\n        }\n    }\n}\n`),
+    /USD prim "M0" has a inputs:diffuseColor value that is not a finite number/,
+  );
+  assert.throws(
+    () => importUSD(`${head}def Scope "Materials" {\n    def Material "M0" {\n        def Shader "Surface" {\n            float inputs:roughness = 1e400\n        }\n    }\n}\n`),
+    /USD prim "M0" has a inputs:roughness value that is not a finite number/,
+  );
+});
+
 test('X3D and USD: a shape with few sides keeps them', async () => {
   const doc = '<es3d version="1"><cylinder radius="1" height="1" segments="6"/><sphere radius="1" segments="48" position="4 0 0"/></es3d>';
   for (const format of ['x3dv', 'usda']) {
@@ -501,4 +675,47 @@ test('Packed glTF: a shape that starts at size 0 can grow', async () => {
     assert.equal(json.meshes[node.mesh].weights[0], -1);
     assert.ok(scales.every((v) => v > 0.99), `instances are baked at ${scales}`);
   }
+});
+
+test('X3D: a millimetre scene exported to X3D comes back in millimetres', async () => {
+  const src = '<es3d version="1" unit="mm"><box size="10 10 10"/></es3d>';
+  const { files } = exportFormat(src, 'x3dv');
+  assert.match(files[0].data, /UNIT length Millimeters 0\.001/);
+  const back = await read('scene.x3dv', files[0].data);
+  assert.match(back.text, /<es3d version="1" unit="mm">/);
+  assert.match(back.text, /<box [^>]*size="10 10 10"/);
+  assert.ok(back.notes.some((note) => /Millimeters/.test(note)), back.notes.join('\n'));
+  const xml = await read('scene.x3d', '<?xml version="1.0"?><X3D><head><unit category="length" name="Millimeters" conversionFactor="0.001"/></head><Scene><Shape><Box size="10 10 10"/></Shape></Scene></X3D>');
+  assert.match(xml.text, /<es3d version="1" unit="mm">/);
+});
+
+/** Bounds of the one imported shape, Classic and XML alike. */
+async function x3dBounds(name, text) {
+  const { text: es3d } = await read(name, text);
+  const scene = compile(es3d);
+  assert.ok(scene.ok, `${es3d}\n${scene.diagnostics.map((d) => d.message).join('\n')}`);
+  return scene.scene.bounds;
+}
+
+function nearBounds(got, min, max) {
+  for (let i = 0; i < 3; i++) {
+    assert.ok(Math.abs(got.min[i] - min[i]) < 1e-4, `min ${got.min} != ${min}`);
+    assert.ok(Math.abs(got.max[i] - max[i]) < 1e-4, `max ${got.max} != ${max}`);
+  }
+}
+
+test('X3D: Transform center is the point rotation turns about', async () => {
+  const classic = '#X3D V4.0 utf8\nTransform { center 1 0 0 rotation 0 0 1 1.5707963 children [ Shape { geometry Box { } } ] }\n';
+  const xml = '<X3D><Scene><Transform center="1 0 0" rotation="0 0 1 1.5707963"><Shape><Box/></Shape></Transform></Scene></X3D>';
+  // Same placement as translate(1,0,0) rotateZ(90) translate(-1,0,0).
+  nearBounds(await x3dBounds('center.x3dv', classic), [0, -2, -1], [2, 0, 1]);
+  nearBounds(await x3dBounds('center.x3d', xml), [0, -2, -1], [2, 0, 1]);
+});
+
+test('X3D: scaleOrientation turns the axes that scale uses', async () => {
+  const classic = '#X3D V4.0 utf8\nTransform { scale 2 1 1 scaleOrientation 0 0 1 0.785398 children [ Shape { geometry Box { } } ] }\n';
+  const xml = '<X3D><Scene><Transform scale="2 1 1" scaleOrientation="0 0 1 0.785398"><Shape><Box/></Shape></Transform></Scene></X3D>';
+  // Same placement as rotateZ(45) scale(2,1,1) rotateZ(-45).
+  nearBounds(await x3dBounds('orient.x3dv', classic), [-2, -2, -1], [2, 2, 1]);
+  nearBounds(await x3dBounds('orient.x3d', xml), [-2, -2, -1], [2, 2, 1]);
 });

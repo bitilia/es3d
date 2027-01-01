@@ -3,7 +3,7 @@
 //   const r = await importFiles([{ name: 'logo.svg', bytes }]);   // → ES3D markup in r.text
 //   const out = exportFormat(r.text, 'glb', { baseName: 'logo' });  // → { files: [{ name, data, mime }] }
 
-import { isGzip, gunzip } from './compression.js';
+import { isGzip, unpackGzip } from './compression.js';
 import { parse } from '../format/parse.js';
 import { serialize } from '../format/serializer.js';
 import { isGLB, glbToScene, gltfToScene, exportGLB } from './gltf.js';
@@ -210,6 +210,8 @@ function importStep({ main, title, stlOpts, meshOpts, warnings, notes, meshDocum
   return meshDocument(s, false);
 }
 
+const SUPPORTED_GLTF_EXTENSIONS = new Set(['KHR_mesh_quantization', 'EXT_mesh_gpu_instancing']);
+
 /** What a glTF file holds that an ES3D mesh document cannot. */
 function gltfWarnings({ skipped, scene, json }) {
   const out = [];
@@ -218,7 +220,8 @@ function gltfWarnings({ skipped, scene, json }) {
   const lines = scene.geometries.filter((g) => g.kind === 'lines').length;
   if (lines) out.push(`${lines} line primitive${plural(lines, ' was', 's were')} skipped (ES3D meshes hold triangles).`);
   if ((json.skins || []).length || (json.animations || []).length) out.push('Skins and animations are not converted; the model is shown in its rest pose.');
-  if (json.extensionsRequired && json.extensionsRequired.length) out.push(`The file requires extensions that are not supported: ${json.extensionsRequired.join(', ')}.`);
+  const unsupported = (json.extensionsRequired || []).filter((e) => !SUPPORTED_GLTF_EXTENSIONS.has(e));
+  if (unsupported.length) out.push(`The file requires extensions that are not supported: ${unsupported.join(', ')}.`);
   return out;
 }
 
@@ -274,7 +277,7 @@ export async function importFiles(files, opts = {}) {
     let bytes = f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(f.bytes);
     let name = f.name || 'untitled';
     if (isGzip(bytes)) {
-      bytes = await gunzip(bytes);
+      bytes = await unpackGzip(bytes, name);
       name = name.replace(/\.svgz$/i, '.svg').replace(/\.gz$/i, '');
     }
     list.push({ name, bytes });
@@ -282,7 +285,7 @@ export async function importFiles(files, opts = {}) {
   const main = pickMainFile(list);
   const companions = list.filter((f) => f !== main);
   const kind = detectKind(main.name, main.bytes);
-  if (!kind) throw new Error(`${main.name}: unknown file type. The converter reads SVG, OBJ, STL, STEP (.step, .stp), glTF (.gltf, .glb), X3D (.x3d, .x3dv), USDA, OpenSCAD (.scad) and ES3D (.es3d, .json) files.`);
+  if (!kind) throw new Error(`${main.name}: unknown file type. The converter reads SVG, OBJ, STL, STEP (.step, .stp, .p21), glTF (.gltf, .glb), X3D (.x3d, .x3dv), USDA, OpenSCAD (.scad) and ES3D (.es3d, .json) files.`);
   const title = main.name.replace(/\.[^.]+$/, '') || 'untitled';
   const svgOpts = { ...IMPORT_DEFAULTS.svg, ...opts.svg };
   const meshOpts = { ...IMPORT_DEFAULTS.mesh, ...opts.mesh };

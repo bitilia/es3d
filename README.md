@@ -1,7 +1,6 @@
 # ES3D: Extensible Scalable 3D
 
 <p align="center">
-  <a href="https://www.jsdelivr.com/package/npm/@es3d/es3d"><img src="https://img.shields.io/jsdelivr/npm/hm/@es3d/es3d?label=jsDelivr" alt="jsDelivr"></a>
   <a href="https://www.npmjs.com/package/@es3d/es3d"><img src="https://img.shields.io/npm/v/@es3d/es3d" alt="npm version"></a>
   <a href="https://www.npmjs.com/package/@es3d/es3d"><img src="https://img.shields.io/npm/dm/@es3d/es3d" alt="npm downloads"></a>
   <a href="https://github.com/bitilia/es3d"><img src="https://img.shields.io/github/stars/bitilia/es3d" alt="GitHub stars"></a>
@@ -67,7 +66,7 @@ The stage is documented in [docs/STAGE.md](docs/STAGE.md), the format in [docs/S
   <img src="docs/images/demo-spoke-tour.jpg" width="49%" alt="Spoke's scroll tour, stopped at the chainring of a red bicycle">
 </p>
 
-[The demo sites](https://es3d.org/demo/) are built with the library: a castle flight drawn from ES3D or from glTF, a medieval village, a gift box from CAD, a bicycle, and a dragon that uncoils as you scroll. Each states the size of its file.
+[The demo sites](https://es3d.org/demo/) are built with the library: a castle flight drawn from ES3D or from glTF, a medieval village, earbuds in a charging case, a bicycle, and a dragon that uncoils as you scroll. Each states the size of its file.
 
 ## Results
 
@@ -90,6 +89,16 @@ npm test        # the unit tests
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains how to report an issue, which branch to use (`development`), which checks a pull request runs, and how AI tools may be used. [docs/troubleshooting.md](docs/troubleshooting.md) lists common setup, rendering and test problems. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code fits together and lists every script.
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=bitilia%2Fes3d&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=bitilia/es3d&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=bitilia/es3d&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=bitilia/es3d&type=date&legend=top-left" />
+ </picture>
+</a>
 
 ## License
 

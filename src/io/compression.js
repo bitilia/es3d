@@ -45,6 +45,16 @@ export async function gunzip(data) {
   return streamBytes(bytes, new DecompressionStream('gzip'));
 }
 
+/** Unpack gzip data, turning raw decompressor errors into a readable message naming the file. */
+export async function unpackGzip(data, name = 'file') {
+  try {
+    return await gunzip(data);
+  } catch (e) {
+    const detail = e?.message ? ` (${e.message})` : '';
+    throw new Error(`${name}: cannot unpack gzip data${detail}.`, { cause: e });
+  }
+}
+
 /** Brotli (quality 11). Returns null where unavailable (browsers lack a brotli compressor API). */
 export async function brotli(data) {
   const bytes = toBytes(data);
