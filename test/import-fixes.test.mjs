@@ -618,6 +618,25 @@ test('USD: non-finite shape sizes, transforms, materials and instancer fields ar
   );
 });
 
+test('USD: an empty scalar attribute value is refused while omitted attributes keep defaults', () => {
+  assert.throws(
+    () => importUSD('#usda 1.0\ndef Cube "c" {\n    double size =\n}\n'),
+    /USD prim "c" has a size value that is not a finite number/,
+  );
+  assert.throws(
+    () => importUSD('#usda 1.0\ndef Sphere "s" {\n    double radius =\n}\n'),
+    /USD prim "s" has a radius value that is not a finite number/,
+  );
+  assert.throws(
+    () => importUSD('#usda 1.0\ndef Scope "Materials" {\n    def Material "M0" {\n        def Shader "Surface" {\n            float inputs:roughness =\n        }\n    }\n}\n'),
+    /USD prim "M0" has a inputs:roughness value that is not a finite number/,
+  );
+  const explicit = importUSD('#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = "Y"\n)\ndef Cube "c" {\n    double size = 3\n}\n');
+  assert.match(explicit.text, /<box[^>]* size="3 3 3"\/>/);
+  const omitted = importUSD('#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = "Y"\n)\ndef Cube "c" {\n}\n');
+  assert.match(omitted.text, /<box[^>]* size="2 2 2"\/>/);
+});
+
 test('X3D and USD: a shape with few sides keeps them', async () => {
   const doc = '<es3d version="1"><cylinder radius="1" height="1" segments="6"/><sphere radius="1" segments="48" position="4 0 0"/></es3d>';
   for (const format of ['x3dv', 'usda']) {
