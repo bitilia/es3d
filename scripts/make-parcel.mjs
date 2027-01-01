@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Converts the Parcel demo's STEP parts into docs/demo/parcel/models/parcel.es3d: one
-// <group> definition per part, in millimetres, turned Y-up. The demo paints each with
-// the wrap's paper or ribbon.
+// Converts the gift box's STEP parts into docs/demo/parcel/models/parcel.es3d: one
+// <group> definition per part, in millimetres, turned Y-up. The STEP tests read them;
+// the Parcel demo page they were made for is gone.
 //
 //   npm run parcel              convert and write parcel.es3d
 //   npm run parcel -- --check   exit 1 if parcel.es3d is out of date (CI)

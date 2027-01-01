@@ -123,7 +123,7 @@ The public site lives in `docs/`. Each page is a folder with `index.html` (`conv
 | `npm run docs:reference` | regenerates `docs/REFERENCE.md` from the schema |
 | `npm run samples` | `scripts/make-samples.mjs`: the converter's sample files in `docs/public/samples/` |
 | `npm run dragon` | `scripts/make-dragon.mjs`: writes `docs/demo/dragon/scene/dragon.es3d`, the dragon that unfurls as its page scrolls; run `npm run sizes` after |
-| `npm run parcel` | `scripts/make-parcel.mjs`: converts the Parcel demo's STEP parts into `docs/demo/parcel/models/parcel.es3d`; `--check` fails when it is out of date (CI) |
+| `npm run parcel` | `scripts/make-parcel.mjs`: converts the STEP parts of the gift box in `docs/demo/parcel/models/` into `parcel.es3d` there, which the STEP tests read (the demo page they were made for is gone); `--check` fails when it is out of date (CI) |
 | `npm run thumbnails` | `scripts/make-thumbnails.mjs`: renders the example gallery pictures `docs/public/thumbs/*.jpg` with Playwright |
 | `npm run screenshots` | `scripts/make-screenshots.mjs`: the README and docs pictures `docs/images/*.jpg` (Studio and the demo sites, fixed size and pixel ratio, WebGL2 on SwiftShader) |
 | `npm run releases` | `scripts/fetch-releases.mjs`: the published GitHub releases and their notes into `docs/site/releases.json`, for the release history page; keeps the file as it is when GitHub cannot be reached |
