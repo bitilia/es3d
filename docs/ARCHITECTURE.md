@@ -115,6 +115,10 @@ The public site lives in `docs/`. Each page is a folder with `index.html` (`conv
 
 | Command | What it runs |
 |---|---|
+| `npm run dev` | `vite`: serves the site, Studio, the converter and the demos locally |
+| `npm run demo` | `vite --open /demo/`: serves the same and opens `/demo/` |
+| `npm run build` | `vite build`: builds the website into `dist/` |
+| `npm run preview` | `vite preview`: serves the built site from `dist/` |
 | `npm test` | `node --test` suites in `test/` (parsing and diagnostics, paths and triangulation, geometry closedness and normals, scene semantics, round trips, exporters, optimiser) |
 | `npm run bench` | `scripts/bench.mjs`: sizes and load pipeline for every format, and ES3D against three.js in alternating rounds → `docs/benchmark-results.*` |
 | `npm run bench:lan` | `benchmark/server.mjs`: the same scenes on every device on the LAN. The formatted results are `docs/benchmark-devices.md` |
@@ -131,6 +135,8 @@ The public site lives in `docs/`. Each page is a folder with `index.html` (`conv
 | `npm run wasm` | `scripts/build-wasm.mjs`: compiles `wasm/*.c` and the SIMD instance kernel `wasm/simd/*.c` with clang (wasm32) into `src/wasm/kernels-binary.js`; `--check` fails when the committed modules are out of date |
 | `npm run build:stage` | `scripts/build-stage.mjs`: one minified file, `browser/es3d-stage.min.js`, published as `@es3d/es3d/stage`. Built for each release; not committed on `development`. `stage:prepare` and `pack:check` build it before packing |
 | `npm run build:browser` | `scripts/build-browser.mjs`: the whole browser-safe API (`src/browser.js`, the package entry) as one minified file, `browser/es3d.min.js`, published as `@es3d/es3d/browser`. `__ES3D_BROWSER__` leaves out the zlib branch of `io/compression.js`, and the build fails if the file imports a `node:` module, another file, or calls `require`. Built for each release; not committed on `development`. `stage:prepare` and `pack:check` build it before packing |
+| `npm run pack:check` | `scripts/pack-check.mjs`: builds the one-file stage and browser bundles, packs the npm tarball the way `npm publish` does, checks both browser bundles are present, and bundles the public entry (`@es3d/es3d`) from that tarball to catch files missing from `package.json` `"files"` |
+| `npm run stage:prepare` | `scripts/stage-package.mjs`: builds the one-file stage and browser bundles, packs and unpacks the package into `staging/package/` with `npm/README.md`, checks for leaked private data, secrets and unresolved imports, and packs the staged tarball into `staging/<name>-<version>.tgz` without contacting npm |
 | `npm run test:render` | `scripts/render-check.mjs`: renders reference scenes with WebGL2 and WebGPU and compares them with `test/render/reference/*.png` and with each other; `--update` rewrites the references, `--gpu` uses the machine's GPU. It also draws a host plus tiles prepared in the stage's worker (`test/render/fragments.html`, with a fresh one-file stage build) and requires the merged document's picture, pixel for pixel, on each backend |
 | `node --expose-gc scripts/bench-fragments.mjs` | what adding, replacing, hiding and removing a map tile costs the main thread, immediate and prepared, and the stage's work per frame while 50 tiles stream in; not part of `npm test` |
 | `npm run test:shaders` | `scripts/shader-check.mjs`: compiles every generated mesh shader variant (all material feature combinations under several light setups) with WebGL2 and WebGPU in headless Chromium |

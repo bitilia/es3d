@@ -530,7 +530,7 @@ function emitInstancer(prim, lib, materials, paint, notes, parent) {
 }
 
 function gprimTag(prim, notes, matrix, style) {
-  const num = (name, fallback) => scalarField(prim.body, prim.name, new RegExp(`(?:double|float)\\s+${name}\\s*=\\s*([^\\s,;)\\}#]+)`), name, fallback);
+  const num = (name, fallback) => scalarField(prim.body, prim.name, new RegExp(`(?:double|float)\\s+${name}\\s*=\\s*([^\\s,;)\\}#]*)`), name, fallback);
   const axis = ((/axis\s*=\s*"([XYZ])"/.exec(prim.body) || [])[1]) || (prim.type === 'Cylinder' || prim.type === 'Cone' || prim.type === 'Capsule' || prim.type === 'Plane' ? 'Z' : 'Y');
   const posed = prim.type === 'Cube' ? matrix : combine(matrix, axisFix(axis));
   if (prim.type === 'Cube') {
@@ -644,7 +644,7 @@ function scalarField(body, primName, pattern, field, fallback) {
   if (!hit) return fallback;
   const token = hit[1];
   const v = Number(token);
-  if (!Number.isFinite(v)) {
+  if (!token || !Number.isFinite(v)) {
     throw new Error(`USD prim "${primName}" has a ${field} value that is not a finite number (found ${token}).`);
   }
   return v;
@@ -730,7 +730,7 @@ function meshInts(body, mesh, field) {
 
 function readPreview(body, matName) {
   const color = vecField(body, 'inputs:diffuseColor', matName) || [0.8, 0.8, 0.8];
-  const num = (name, fallback) => scalarField(body, matName, new RegExp(`inputs:${name}\\s*=\\s*([^\\s,;)\\}#]+)`), `inputs:${name}`, fallback);
+  const num = (name, fallback) => scalarField(body, matName, new RegExp(`inputs:${name}\\s*=\\s*([^\\s,;)\\}#]*)`), `inputs:${name}`, fallback);
   return { color, metallic: num('metallic', 0), roughness: num('roughness', 0.5), opacity: num('opacity', 1) };
 }
 
