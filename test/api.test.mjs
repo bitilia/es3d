@@ -34,6 +34,17 @@ test('es3d CLI: validate exit codes and canonical diagnostics', () => {
   assert.equal(usage.status, 2);
 });
 
+test('es3d CLI: stats --json reports invalid documents like validate --json', () => {
+  const file = 'docs/public/examples/13-error-demo.es3d';
+  const stats = cli('stats', '--json', file);
+  assert.equal(stats.status, 1);
+  assert.equal(stats.stderr, '');
+  const report = JSON.parse(stats.stdout);
+  assert.equal(report.ok, false);
+  assert.ok(report.diagnostics.length > 0);
+  assert.deepEqual(report, JSON.parse(cli('validate', '--json', file).stdout));
+});
+
 test('es3d CLI: validate reports geometry errors such as a revolve that crosses the axis', () => {
   const run = (args, input) => spawnSync(process.execPath, ['scripts/es3d-cli.mjs', ...args], { cwd: root, encoding: 'utf8', input });
   const bad = '<es3d version="1"><revolve d="M-1,0 L1,0 L1,1 Z"/></es3d>';

@@ -206,10 +206,13 @@ function withGeometry(r) {
   return { ...r, diagnostics, ok: diagnostics.every((d) => d.severity !== 'error') };
 }
 
-function compiled(input) {
+function diagnosticsJSON(r) {
+  return JSON.stringify({ ok: r.ok, diagnostics: r.diagnostics.map((d) => d.toJSON()) }, null, 2);
+}
+
+function compiled(input, json = false) {
   const r = withGeometry(compile(input));
-  const errors = r.diagnostics.filter((d) => d.severity === 'error');
-  if (errors.length) {
+  if (!r.ok && !json) {
     process.stderr.write(formatDiagnostics(r) + '\n');
     process.exit(1);
   }
@@ -249,7 +252,11 @@ const sizes = (data) => {
 
 function stats(input, opts) {
   const t0 = performance.now();
-  const r = compiled(input);
+  const r = compiled(input, opts.json);
+  if (!r.ok) {
+    process.exitCode = 1;
+    return diagnosticsJSON(r);
+  }
   const t1 = performance.now();
   const meshOf = (e, l) => r.cache.mesh(e, l);
   const lods = [0, 1, 2, 3].map((lod) => {
@@ -317,7 +324,7 @@ function validateCommand(opts, text) {
   const r = withGeometry(compile(text));
   const errors = r.diagnostics.filter((d) => d.severity === 'error').length;
   const warnings = r.diagnostics.length - errors;
-  if (opts.json) console.log(JSON.stringify({ ok: errors === 0, diagnostics: r.diagnostics.map((d) => d.toJSON()) }, null, 2));
+  if (opts.json) console.log(diagnosticsJSON(r));
   else {
     const found = formatDiagnostics(r);
     if (found) process.stderr.write(found + '\n\n');
