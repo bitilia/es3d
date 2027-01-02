@@ -570,12 +570,11 @@ function extrude(args, child, scope, out, env) {
     }
   }
   if (flat.length === 1 && flat[0].kind === 'square') {
-    const s = flat[0];
-    const rel = relative(scope.matrix, s.matrix);
-    if (planar(rel)) {
-      const o = apply(rel, 0, 0, 0);
-      const m = mul(scope.matrix, translation(o[0], o[1], center ? 0 : height / 2));
-      out.push({ dim: 3, matrix: m, shape: { kind: 'box', size: [s.w, s.h, height] }, color: scope.color, axis: 'z' });
+    const s = squareFrame(flat[0], scope.matrix);
+    if (s) {
+      const moved = translation(s.x, s.y, center ? 0 : height / 2);
+      const local = Math.abs(s.angle) > 1e-9 ? mul(moved, rotationXYZ(0, 0, s.angle)) : moved;
+      out.push({ dim: 3, matrix: mul(scope.matrix, local), shape: { kind: 'box', size: [s.w, s.h, height] }, color: scope.color, axis: 'z' });
       return;
     }
   }
@@ -702,6 +701,24 @@ function circleFrame(node, frame) {
   const ry = Math.hypot(py[0] - c[0], py[1] - c[1]);
   if (!(rx > 1e-9) || Math.abs(rx - ry) > 1e-4 * rx) return null;
   return { x: c[0], y: c[1], r: rx };
+}
+
+function squareFrame(node, frame) {
+  const rel = relative(frame, node.matrix);
+  if (!planar(rel)) return null;
+  const o = apply(rel, 0, 0, 0);
+  const px = apply(rel, 1, 0, 0);
+  const py = apply(rel, 0, 1, 0);
+  if (Math.abs(px[2] - o[2]) > 1e-6 || Math.abs(py[2] - o[2]) > 1e-6) return null;
+  const ax = px[0] - o[0], ay = px[1] - o[1];
+  const bx = py[0] - o[0], by = py[1] - o[1];
+  const sx = Math.hypot(ax, ay);
+  const sy = Math.hypot(bx, by);
+  if (!(sx > 1e-9) || !(sy > 1e-9)) return null;
+  if (Math.abs(ax * bx + ay * by) > 1e-6 * sx * sy) return null;
+  let angle = Math.atan2(ay, ax) * 180 / Math.PI;
+  if (Math.abs(Math.abs(angle) - 180) < 1e-6) angle = 0;
+  return { x: o[0], y: o[1], w: node.w * sx, h: node.h * sy, angle };
 }
 
 function circlePath(x, y, r) {

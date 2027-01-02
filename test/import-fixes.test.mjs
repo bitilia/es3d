@@ -113,6 +113,65 @@ test('OpenSCAD: children() draws what a module is given', async () => {
   assert.equal(shapes(text).length, 1);
 });
 
+test('OpenSCAD: linear_extrude keeps rotation, scale, mirror and skew on a single square', async () => {
+  const near = (actual, expected, label) => {
+    for (let i = 0; i < 3; i++) {
+      assert.ok(Math.abs(actual.min[i] - expected.min[i]) < 1e-3, `${label} min[${i}]: ${actual.min[i]} vs ${expected.min[i]}`);
+      assert.ok(Math.abs(actual.max[i] - expected.max[i]) < 1e-3, `${label} max[${i}]: ${actual.max[i]} vs ${expected.max[i]}`);
+    }
+  };
+  const run = async (program) => {
+    const out = await read('a.scad', program);
+    const built = compile(out.text);
+    assert.ok(built.ok, `${program}\n${out.text}\n${built.diagnostics.map((d) => d.message).join('\n')}`);
+    return { ...out, bounds: built.scene.bounds };
+  };
+
+  // Issue #252 examples: rotation and non-uniform scale.
+  const halfDiag = 5 * Math.SQRT2;
+  const rotated = await run('linear_extrude(2) rotate(45) square(10, center=true);');
+  assert.match(rotated.text, /<box /);
+  near(rotated.bounds, { min: [-halfDiag, 0, -halfDiag], max: [halfDiag, 2, halfDiag] }, 'rotate(45)');
+
+  const scaled = await run('linear_extrude(2) scale([3,1]) square(10);');
+  assert.match(scaled.text, /<box /);
+  near(scaled.bounds, { min: [0, 0, -10], max: [30, 2, 0] }, 'scale([3,1])');
+
+  // Non-square rotation checks angle direction and axis assignment:
+  // [0, 10] x [0, 4] rotated +90 deg around Z becomes [-4, 0] x [0, 10] in OpenSCAD (Z in [-10, 0] in ES3D).
+  const turnedRect = await run('linear_extrude(2) rotate(90) square([10,4]);');
+  assert.match(turnedRect.text, /<box /);
+  near(turnedRect.bounds, { min: [-4, 0, -10], max: [0, 2, 0] }, 'rotate(90) rectangle');
+
+  // Uniform 3D scale before linear_extrude scales the 2D footprint, not the extrusion height.
+  const uniform = await run('linear_extrude(2) scale(2) square(10);');
+  assert.match(uniform.text, /<box /);
+  near(uniform.bounds, { min: [0, 0, -20], max: [20, 2, 0] }, 'scale(2)');
+
+  // Reflection and negative scale keep the exact footprint and stay a box.
+  const mirrored = await run('linear_extrude(2) mirror([1,0]) square([10,4]);');
+  assert.match(mirrored.text, /<box /);
+  near(mirrored.bounds, { min: [-10, 0, -4], max: [0, 2, 0] }, 'mirror([1,0])');
+
+  const negScaled = await run('linear_extrude(2) scale([-3,1]) square(10);');
+  assert.match(negScaled.text, /<box /);
+  near(negScaled.bounds, { min: [-30, 0, -10], max: [0, 2, 0] }, 'scale([-3,1])');
+
+  // Scale after rotation or multmatrix shear is skewed, so it falls back to <extrude>.
+  const skewed = await run('linear_extrude(2) scale([3,1]) rotate(45) square(10, center=true);');
+  assert.match(skewed.text, /<extrude /);
+  near(skewed.bounds, { min: [-3 * halfDiag, 0, -halfDiag], max: [3 * halfDiag, 2, halfDiag] }, 'scale+rotate skew');
+
+  const sheared = await run('linear_extrude(2) multmatrix([[1,0.5,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]) square(10);');
+  assert.match(sheared.text, /<extrude /);
+  near(sheared.bounds, { min: [0, 0, -10], max: [15, 2, 0] }, 'multmatrix shear');
+
+  // Plain translation still uses the box shortcut.
+  const moved = await run('linear_extrude(2) translate([5,3]) square([10,4]);');
+  assert.match(moved.text, /<box /);
+  near(moved.bounds, { min: [5, 0, -7], max: [15, 2, -3] }, 'translate');
+});
+
 test('SVG: percent and invalid opacity, !important, and the viewBox of a nested svg', () => {
   const svg = (inner, box = 10) => svgToES3D(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box} ${box}">${inner}</svg>`).text;
   const rect = (attr) => svg(`<rect width="5" height="5" fill="red" ${attr}/>`);
