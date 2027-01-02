@@ -333,6 +333,16 @@ test('structured data on every public page is valid for Google rich results', ()
   }
 });
 
+test('media page intro matches the summary in the meta description', () => {
+  const docs = path.join(import.meta.dirname, '..', 'docs');
+  const html = fs.readFileSync(path.join(docs, 'media/index.html'), 'utf8');
+  const meta = html.match(/<meta name="description" content="([^"]+)"/)?.[1];
+  assert.ok(meta);
+  const summary = meta.split(':')[0];
+  const intro = html.match(/<h1>Media<\/h1>\s*<p>([^<]+)<\/p>/)?.[1];
+  assert.equal(intro, `${summary}.`);
+});
+
 test('independent media tiles stay light and keep the Independent badge', () => {
   const docs = path.join(import.meta.dirname, '..', 'docs');
   const html = fs.readFileSync(path.join(docs, 'media/index.html'), 'utf8');
