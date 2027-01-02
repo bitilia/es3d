@@ -155,6 +155,7 @@ export class WebGL2Backend {
     this.lost = false;
     this.resourceEpoch = 0;
     this.info = '';
+    this.clear = new Float32Array(4);
   }
 
   async init() {
@@ -601,7 +602,8 @@ export class WebGL2Backend {
     this.ensureTarget();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.direct ? null : this.fbo);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.clearColor(...clearColor(background));
+    const clear = clearColor(this.clear, background);
+    gl.clearColor(clear[0], clear[1], clear[2], clear[3]);
     gl.clearDepth(1);
     gl.depthMask(true);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);

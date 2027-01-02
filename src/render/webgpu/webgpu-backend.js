@@ -92,6 +92,7 @@ export class WebGPUBackend {
     this.resourceEpoch = 0; // bumps when a new device replaced a lost one
     this.info = '';
     this.errors = [];
+    this.clear = new Float32Array(4);
     this.forgetResources();
   }
 
@@ -394,16 +395,38 @@ export class WebGPUBackend {
     if (this.readPending) return false;
     const w = this.targetW, h = this.targetH;
     encoder.copyTextureToBuffer({ texture: this.offscreen }, { buffer: this.readBuffer, bytesPerRow: this.readStride }, [w, h]);
+    // belongs to the frame being copied, not to a later one drawn while the copy is in flight
+    this.readStraight = this.frameStraight;
     return true;
   }
 
   startReadback() {
     const buf = this.readBuffer;
     const w = this.targetW, h = this.targetH, stride = this.readStride;
+    const straight = this.readStraight;
     this.readPending = buf.mapAsync(GPUMapMode.READ).then(() => {
       const raw = new Uint8Array(buf.getMappedRange());
       const px = new Uint8ClampedArray(w * h * 4);
-      for (let y = 0; y < h; y++) px.set(raw.subarray(y * stride, y * stride + w * 4), y * w * 4);
+      if (straight) {
+        // the frame holds premultiplied colour; putImageData takes straight alpha
+        for (let y = 0; y < h; y++) {
+          for (let x = 0, s = y * stride, d = y * w * 4; x < w; x++, s += 4, d += 4) {
+            const a = raw[s + 3];
+            if (a === 0 || a === 255) {
+              px[d] = raw[s];
+              px[d + 1] = raw[s + 1];
+              px[d + 2] = raw[s + 2];
+            } else {
+              px[d] = Math.min(255, Math.round((raw[s] * 255) / a));
+              px[d + 1] = Math.min(255, Math.round((raw[s + 1] * 255) / a));
+              px[d + 2] = Math.min(255, Math.round((raw[s + 2] * 255) / a));
+            }
+            px[d + 3] = a;
+          }
+        }
+      } else {
+        for (let y = 0; y < h; y++) px.set(raw.subarray(y * stride, y * stride + w * 4), y * w * 4);
+      }
       buf.unmap();
       this.ctx2d.putImageData(new ImageData(px, w, h), 0, 0);
       this.readPending = null;
@@ -597,7 +620,9 @@ export class WebGPUBackend {
     const { queue } = this.device;
     this.useAlphaMode(ctx.background);
     this.ensureTargets();
-    const [clearR, clearG, clearB, clearA] = clearColor(ctx.background);
+    const clear = clearColor(this.clear, ctx.background);
+    // the readback copy turns this frame's bytes into straight alpha when the background is not opaque
+    if (this.present === 'readback') this.frameStraight = clear[3] < 1;
     queue.writeBuffer(this.frameBuffer, 0, frameData.buffer, frameData.byteOffset, frameData.byteLength);
     this.uploadInstances(draw.instanceData, draw.instanceCount);
     const encoder = this.device.createCommandEncoder();
@@ -607,7 +632,7 @@ export class WebGPUBackend {
         {
           view: this.msaaView,
           resolveTarget: this.present === 'readback' ? this.offscreenView : this.context.getCurrentTexture().createView(),
-          clearValue: { r: clearR, g: clearG, b: clearB, a: clearA },
+          clearValue: { r: clear[0], g: clear[1], b: clear[2], a: clear[3] },
           loadOp: 'clear',
           storeOp: 'discard',
         },

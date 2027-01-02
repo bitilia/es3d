@@ -12,7 +12,7 @@
 // material with opacity below 1, a colour texture with alpha, the wireframe, the
 // background switched while the page runs, a lost GPU, the saved PNG and a caller
 // of the backend that passes three numbers. Pixels are read from the canvas as the
-// page shows it (straight alpha) and from the drawing buffer as stored (premultiplied).
+// page shows it (straight alpha) and, on WebGL2, from the drawing buffer as stored (premultiplied).
 // window.__result = { kind, direct, failures, cases }.
 const q = new URLSearchParams(location.search);
 const backend = q.get('renderer') || 'webgl2';
@@ -67,28 +67,16 @@ const context2d = (w, h) => {
   return c.getContext('2d');
 };
 
-/** The canvas as the page shows it: straight (not premultiplied) RGBA. */
+/** The canvas as the page shows it: straight (not premultiplied) RGBA, on every path. */
 function shown() {
-  if (present === 'readback') return unpremultiplied(stored());
   const x = context2d(canvas.width, canvas.height);
   x.drawImage(canvas, 0, 0);
   return x.getImageData(0, 0, canvas.width, canvas.height).data;
 }
 
-function unpremultiplied(px) {
-  const out = new Uint8ClampedArray(px.length);
-  for (let i = 0; i < px.length; i += 4) {
-    const a = px[i + 3];
-    for (let k = 0; k < 3; k++) out[i + k] = a ? Math.min(255, Math.round((px[i + k] * 255) / a)) : 0;
-    out[i + 3] = a;
-  }
-  return out;
-}
-
-/** The drawing buffer as stored: WebGL2 reads it directly; the WebGPU readback canvas holds the copied bytes. */
+/** The WebGL2 drawing buffer as stored, premultiplied. */
 function stored(stage = current) {
   const b = stage.renderer.backend;
-  if (!b.gl) return canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data;
   const px = new Uint8Array(canvas.width * canvas.height * 4);
   b.gl.bindFramebuffer(b.gl.FRAMEBUFFER, null);
   b.gl.readPixels(0, 0, canvas.width, canvas.height, b.gl.RGBA, b.gl.UNSIGNED_BYTE, px);
@@ -118,10 +106,7 @@ async function pngPixels() {
   const bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
   const x = context2d(bmp.width, bmp.height);
   x.drawImage(bmp, 0, 0);
-  const px = x.getImageData(0, 0, bmp.width, bmp.height).data;
-  // a WebGL2 canvas stores premultiplied colour and the PNG keeps straight colour; the
-  // readback canvas is a 2D canvas holding premultiplied bytes, which the PNG stores as they are
-  return present === 'readback' ? unpremultiplied(px) : px;
+  return x.getImageData(0, 0, bmp.width, bmp.height).data;
 }
 
 async function loseGpu(stage) {
@@ -149,17 +134,18 @@ try {
     await stage.drawn();
     await stage.renderer.finish();
     // read now: a canvas without preserveDrawingBuffer may be cleared once the page composites it
-    return { shown: shown(), stored: stored(stage) };
+    return { shown: shown(), stored: present === 'readback' ? null : stored(stage) };
   };
   const record = (name, px) => {
-    result.cases[name] = { corner: corner(px.shown), centre: centre(px.shown), storedCorner: corner(px.stored) };
+    result.cases[name] = { corner: corner(px.shown), centre: centre(px.shown), storedCorner: px.stored ? corner(px.stored) : null };
     return px;
   };
   /** The background shows in the corner with its colour and alpha, stored premultiplied. */
   const background = (name, px, straight, premul) => {
     record(name, px);
     expect(`${name} corner`, corner(px.shown), straight);
-    expect(`${name} stored corner`, corner(px.stored), premul);
+    // the readback canvas is what the page shows, already checked above
+    if (px.stored) expect(`${name} stored corner`, corner(px.stored), premul);
   };
   /** A surface covers the centre and leaves it opaque. */
   const covered = (name, px) => {
@@ -230,6 +216,10 @@ try {
   if (centre(saved)[3] !== 255) fail(`PNG centre alpha ${centre(saved)[3]}, expected 255`);
   px = await draw(scene('rgba(17,34,51,0.5)', BOX));
   background('switchHalf', px, HALF, [9, 17, 26, 128]);
+  const halfSaved = await pngPixels();
+  result.cases.pngHalf = { corner: corner(halfSaved), centre: centre(halfSaved) };
+  expect('PNG half corner', corner(halfSaved), HALF);
+  if (centre(halfSaved)[3] !== 255) fail(`PNG half centre alpha ${centre(halfSaved)[3]}, expected 255`);
   px = await draw(scene('#171a1f', BOX));
   background('switchBack', px, OPAQUE, OPAQUE);
   if (minAlpha(px.shown) !== 255) fail('switchBack: an opaque background left pixels that are not opaque');
@@ -251,7 +241,7 @@ try {
   const r = stage.renderer;
   r.backend.render(r.lastDraw, r.frameData, { background: [23 / 255, 26 / 255, 31 / 255], textures: r.textures, overlayColors: {}, cubeRange: r.cubeRange, shadows: null });
   await r.finish();
-  px = { shown: shown(), stored: stored(stage) };
+  px = { shown: shown(), stored: present === 'readback' ? null : stored(stage) };
   background('threeNumbers', px, OPAQUE, OPAQUE);
   stage.dispose();
 } catch (e) {
