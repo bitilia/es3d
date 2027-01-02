@@ -18,11 +18,12 @@
 // Materials (clause 12): PhysicalMaterial is glTF's model with a linear baseColor.
 // metallic and roughness are always written, because their default is 1. transparency
 // is 1 − opacity. UnlitMaterial carries the colour as emissiveColor, clamped to 0..1
-// and counted in the notes. A geometry with solid FALSE is drawn on both sides, so
+// and counted in the notes, and is read back as an unlit material. The linear
+// emissiveColor of a PhysicalMaterial becomes emissive. A geometry with solid FALSE is drawn on both sides, so
 // the importer gives its shape a material with doubleSided.
 
 import * as mat4 from '../math/mat4.js';
-import { linearToSrgb, colorToShortHex } from '../format/colors.js';
+import { linearToSrgb, colorToShortHex, emissiveAttrs } from '../format/colors.js';
 import { matrixToTransformString } from '../transform/transform.js';
 import { DIGITS, METRES_PER_UNIT, n, numList, trsOf, axisAngle, metresPerUnit } from './text-encode.js';
 import { decimal, numberEnd } from './text-scan.js';
@@ -727,19 +728,32 @@ function parseNode(tokens, i, defs) {
   while (i < tokens.length && tokens[i].t !== '}') {
     if (tokens[i].t !== 'word') { i++; continue; }
     const key = tokens[i++].v;
+    // Classic X3D may write a list without brackets: it runs on to the next field name.
+    const size = FIELD_SIZE[name] && FIELD_SIZE[name][key];
+    if (size && size !== 1 && tokens[i] && (tokens[i].t === 'num' || nonFiniteWord(tokens[i]))) {
+      if (nonFiniteWord(tokens[i])) refuseNonFinite(tokens[i].v, key);
+      const got = takeNumbers(tokens, i, size > 0 ? size : undefined, key);
+      fields[key] = got.list;
+      i = got.i;
+      if (size > 0 && tokens[i] && tokens[i].t === 'num') refuseField(name, key, [...got.list, tokens[i].v]);
+      continue;
+    }
     if (VEC[key] && tokens[i] && (tokens[i].t === 'num' || nonFiniteWord(tokens[i]))) {
       if (nonFiniteWord(tokens[i])) refuseNonFinite(tokens[i].v, key);
       const got = takeNumbers(tokens, i, VEC[key] || undefined, key);
       fields[key] = VEC[key] === 1 ? got.list[0] : got.list;
       i = got.i;
+      if (FIELD_SIZE[name] && FIELD_SIZE[name][key] && tokens[i] && tokens[i].t === 'num') refuseField(name, key, [...got.list, tokens[i].v]);
       continue;
     }
     const value = parseValue(tokens, i, defs);
     fields[key] = value.v;
     if (NUMBER_FIELD.has(key)) checkFiniteField(fields[key], key);
     i = value.i;
+    if (FIELD_SIZE[name] && FIELD_SIZE[name][key] && tokens[i] && tokens[i].t === 'num') refuseField(name, key, [value.v, tokens[i].v]);
   }
   if (tokens[i] && tokens[i].t === '}') i++;
+  checkFields(name, fields);
   const node = { name, fields, def };
   if (def) defs.set(def, node);
   return { node, i };
@@ -798,6 +812,57 @@ const NUMBER_FIELD = new Set([
   'intensity', 'cutOffAngle', 'beamWidth', 'orientation', 'fieldOfView',
   'coordIndex', 'crossSection', 'spine', 'specularColor',
 ]);
+
+/**
+ * How many numbers the fields the importer reads hold. A negative count is a list of tuples of that
+ * size, which may be empty. The same name can differ between nodes: an Extrusion has one scale per
+ * spine point.
+ */
+const LIGHT_FIELDS = { color: 3, location: 3, direction: 3, intensity: 1 };
+const INDEXED_FIELDS = { coordIndex: -1 };
+const FIELD_SIZE = {
+  Transform: { translation: 3, rotation: 4, scale: 3, scaleOrientation: 4, center: 3 },
+  Box: { size: 3 },
+  Sphere: { radius: 1 },
+  Cylinder: { radius: 1, height: 1 },
+  Cone: { bottomRadius: 1, height: 1 },
+  Extrusion: { crossSection: -2, spine: -3, scale: -2 },
+  Coordinate: { point: -3 },
+  IndexedFaceSet: INDEXED_FIELDS,
+  IndexedLineSet: INDEXED_FIELDS,
+  Material: { diffuseColor: 3, emissiveColor: 3, transparency: 1 },
+  PhysicalMaterial: { baseColor: 3, emissiveColor: 3, metallic: 1, roughness: 1, transparency: 1 },
+  UnlitMaterial: { emissiveColor: 3, transparency: 1 },
+  DirectionalLight: LIGHT_FIELDS,
+  PointLight: LIGHT_FIELDS,
+  SpotLight: LIGHT_FIELDS,
+  Viewpoint: { position: 3, orientation: 4, fieldOfView: 1 },
+  OrthoViewpoint: { position: 3, orientation: 4, fieldOfView: 4 },
+};
+
+function refuseField(name, field, value) {
+  const size = FIELD_SIZE[name][field];
+  const wanted = size === 1 ? 'a finite number' : size > 0 ? `${size} finite numbers` : size === -1 ? 'a list of finite numbers' : `a list of ${-size} finite numbers each`;
+  const list = Array.isArray(value) ? value : [value];
+  const found = list.slice(0, 8).map((v) => (v === null || typeof v === 'object' ? 'no number' : v)).join(' ') + (list.length > 8 ? ' …' : '');
+  throw new Error(`X3D ${name} ${field} must be ${wanted} (found ${found.trim() || 'nothing'}).`);
+}
+
+/** A field that is there has to be the numbers it needs; one that is left out takes its X3D default. */
+function checkFields(name, fields) {
+  const sizes = FIELD_SIZE[name];
+  if (!sizes) return;
+  for (const field in sizes) {
+    const value = fields[field];
+    if (value === undefined) continue;
+    const size = sizes[field];
+    if (size < 0 && value === '') continue;
+    if (size === 1 && Array.isArray(value) && value.length === 1) fields[field] = value[0];
+    const list = Array.isArray(fields[field]) ? fields[field] : [fields[field]];
+    if (size < 0 ? list.length % size : list.length !== size) refuseField(name, field, value);
+    for (let i = 0; i < list.length; i++) if (typeof list[i] !== 'number') refuseField(name, field, value);
+  }
+}
 
 /** NaN and Infinity are words in Classic X3D; a written number can also overflow. */
 const NONFINITE_WORD = /^[+-]?(?:NaN|Infinity)$/;
@@ -993,6 +1058,17 @@ function bothSidesMaterial(bits, ctx) {
   return ` material="${id}"`;
 }
 
+/** The emissiveColor of a material, null when it is left out. Anything but three numbers is refused. */
+function emissiveOf(mat) {
+  const value = mat.fields.emissiveColor;
+  if (value === undefined) return null;
+  const list = Array.isArray(value) ? value : [value];
+  if (list.length !== 3 || !list.every(Number.isFinite)) {
+    throw new Error(`X3D ${mat.name} emissiveColor must be 3 finite numbers (found ${list.join(' ')}).`);
+  }
+  return list;
+}
+
 /** The attributes that give a shape its appearance: a colour, or a <material> when there is more to say. */
 function materialAttrs(appearance, ctx, bothSides = false) {
   const holder = resolved(appearance, ctx);
@@ -1002,9 +1078,13 @@ function materialAttrs(appearance, ctx, bothSides = false) {
   const f = mat.fields;
   if (mat.name === 'Material') ctx.notes.push('A Phong Material was read as a colour (X3D Material is not the glTF model).');
   const physical = mat.name === 'PhysicalMaterial';
-  let base = numAttr(f.baseColor || f.diffuseColor || f.emissiveColor, 3);
+  const emissive = emissiveOf(mat);
+  const unlit = mat.name === 'UnlitMaterial';
+  // a Phong Material with no diffuse colour, as line sets have, is its emissive colour
+  const glows = physical || (!unlit && !!f.diffuseColor);
+  let base = numAttr(physical ? f.baseColor : f.baseColor || f.diffuseColor || f.emissiveColor, 3);
   if (!base || base.length < 3) {
-    if (!physical && mat.name !== 'UnlitMaterial') return bothSides ? bothSidesMaterial([], ctx) : '';
+    if (!physical && !unlit) return bothSides ? bothSidesMaterial([], ctx) : '';
     base = [1, 1, 1];
   }
   const numberOr = (v, fallback) => (typeof v === 'number' ? v : fallback);
@@ -1016,6 +1096,8 @@ function materialAttrs(appearance, ctx, bothSides = false) {
   if (Math.abs(metallic) >= 1e-6) bits.push(`metallic="${n(metallic)}"`);
   if (Math.abs(roughness - 0.5) >= 1e-6) bits.push(`roughness="${n(roughness)}"`);
   if (opacity <= 0.999) bits.push(`opacity="${n(opacity)}"`);
+  if (glows && emissive) bits.push(...emissiveAttrs(emissive));
+  if (unlit) bits.push('unlit="true"');
   if (bothSides) return bothSidesMaterial(bits, ctx);
   if (bits.length === 1) return ` ${color}`;
   const text = bits.join(' ');
@@ -1325,6 +1407,7 @@ function xmlNode({ name, attrs, children }, defs) {
   if (attrs.USE) return { use: attrs.USE, kind: name };
   const fields = {};
   for (const [key, raw] of Object.entries(attrs)) if (!TEXT_ATTRS.has(key)) fields[key] = xmlValue(raw, key);
+  checkFields(name, fields);
   const node = { name, fields, def: attrs.DEF || null };
   if (attrs.DEF) defs.set(attrs.DEF, node);
   const nested = [];

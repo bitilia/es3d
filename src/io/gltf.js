@@ -141,6 +141,7 @@ export function exportGLB(scene, meshOf, { lod = 0, instancing = false, uvs = 'a
         mat.alphaCutoff = m.alphaCutoff ?? 0.5;
       } else if (m.alphaMode === 'blend' || (m.alphaMode !== 'opaque' && m.opacity < 1)) mat.alphaMode = 'BLEND';
       if (m.doubleSided) mat.doubleSided = true;
+      if (m.unlit) mat.extensions = { KHR_materials_unlit: {} };
       return mat;
     }),
     accessors: bin.accessors,
@@ -191,6 +192,8 @@ export function exportGLB(scene, meshOf, { lod = 0, instancing = false, uvs = 'a
     let k = meshFor.get(key);
     if (k !== undefined) return k;
     const g = geomAccessors(gi);
+    // ES3D draws planes and open surfaces on both sides whatever their material says
+    if (scene.geometries[gi].doubleSided) json.materials[mi].doubleSided = true;
     k = json.meshes.length;
     json.meshes.push({ primitives: [{ attributes: g.attributes, indices: g.indices, material: mi, mode: g.mode }] });
     meshFor.set(key, k);
@@ -223,6 +226,7 @@ export function exportGLB(scene, meshOf, { lod = 0, instancing = false, uvs = 'a
     json.extensionsUsed = ['KHR_mesh_quantization'];
     json.extensionsRequired = ['KHR_mesh_quantization'];
   }
+  if (scene.materials.some((mat) => mat.unlit)) json.extensionsUsed = [...(json.extensionsUsed || []), 'KHR_materials_unlit'];
   if (!instancing) {
     for (const i of list) {
       if (geomAccessors(scene.geom[i]).empty) continue;
@@ -580,6 +584,7 @@ function sceneFromGltf({ json, accessor }) {
       alphaCutoff: m.alphaCutoff ?? 0.5,
       emissive: [linearToSrgb(e[0]), linearToSrgb(e[1]), linearToSrgb(e[2]), 1],
       doubleSided: !!m.doubleSided,
+      unlit: !!(m.extensions && m.extensions.KHR_materials_unlit),
     };
   });
   const defaultMat = materials.length;

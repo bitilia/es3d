@@ -15,9 +15,11 @@
 // Transforms: xformOpOrder is translate, rotate, scale. A matrix4d is for row vectors,
 // with the translation in the last row.
 //
-// Materials are UsdPreviewSurface with a linear diffuseColor. There is no unlit preview
+// Materials are UsdPreviewSurface with a linear diffuseColor and emissiveColor. There is no unlit preview
 // shader, so an unlit material is written as diffuse and noted. Lights and cameras are
 // only counted in the notes.
+//
+// A Plane is drawn on both sides here, so it is written with doubleSided.
 //
 // Import: a mesh whose doubleSided is true uses a material with doubleSided. A mesh
 // that leaves the field out stays one-sided.
@@ -27,7 +29,7 @@
 
 import * as mat4 from '../math/mat4.js';
 import { matrixToTransformString } from '../transform/transform.js';
-import { colorToShortHex } from '../format/colors.js';
+import { colorToShortHex, emissiveAttrs } from '../format/colors.js';
 import { DIGITS, n, trsOf, usdRows, metresPerUnit } from './text-encode.js';
 import { intList, pointList } from './text-writer.js';
 import { repeatCopies, scatterCopies, paint } from './export-model.js';
@@ -172,7 +174,7 @@ export function exportUSD(model) {
     }
     if (s.kind === 'plane') {
       const w = s.width, d = s.depth;
-      return { type: 'Plane', body: `uniform token axis = "Y"\ndouble width = ${n(w)}\ndouble length = ${n(d)}\nfloat3[] extent = ${extent([-w / 2, 0, -d / 2], [w / 2, 0, d / 2])}\n`, local: null };
+      return { type: 'Plane', body: `uniform token axis = "Y"\ndouble width = ${n(w)}\ndouble length = ${n(d)}\nuniform bool doubleSided = 1\nfloat3[] extent = ${extent([-w / 2, 0, -d / 2], [w / 2, 0, d / 2])}\n`, local: null };
     }
     if (s.kind === 'frustum' || s.kind === 'torus' || s.kind === 'extrude' || s.kind === 'revolve' || s.kind === 'surface') {
       const mesh = model.bakedMesh(shape.entry);
@@ -731,7 +733,13 @@ function meshInts(body, mesh, field) {
 function readPreview(body, matName) {
   const color = vecField(body, 'inputs:diffuseColor', matName) || [0.8, 0.8, 0.8];
   const num = (name, fallback) => scalarField(body, matName, new RegExp(`inputs:${name}\\s*=\\s*([^\\s,;)\\}#]*)`), `inputs:${name}`, fallback);
-  return { color, metallic: num('metallic', 0), roughness: num('roughness', 0.5), opacity: num('opacity', 1) };
+  // three numbers in any case: a word or a longer tuple is no colour
+  const glow = /inputs:emissiveColor\s*=\s*(\([^)]*\)|[^\n]*)/.exec(body);
+  const emissive = vecField(body, 'inputs:emissiveColor', matName);
+  if (glow && (!emissive || emissive.length !== 3)) {
+    throw new Error(`USD prim "${matName}" has a inputs:emissiveColor value that is not three finite numbers (found ${glow[1].trim()}).`);
+  }
+  return { color, emissive: emissive || [0, 0, 0], metallic: num('metallic', 0), roughness: num('roughness', 0.5), opacity: num('opacity', 1) };
 }
 
 function makePaint(lines) {
@@ -742,12 +750,14 @@ function makePaint(lines) {
     const mat = materials.get(bind[1].split('/').pop());
     if (!mat) return '';
     const hex = colorToShortHex(mat.color.map(linearToSrgb));
-    if (mat.metallic < 1e-6 && Math.abs(mat.roughness - 0.5) < 1e-6 && mat.opacity > 0.999) return ` color="${hex}"`;
+    const glow = emissiveAttrs(mat.emissive);
+    if (!glow.length && mat.metallic < 1e-6 && Math.abs(mat.roughness - 0.5) < 1e-6 && mat.opacity > 0.999) return ` color="${hex}"`;
     const id = `m${seq++}`;
     const bits = [`color="${hex}"`];
     if (mat.metallic >= 1e-6) bits.push(`metallic="${n(mat.metallic)}"`);
     if (Math.abs(mat.roughness - 0.5) >= 1e-6) bits.push(`roughness="${n(mat.roughness)}"`);
     if (mat.opacity <= 0.999) bits.push(`opacity="${n(mat.opacity)}"`);
+    bits.push(...glow);
     lines.push(`<material id="${id}" ${bits.join(' ')}/>`);
     return ` material="${id}"`;
   };

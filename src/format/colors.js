@@ -77,6 +77,19 @@ export function colorToLinear(c) {
   return [srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2]), c[3]];
 }
 
+/**
+ * The material attributes for a linear emissive colour: `emissive`, and `emissiveIntensity` when a
+ * channel is above 1, which a hex colour cannot hold. Empty for black.
+ */
+export function emissiveAttrs(rgb) {
+  const peak = Math.max(...rgb);
+  if (!(peak > 1e-6)) return [];
+  const k = peak > 1 ? 1 / peak : 1;
+  const attrs = [`emissive="${colorToShortHex(rgb.map((v) => linearToSrgb(Math.max(0, v) * k)))}"`];
+  if (peak > 1) attrs.push(`emissiveIntensity="${+peak.toFixed(6)}"`);
+  return attrs;
+}
+
 /** Canonical lowercase hex form (#rrggbb or #rrggbbaa). */
 export function colorToHex(c) {
   const h = (v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');

@@ -4,8 +4,8 @@
 // Geometry: CylinderGeometry takes the top radius first. CapsuleGeometry's length is
 // the middle part, h − 2r; without a middle it is a sphere. PlaneGeometry and
 // TorusGeometry lie in XY, so both are turned −90° about X. ExtrudeGeometry matches an
-// extrude without a bevel. LatheGeometry's zero angle is on +Z, so a partial revolve
-// starts at π/2.
+// extrude without a bevel. CylinderGeometry and LatheGeometry start on +Z and ES3D
+// on +X, so both start at π/2.
 //
 // Colours are sRGB; three.js reads three numbers as linear, so they are converted.
 // Emission is written when a lit material has any.
@@ -22,6 +22,10 @@ import { paint } from './export-model.js';
 import { srgbToLinear } from '../format/colors.js';
 
 const RX90 = new Float64Array([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]);
+
+// Angle 0 of CylinderGeometry and LatheGeometry sits on +Z. ES3D starts on +X and turns
+// toward −Z, which is π/2 there.
+const START = n(Math.PI / 2);
 
 // three.js reads the three numbers of a Color as linear, so sRGB is converted here.
 function linearColor(c) {
@@ -88,7 +92,7 @@ export function exportThree(model) {
     if (solid.kind === 'cylinder' || solid.kind === 'cone' || solid.kind === 'frustum') {
       const top = solid.kind === 'cone' ? 0 : (solid.radiusTop !== undefined ? solid.radiusTop : solid.radius);
       const bottom = solid.radius;
-      return `new THREE.CylinderGeometry(${n(top)}, ${n(bottom)}, ${n(solid.height)}, ${solid.segments}, 1, ${solid.caps === false})`;
+      return `new THREE.CylinderGeometry(${n(top)}, ${n(bottom)}, ${n(solid.height)}, ${solid.segments}, 1, ${solid.caps === false}, ${START})`;
     }
     if (solid.kind === 'capsule') {
       const mid = solid.height - 2 * solid.radius;
@@ -99,7 +103,8 @@ export function exportThree(model) {
     if (solid.kind === 'plane') return `new THREE.PlaneGeometry(${n(solid.width)}, ${n(solid.depth)})`;
     if (solid.kind === 'torus') return `new THREE.TorusGeometry(${n(solid.radius)}, ${n(solid.tube)}, ${solid.tubeSegments}, ${solid.segments})`;
     if (solid.kind === 'extrude') return extrudeExpr(solid);
-    if (solid.kind === 'revolve') return latheExpr(solid);
+    // LatheGeometry has no end faces, so a partial turn of a closed profile goes out as triangles
+    if (solid.kind === 'revolve') return solid.closed && solid.angle < 360 - 1e-6 ? null : latheExpr(solid);
     if (solid.kind === 'surface' && solid.regions.length === 1) return shapeExpr(solid.regions[0], 'ShapeGeometry');
     return null;
   };
@@ -358,9 +363,8 @@ function latheExpr(solid) {
   const pts = [];
   for (let i = 0; i < solid.points.length; i += 2) pts.push(`new THREE.Vector2(${n(solid.points[i])}, ${n(solid.points[i + 1])})`);
   const full = !(solid.angle < 360 - 1e-6);
-  // phi 0 sits on +Z. ES3D starts on +X and turns toward −Z, which is phi = π/2.
-  const sweep = full ? '' : `, ${n(Math.PI / 2)}, ${n(solid.angle * Math.PI / 180)}`;
-  return `new THREE.LatheGeometry([${pts.join(', ')}], ${solid.segments}${sweep})`;
+  const sweep = full ? '' : `, ${n(solid.angle * Math.PI / 180)}`;
+  return `new THREE.LatheGeometry([${pts.join(', ')}], ${solid.segments}, ${START}${sweep})`;
 }
 
 function placed(node) {

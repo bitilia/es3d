@@ -289,7 +289,7 @@ test('three.js keeps an extrusion and a revolve as geometry', () => {
   const turned = textOf(scene('<revolve d="M 1 0 L 2 0 L 2 1 L 1 1 Z"/>'), 'js');
   assert.match(turned.text, /LatheGeometry/);
   assert.doesNotMatch(turned.text, /BufferGeometry/);
-  const wedge = textOf(scene('<revolve d="M 1 0 L 2 0 L 2 1 L 1 1 Z" angle="90"/>'), 'js');
+  const wedge = textOf(scene('<revolve d="M 1 0 L 2 1" angle="90"/>'), 'js');
   assert.match(wedge.text, /LatheGeometry\(\[[^\]]+\], \d+, 1\.570796, 1\.570796\)/);
   const holed = textOf(scene('<extrude d="M -2 -2 L 2 -2 L 2 2 L -2 2 Z M -1 -1 L 1 -1 L 1 1 L -1 1 Z" depth="1"/>'), 'js');
   assert.match(holed.text, /ExtrudeGeometry/);
