@@ -146,6 +146,8 @@ class Walker {
     this.cameraCursor = 0;
     this.switchCursor = 0;
     this.overwrite = false;
+    this.moved = false; // a script matrix changed: the parent matrices kept on the first pass follow
+    this.nextSegment = 0;
     this.stack = [];
     this.tmp = mat4.createF64();
     this.segmentDepth = 0;
@@ -198,9 +200,28 @@ class Walker {
     return localMatrix(node.el.values, out, ov);
   }
 
+  /**
+   * An element above this one was moved, so the parent matrices kept for it are out of date: the
+   * one a later script matrix starts from, and the one its animation starts from on each frame.
+   */
+  keepParent(node, parent) {
+    if (node.place && node.place !== 'many') node.place.parent.set(parent);
+    if (!node.anims.length || this.segmentDepth !== 0) return;
+    // segments are in walk order; the cursors tell the copies of a shared definition apart
+    const list = this.scene.dynamic;
+    for (let i = this.nextSegment; i < list.length; i++) {
+      const seg = list[i];
+      if (seg.node !== node || seg.start !== this.cursor || seg.lightStart !== this.lightCursor || seg.cameraStart !== this.cameraCursor) continue;
+      seg.parent.set(parent);
+      this.nextSegment = i + 1;
+      return;
+    }
+  }
+
   walk(node, parent, material, color, sel, lodNode, lodChild, depth) {
     if (!node || !node.visible) return;
     if (!this.overwrite) this.notePlace(node, parent, material, color, sel, lodNode, lodChild);
+    else if (this.moved) this.keepParent(node, parent);
     const isSegmentRoot = node.anims.length > 0 && this.segmentDepth === 0 && !this.overwrite;
     let seg = null;
     if (isSegmentRoot) {
@@ -839,6 +860,7 @@ function rewalkAt(w, rowStart, lightStart, cameraStart, switchStart, noCollide, 
   w.cameraCursor = cameraStart;
   w.switchCursor = switchStart;
   w.segmentDepth = 0;
+  w.nextSegment = 0;
   w.noCollide = noCollide;
   w.walk(node, parent, material, color, sel, lodNode, lodChild, 0);
 }
@@ -888,6 +910,7 @@ export function applyLocalMatrices(scene, graph, nodes, matrices, time = 0, prog
   const roots = clusterRoots(staticNodes, graph.root);
   const w = new Walker(scene, graph, time, progress);
   w.overwrite = true;
+  w.moved = true;
   for (const node of roots) {
     const p = node.place;
     rewalkAt(w, p.rowStart, p.lightStart, p.cameraStart, p.switchStart, p.noCollide, node, p.parent, p.material, p.color, p.sel, p.lodNode, p.lodChild);
