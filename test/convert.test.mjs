@@ -386,3 +386,55 @@ test('glTF import warns only on unsupported extensionsRequired', async () => {
   }]);
   assert.deepEqual(unsupported.warnings, ['The file requires extensions that are not supported: KHR_draco_mesh_compression.']);
 });
+
+test('glTF import keeps OPAQUE materials opaque when baseColorFactor alpha is below 1', async () => {
+  const enc = new TextEncoder();
+  const base = {
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }],
+    bufferViews: [{ buffer: 0, byteLength: 36 }],
+    buffers: [{ byteLength: 36, uri: 'data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA' }],
+  };
+
+  for (const alphaMode of [undefined, 'OPAQUE']) {
+    const material = { pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.4] } };
+    if (alphaMode !== undefined) material.alphaMode = alphaMode;
+    const gltf = { ...base, materials: [material] };
+    const r = await importFiles([{ name: 'opaque.gltf', bytes: enc.encode(JSON.stringify(gltf)) }]);
+    const label = alphaMode === undefined ? 'omitted alphaMode' : `alphaMode "${alphaMode}"`;
+    assert.match(r.text, /<material\s+id="material0"[^>]*alphaMode="opaque"/, label);
+    const c = compile(r.text);
+    assert.ok(c.ok, `${label}: ${c.diagnostics.map((d) => d.message).join('\n')}`);
+    const mat = c.scene.materials[c.scene.mat[0]];
+    assert.equal(mat.alphaMode, 'opaque', label);
+    assert.equal(mat.transparent, false, label);
+  }
+
+  for (const [alphaMode, expected, transparent] of [['MASK', 'mask', false], ['BLEND', 'blend', true]]) {
+    const material = { alphaMode, pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.4] } };
+    const gltf = { ...base, materials: [material] };
+    const r = await importFiles([{ name: `${expected}.gltf`, bytes: enc.encode(JSON.stringify(gltf)) }]);
+    assert.match(r.text, new RegExp(`<material\\s+id="material0"[^>]*alphaMode="${expected}"`), alphaMode);
+    const c = compile(r.text);
+    assert.ok(c.ok, `${alphaMode}: ${c.diagnostics.map((d) => d.message).join('\n')}`);
+    const mat = c.scene.materials[c.scene.mat[0]];
+    assert.equal(mat.alphaMode, expected, alphaMode);
+    assert.equal(mat.transparent, transparent, alphaMode);
+  }
+
+  const solid = await importFiles([{
+    name: 'solid.gltf',
+    bytes: enc.encode(JSON.stringify({ ...base, materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1] } }] })),
+  }]);
+  assert.doesNotMatch(solid.text, /alphaMode=/);
+  assert.doesNotMatch(solid.text, /opacity=/);
+  const sc = compile(solid.text);
+  assert.ok(sc.ok, sc.diagnostics.map((d) => d.message).join('\n'));
+  const smat = sc.scene.materials[sc.scene.mat[0]];
+  assert.equal(smat.alphaMode, 'opaque');
+  assert.equal(smat.transparent, false);
+});
