@@ -210,7 +210,7 @@ function importStep({ main, title, stlOpts, meshOpts, warnings, notes, meshDocum
   return meshDocument(s, false);
 }
 
-const SUPPORTED_GLTF_EXTENSIONS = new Set(['KHR_mesh_quantization', 'EXT_mesh_gpu_instancing']);
+const SUPPORTED_GLTF_EXTENSIONS = new Set(['KHR_mesh_quantization', 'EXT_mesh_gpu_instancing', 'KHR_materials_unlit']);
 
 /** What a glTF file holds that an ES3D mesh document cannot. */
 function gltfWarnings({ skipped, scene, json }) {

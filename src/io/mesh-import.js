@@ -110,6 +110,7 @@ export function sceneToMeshDocument(scene, meshOf, title = 'Imported mesh', { di
       if (peak > 1) attrs.emissiveIntensity = formatNumber(peak, 3);
     }
     if (m.doubleSided) attrs.doubleSided = 'true';
+    if (m.unlit) attrs.unlit = 'true';
     defs.appendChild(h('material', attrs));
   });
   const meshIds = new Map();

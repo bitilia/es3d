@@ -580,6 +580,7 @@ function sceneFromGltf({ json, accessor }) {
       alphaCutoff: m.alphaCutoff ?? 0.5,
       emissive: [linearToSrgb(e[0]), linearToSrgb(e[1]), linearToSrgb(e[2]), 1],
       doubleSided: !!m.doubleSided,
+      unlit: !!(m.extensions && m.extensions.KHR_materials_unlit),
     };
   });
   const defaultMat = materials.length;
