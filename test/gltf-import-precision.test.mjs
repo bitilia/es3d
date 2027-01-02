@@ -97,6 +97,13 @@ test('non-uniform and nested scale count in full', async () => {
   assertSameShape(nested, (await roundTrip(nested)).back);
 });
 
+test('a large instance scale gets more than nine decimals', async () => {
+  // 0.0000123456 is not exact at nine decimals; drawn at scale 1000000 the rounding would move it by 4e-4, past the tolerance of 1.4e-4
+  const src = scene('<defs><mesh id="m" positions="0 0 0 0.0000123456 0 0 0 0.0000135791 0" indices="0 1 2"/></defs><use href="#m" transform="scale(1000000)"/>');
+  const { back } = await roundTrip(src);
+  assertSameShape(src, back);
+});
+
 test('a scene far smaller than 1 keeps its shape', async () => {
   const src = scene('<sphere radius="0.00001"/><box size="0.00001" position="0.00004,0,0"/>');
   const { back } = await roundTrip(src);

@@ -11,11 +11,14 @@ import { weldMap } from '../geometry/mesh.js';
 import { materialNames } from './external-scene.js';
 import { TextWriter, intList } from './text-writer.js';
 
-/** Decimals that keep coordinates to `relative` of the scene size (e.g. 1e-5). */
-export function decimalsFor(bounds, relative) {
+/**
+ * Decimals that keep coordinates to `relative` of the scene size (e.g. 1e-5), at most `max`.
+ * The default cap of 9 suits positions in scene units; mesh positions that an instance scales up pass no cap.
+ */
+export function decimalsFor(bounds, relative, max = 9) {
   const size = Math.max(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]);
   if (!(size > 0) || !Number.isFinite(size)) return 5;
-  return Math.max(0, Math.min(9, Math.ceil(-Math.log10(size * relative))));
+  return Math.max(0, Math.min(max, Math.ceil(-Math.log10(size * relative))));
 }
 
 /**
@@ -83,8 +86,9 @@ function welded(mesh) {
 export function sceneToMeshDocument(scene, meshOf, title = 'Imported mesh', { digits = 'auto', normals = true, uvs = 'auto', smooth = 30, relative = 1e-5 } = {}) {
   const decimals = digits === 'auto' ? decimalsFor(scene.bounds, relative) : digits;
   // A mesh drawn `scale` times larger needs that many more decimals than the scene size alone gives.
+  // Those decimals are not capped at 9: a large scale can need more to keep the finished positions within the tolerance.
   const scales = digits === 'auto' ? instanceScales(scene) : null;
-  const meshDecimals = (gi) => (scales && scales[gi] !== 1 ? decimalsFor(scene.bounds, relative / scales[gi]) : decimals);
+  const meshDecimals = (gi) => (scales && scales[gi] !== 1 ? decimalsFor(scene.bounds, relative / scales[gi], Infinity) : decimals);
   const positionList = (values, d) => (d === null ? Array.from(values, (v) => formatFloat32(v)).join(' ') : roundedList(values, d));
   const names = materialNames(scene.materials);
   const defs = h('defs');
