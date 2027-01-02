@@ -10,7 +10,7 @@
 // canvas at the cost of two full-screen copies per frame.
 
 import { meshVertexShader, meshFragmentShader, TEXTURE_FLAGS, LINE_VS, NORMAL_VS, LINE_FS, DEPTH_VS, DEPTH_FS, SHADOW_VS, SHADOW_FS } from '../shaders/glsl.js';
-import { FRAME_BYTES, MATERIAL_FLOATS, MAX_CASCADES, packMaterial, packOverlay, lightTypes } from '../lighting.js';
+import { FRAME_BYTES, MATERIAL_FLOATS, MAX_CASCADES, packMaterial, packOverlay, lightTypes, clearColor } from '../lighting.js';
 import { MATERIAL_TEXTURES, readyTextures } from '../material-textures.js';
 import { VERTEX_BYTES } from '../geometry-pool.js';
 
@@ -48,6 +48,9 @@ function program(gl, vs, fs, label) {
   };
   MATERIAL_TEXTURES.forEach((tex, unit) => bindSampler(tex.sampler, unit));
   bindSampler('uShadowMap', SHADOW_UNIT);
+  // draws without blending leave the canvas opaque (see DrawState.blend)
+  p.alphaOne = gl.getUniformLocation(p, 'uAlphaOne');
+  if (p.alphaOne) gl.uniform1f(p.alphaOne, 1);
   return p;
 }
 
@@ -86,6 +89,7 @@ class DrawState {
     if (this.program === program) return;
     this.gl.useProgram(program);
     this.program = program;
+    if (program.alphaOne) this.gl.uniform1f(program.alphaOne, this.blending ? 0 : 1);
   }
 
   /** @param {'none'|'ccw'|'cw'} cull winding of the front faces, or no culling */
@@ -106,8 +110,13 @@ class DrawState {
     const gl = this.gl;
     if (on) {
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      // the canvas holds premultiplied colour: colour is weighted by the source alpha,
+      // alpha accumulates as a over the alpha already there
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     } else gl.disable(gl.BLEND);
+    // without blending the alpha of the material, its texture or its opacity does not
+    // make the canvas see-through: only blended draws lower it
+    if (this.program && this.program.alphaOne) gl.uniform1f(this.program.alphaOne, on ? 0 : 1);
     gl.depthMask(!on);
     this.blending = on;
   }
@@ -146,14 +155,17 @@ export class WebGL2Backend {
     this.lost = false;
     this.resourceEpoch = 0;
     this.info = '';
+    this.clear = new Float32Array(4);
   }
 
   async init() {
+    // the canvas keeps its alpha, so a transparent background shows the page; it holds
+    // premultiplied colour, which is what blended surfaces write
     const gl = this.canvas.getContext('webgl2', {
       antialias: true,
-      alpha: false,
+      alpha: true,
       depth: true,
-      premultipliedAlpha: false,
+      premultipliedAlpha: true,
       preserveDrawingBuffer: false,
       powerPreference: 'high-performance',
     });
@@ -190,7 +202,7 @@ export class WebGL2Backend {
       this.depthRb = gl.createRenderbuffer();
       // A multisample resolve needs identical formats, and an opaque canvas is RGB8,
       // RGBA8 or BGRA8 depending on the driver. So samples are resolved into an RGBA8
-      // buffer, and that is copied to the canvas.
+      // buffer, and that is copied to the canvas. The canvas keeps its alpha too.
       this.resolveFbo = gl.createFramebuffer();
       this.resolveRb = gl.createRenderbuffer();
     } else {
@@ -566,7 +578,7 @@ export class WebGL2Backend {
   /**
    * @param {object} draw result of FrameBuilder.build
    * @param {Float32Array} frameData packed frame uniforms
-   * @param {object} ctx {background:[r,g,b], textures, overlayColors, cubeRange, shadows}
+   * @param {object} ctx {background:[r,g,b,a], textures, overlayColors, cubeRange, shadows}
    */
   render(draw, frameData, ctx) {
     if (this.lost) return;
@@ -590,7 +602,8 @@ export class WebGL2Backend {
     this.ensureTarget();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.direct ? null : this.fbo);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.clearColor(background[0], background[1], background[2], 1);
+    const clear = clearColor(this.clear, background);
+    gl.clearColor(clear[0], clear[1], clear[2], clear[3]);
     gl.clearDepth(1);
     gl.depthMask(true);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);

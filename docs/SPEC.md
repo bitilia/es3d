@@ -353,7 +353,7 @@ Exceeding a limit is an error. The document is not rendered as valid.
   - `height`: 1. The framed height is kept.
 
   The defaults reproduce the usual rule of applying `fov` to the shorter viewport side. An author who framed a scene for a 16:9 page writes `aspect="1.778"`, and a portrait phone then shows the same width instead of cropping the sides.
-- `<environment>` sets the clear colour (`background`), hemisphere ambient colours (`sky`, `ground`), their `intensity`, and tone-mapping `exposure`. Only the first `<environment>` is used (`W_MULTIPLE_ENVIRONMENTS`).
+- `<environment>` sets the clear colour (`background`), hemisphere ambient colours (`sky`, `ground`), their `intensity`, and tone-mapping `exposure`. Only the first `<environment>` is used (`W_MULTIPLE_ENVIRONMENTS`). The background's alpha is kept, so a transparent or partly transparent background lets the page show through the canvas.
 - `<controls>` describes how an interactive reader lets people move the camera. Only the first one is used (`W_MULTIPLE_CONTROLS`), and a document without one gets the reader's defaults (usually free orbiting).
   - `mode="orbit"` (default): drag to orbit the target, pan and zoom; `zoom="false"` and `pan="false"` turn those off.
   - `mode="none"`: a fixed view from the first camera.

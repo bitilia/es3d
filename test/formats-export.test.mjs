@@ -289,7 +289,7 @@ test('three.js keeps an extrusion and a revolve as geometry', () => {
   const turned = textOf(scene('<revolve d="M 1 0 L 2 0 L 2 1 L 1 1 Z"/>'), 'js');
   assert.match(turned.text, /LatheGeometry/);
   assert.doesNotMatch(turned.text, /BufferGeometry/);
-  const wedge = textOf(scene('<revolve d="M 1 0 L 2 0 L 2 1 L 1 1 Z" angle="90"/>'), 'js');
+  const wedge = textOf(scene('<revolve d="M 1 0 L 2 1" angle="90"/>'), 'js');
   assert.match(wedge.text, /LatheGeometry\(\[[^\]]+\], \d+, 1\.570796, 1\.570796\)/);
   const holed = textOf(scene('<extrude d="M -2 -2 L 2 -2 L 2 2 L -2 2 Z M -1 -1 L 1 -1 L 1 1 L -1 1 Z" depth="1"/>'), 'js');
   assert.match(holed.text, /ExtrudeGeometry/);
@@ -321,4 +321,84 @@ test('existing glTF output is unchanged by a second call', () => {
   const b = exportFormat(src, 'glb');
   assert.deepEqual(a.files[0].data, b.files[0].data);
   assert.equal(a.notes, undefined);
+});
+
+function drawnArea(src) {
+  const built = compile(src);
+  assert.ok(built.ok, built.diagnostics.map((d) => d.message).join('\n'));
+  const s = built.scene;
+  let area = 0;
+  for (let i = 0; i < s.count; i++) {
+    const mesh = built.cache.mesh(s.geometries[s.geom[i]], 0);
+    const p = mesh.positions, ix = mesh.indices;
+    for (let t = 0; t < ix.length; t += 3) {
+      const a = ix[t] * 3, b = ix[t + 1] * 3, c = ix[t + 2] * 3;
+      const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+      const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+      area += 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    }
+  }
+  return area;
+}
+
+function polyhedronArea(text) {
+  const listed = text.match(/points=\[([\s\S]*?)\], faces=/);
+  assert.ok(listed, text);
+  const points = [...listed[1].matchAll(/\[(-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\]/g)].map((m) => [Number(m[1]), Number(m[2]), Number(m[3])]);
+  const faces = text.match(/faces=\[([\s\S]*?)\], convexity/);
+  assert.ok(faces, text);
+  let area = 0;
+  for (const face of faces[1].matchAll(/\[(\d+), (\d+), (\d+)\]/g)) {
+    const a = points[Number(face[1])], b = points[Number(face[2])], c = points[Number(face[3])];
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    area += 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  }
+  return area;
+}
+
+test('an open revolve is written as the polyhedron the renderer draws', () => {
+  const two = scene('<revolve d="M0.5 0L1 1"/>');
+  const open = textOf(two, 'scad');
+  assert.match(open.text, /polyhedron\(/);
+  assert.doesNotMatch(open.text, /rotate_extrude/);
+  assert.match(open.notes.join('\n'), /1 flat surface written as a polyhedron/);
+  assert.doesNotMatch(open.notes.join('\n'), /rotate_extrude/);
+  assert.ok(Math.abs(drawnArea(two) - 5.263) < 5e-4, `drawn ${drawnArea(two)}`);
+  assert.ok(Math.abs(polyhedronArea(open.text) - drawnArea(two)) < 1e-4, `polyhedron ${polyhedronArea(open.text)}`);
+
+  const bent = scene('<revolve d="M1 0L1.2 1L0.8 2"/>');
+  const ring = textOf(bent, 'scad');
+  assert.match(ring.text, /polyhedron\(/);
+  assert.doesNotMatch(ring.text, /rotate_extrude/);
+  assert.match(ring.notes.join('\n'), /1 flat surface written as a polyhedron/);
+  assert.ok(Math.abs(drawnArea(bent) - 13.803) < 5e-4, `drawn ${drawnArea(bent)}`);
+  assert.ok(Math.abs(polyhedronArea(ring.text) - 13.803) < 1e-3, `polyhedron ${polyhedronArea(ring.text)}`);
+  assert.ok(Math.abs(polyhedronArea(ring.text) - 25.161) > 1, 'open profile must not become the closed ring');
+
+  const closed = textOf(scene('<revolve d="M1 0L1.2 1L0.8 2Z"/>'), 'scad');
+  assert.match(closed.text, /rotate_extrude\(angle=360, \$fn=48\) polygon\(\[\[1, 0\], \[1.2, 1\], \[0.8, 2\]\]\)/);
+  assert.doesNotMatch(closed.text, /polyhedron\(/);
+  assert.match(closed.notes.join('\n'), /1 revolve written with rotate_extrude/);
+
+  const axis = textOf(scene('<revolve d="M0 0L1 1L0 2"/>'), 'scad');
+  assert.match(axis.text, /rotate_extrude\(angle=360, \$fn=48\) polygon\(\[\[0, 0\], \[1, 1\], \[0, 2\]\]\)/);
+  assert.doesNotMatch(axis.text, /polyhedron\(/);
+  assert.match(axis.notes.join('\n'), /1 revolve written with rotate_extrude/);
+
+  const tip = scene('<revolve d="M0 0L1 1"/>');
+  const tipOut = textOf(tip, 'scad');
+  assert.match(tipOut.text, /polyhedron\(/);
+  assert.doesNotMatch(tipOut.text, /rotate_extrude/);
+  assert.ok(Math.abs(polyhedronArea(tipOut.text) - drawnArea(tip)) < 1e-4);
+
+  const partial = scene('<revolve d="M1 0L1.2 1L0.8 2" angle="90"/>');
+  const partialOut = textOf(partial, 'scad');
+  assert.match(partialOut.text, /polyhedron\(/);
+  assert.doesNotMatch(partialOut.text, /rotate_extrude/);
+  assert.ok(Math.abs(polyhedronArea(partialOut.text) - drawnArea(partial)) < 1e-4);
+
+  const wedge = textOf(scene('<revolve d="M1 0L2 0L2 1L1 1Z" angle="90"/>'), 'scad');
+  assert.match(wedge.text, /rotate_extrude\(angle=90,/);
+  assert.doesNotMatch(wedge.text, /polyhedron\(/);
 });

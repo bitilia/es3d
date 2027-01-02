@@ -152,6 +152,7 @@ ${MATERIAL_BLOCK}`);
   L.push(`in vec3 vWorld;
 in vec3 vNormal;
 ${textured ? 'in vec2 vUv;' : ''}
+uniform float uAlphaOne;
 out vec4 outColor;
 ${COMMON_FS}`);
   const shadowed = lights.includes(LIGHT_SHADOWED);
@@ -166,7 +167,7 @@ ${COMMON_FS}`);
   L.push('  vec3 emitted = mEmissive.rgb;');
   if (emissiveMap) L.push(`  emitted *= ${sample('uEmissiveMap')}.rgb;`);
   if (has(MAT_FLAG_UNLIT)) {
-    L.push('  outColor = vec4(linearToSrgb(base.rgb + emitted), base.a);', '}');
+    L.push('  outColor = vec4(linearToSrgb(base.rgb + emitted), max(base.a, uAlphaOne));', '}');
     return L.join('\n');
   }
   L.push('  vec3 N = normalize(vNormal);');
@@ -212,7 +213,7 @@ ${COMMON_FS}`);
   L.push(`  color += diffuse * hemi + envSpec * envBRDF(f0, rough, NdotV);
   color += emitted;
   color *= uGround.w;
-  outColor = vec4(linearToSrgb(aces(color)), base.a);
+  outColor = vec4(linearToSrgb(aces(color)), max(base.a, uAlphaOne));
 }`);
   return L.join('\n');
 }
@@ -354,6 +355,7 @@ precision highp float;
 precision highp int;
 ${FRAME_BLOCK}
 ${MATERIAL_BLOCK}
+uniform float uAlphaOne;
 out vec4 outColor;
 ${COMMON_FS}
 void main() {
@@ -362,6 +364,6 @@ void main() {
     outColor = mOverlay;
     return;
   }
-  outColor = vec4(linearToSrgb(mBaseColor.rgb + mEmissive.rgb), mBaseColor.a);
+  outColor = vec4(linearToSrgb(mBaseColor.rgb + mEmissive.rgb), max(mBaseColor.a, uAlphaOne));
 }
 `;

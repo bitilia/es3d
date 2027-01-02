@@ -4,10 +4,12 @@
 // Geometry: CylinderGeometry takes the top radius first. CapsuleGeometry's length is
 // the middle part, h − 2r; without a middle it is a sphere. PlaneGeometry and
 // TorusGeometry lie in XY, so both are turned −90° about X. ExtrudeGeometry matches an
-// extrude without a bevel. LatheGeometry's zero angle is on +Z, so a partial revolve
-// starts at π/2.
+// extrude without a bevel. CylinderGeometry and LatheGeometry start on +Z and ES3D
+// on +X, so both start at π/2.
 //
-// Colours are sRGB. roughness is always written, because its default is 1.
+// Colours are sRGB; three.js reads three numbers as linear, so they are converted.
+// Emission is written when a lit material has any.
+// roughness is always written, because its default is 1.
 //
 // A repeated mesh is an InstancedMesh, a repeated group a loop of clones. Scatter
 // inlines mulberry32 and es3dSin, so the positions match. The script does not import
@@ -17,8 +19,18 @@ import * as mat4 from '../math/mat4.js';
 import { DIGITS, n, trsOf } from './text-encode.js';
 import { fixedList } from './text-writer.js';
 import { paint } from './export-model.js';
+import { srgbToLinear } from '../format/colors.js';
 
 const RX90 = new Float64Array([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]);
+
+// Angle 0 of CylinderGeometry and LatheGeometry sits on +Z. ES3D starts on +X and turns
+// toward −Z, which is π/2 there.
+const START = n(Math.PI / 2);
+
+// three.js reads the three numbers of a Color as linear, so sRGB is converted here.
+function linearColor(c) {
+  return `new THREE.Color(${n(srgbToLinear(c[0]))}, ${n(srgbToLinear(c[1]))}, ${n(srgbToLinear(c[2]))})`;
+}
 
 function nums(values) {
   return fixedList(values, DIGITS, ', ');
@@ -48,13 +60,17 @@ export function exportThree(model) {
     const id = fresh('m');
     mats.set(key, id);
     const m = model.materials[index];
-    const c = m.baseColorSrgb;
+    const color = linearColor(m.baseColorSrgb);
     const side = (m.doubleSided || forceDouble) ? ', side: THREE.DoubleSide' : '';
+    const glows = m.emissive.some((v) => v > 0);
     if (m.unlit) {
-      defs.push(`  const ${id} = new THREE.MeshBasicMaterial({ color: new THREE.Color(${n(c[0])}, ${n(c[1])}, ${n(c[2])}), transparent: ${m.opacity < 0.999}, opacity: ${n(m.opacity)}${side} });`);
+      if (glows) add('unlitGlow');
+      defs.push(`  const ${id} = new THREE.MeshBasicMaterial({ color: ${color}, transparent: ${m.opacity < 0.999}, opacity: ${n(m.opacity)}${side} });`);
       return id;
     }
-    defs.push(`  const ${id} = new THREE.MeshStandardMaterial({ color: new THREE.Color(${n(c[0])}, ${n(c[1])}, ${n(c[2])}), metalness: ${n(m.metallic)}, roughness: ${n(m.roughness)}, transparent: ${m.opacity < 0.999}, opacity: ${n(m.opacity)}${side} });`);
+    const e = m.params.emissive;
+    const glow = glows ? `, emissive: ${linearColor(e)}, emissiveIntensity: ${n(m.params.emissiveIntensity)}` : '';
+    defs.push(`  const ${id} = new THREE.MeshStandardMaterial({ color: ${color}, metalness: ${n(m.metallic)}, roughness: ${n(m.roughness)}${glow}, transparent: ${m.opacity < 0.999}, opacity: ${n(m.opacity)}${side} });`);
     return id;
   };
 
@@ -76,7 +92,7 @@ export function exportThree(model) {
     if (solid.kind === 'cylinder' || solid.kind === 'cone' || solid.kind === 'frustum') {
       const top = solid.kind === 'cone' ? 0 : (solid.radiusTop !== undefined ? solid.radiusTop : solid.radius);
       const bottom = solid.radius;
-      return `new THREE.CylinderGeometry(${n(top)}, ${n(bottom)}, ${n(solid.height)}, ${solid.segments}, 1, ${solid.caps === false})`;
+      return `new THREE.CylinderGeometry(${n(top)}, ${n(bottom)}, ${n(solid.height)}, ${solid.segments}, 1, ${solid.caps === false}, ${START})`;
     }
     if (solid.kind === 'capsule') {
       const mid = solid.height - 2 * solid.radius;
@@ -87,7 +103,8 @@ export function exportThree(model) {
     if (solid.kind === 'plane') return `new THREE.PlaneGeometry(${n(solid.width)}, ${n(solid.depth)})`;
     if (solid.kind === 'torus') return `new THREE.TorusGeometry(${n(solid.radius)}, ${n(solid.tube)}, ${solid.tubeSegments}, ${solid.segments})`;
     if (solid.kind === 'extrude') return extrudeExpr(solid);
-    if (solid.kind === 'revolve') return latheExpr(solid);
+    // LatheGeometry has no end faces, so a partial turn of a closed profile goes out as triangles
+    if (solid.kind === 'revolve') return solid.closed && solid.angle < 360 - 1e-6 ? null : latheExpr(solid);
     if (solid.kind === 'surface' && solid.regions.length === 1) return shapeExpr(solid.regions[0], 'ShapeGeometry');
     return null;
   };
@@ -277,6 +294,7 @@ export function exportThree(model) {
 
   if (tally.get('plane')) notes.push(`${tally.get('plane').toLocaleString('en-US')} plane${tally.get('plane') === 1 ? '' : 's'} rotated from XY into XZ.`);
   if (tally.get('instanced')) notes.push(`${tally.get('instanced').toLocaleString('en-US')} repeat${tally.get('instanced') === 1 ? '' : 's'} written as an InstancedMesh.`);
+  if (tally.get('unlitGlow')) notes.push(`${tally.get('unlitGlow')} unlit material${tally.get('unlitGlow') === 1 ? '' : 's'} lost emission; MeshBasicMaterial has none.`);
   if (tally.get('scatter')) notes.push(`${tally.get('scatter').toLocaleString('en-US')} scattered copies placed with the same mulberry32 sequence as ES3D.`);
   const dropped = ['extrude', 'revolve', 'surface', 'torus', 'frustum'].filter((k) => tally.get(k));
   if (dropped.length) notes.push(`Some shapes were written as triangle buffers (${dropped.join(', ')}).`);
@@ -345,9 +363,8 @@ function latheExpr(solid) {
   const pts = [];
   for (let i = 0; i < solid.points.length; i += 2) pts.push(`new THREE.Vector2(${n(solid.points[i])}, ${n(solid.points[i + 1])})`);
   const full = !(solid.angle < 360 - 1e-6);
-  // phi 0 sits on +Z. ES3D starts on +X and turns toward −Z, which is phi = π/2.
-  const sweep = full ? '' : `, ${n(Math.PI / 2)}, ${n(solid.angle * Math.PI / 180)}`;
-  return `new THREE.LatheGeometry([${pts.join(', ')}], ${solid.segments}${sweep})`;
+  const sweep = full ? '' : `, ${n(solid.angle * Math.PI / 180)}`;
+  return `new THREE.LatheGeometry([${pts.join(', ')}], ${solid.segments}, ${START}${sweep})`;
 }
 
 function placed(node) {

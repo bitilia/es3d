@@ -17,6 +17,7 @@
 import { DIGITS, n, trsOf, axisAngle, matrixRows } from './text-encode.js';
 import { TextWriter, pointList } from './text-writer.js';
 import { repeatCopies, scatterCopies, paint, surfaceMesh } from './export-model.js';
+import { revolveMesh } from '../geometry/revolve.js';
 
 function indent(text, spaces = 2) {
   const pad = ' '.repeat(spaces);
@@ -75,6 +76,16 @@ export function exportOpenSCAD(model) {
       return `linear_extrude(height=${n(solid.depth)}, center=${solid.center ? 'true' : 'false'})\n${indent(polygon(solid.regions))}`;
     }
     if (solid.kind === 'revolve') {
+      // polygon() closes its outline, so only a solid profile can be rotate_extrude.
+      // A full turn whose ends both sit on the axis is closed by that axis.
+      const ends = solid.points.length;
+      const onAxis = ends >= 4 && solid.points[0] <= 1e-6 && solid.points[ends - 2] <= 1e-6;
+      const solidTurn = solid.closed || (onAxis && solid.angle >= 360 - 1e-6);
+      if (!solidTurn) {
+        add('surface');
+        const mesh = revolveMesh([{ points: solid.points, smooth: new Uint8Array(ends / 2), closed: false }], { angle: solid.angle, segments: solid.segments }).mesh;
+        return polyhedron(mesh);
+      }
       add('revolve');
       const pts = [];
       for (let i = 0; i < solid.points.length; i += 2) pts.push(`[${n(solid.points[i])}, ${n(solid.points[i + 1])}]`);
