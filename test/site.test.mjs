@@ -309,6 +309,7 @@ test('structured data on every public page is valid for Google rich results', ()
         assert.equal(node.numberOfItems, node.itemListElement.length);
         const urls = node.itemListElement.map((item) => item.url);
         assert.deepEqual(urls, [
+          'https://www.instagram.com/reel/Dhd80RIBIYR/',
           'https://bitilia.com/blog/procedural-file-format-navigation-software/',
           'https://es3d.org/media/making-the-web-lighter/',
           'https://news.ycombinator.com/item?id=50147011',
