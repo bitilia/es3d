@@ -99,7 +99,8 @@ export function exportThree(model) {
     if (solid.kind === 'plane') return `new THREE.PlaneGeometry(${n(solid.width)}, ${n(solid.depth)})`;
     if (solid.kind === 'torus') return `new THREE.TorusGeometry(${n(solid.radius)}, ${n(solid.tube)}, ${solid.tubeSegments}, ${solid.segments})`;
     if (solid.kind === 'extrude') return extrudeExpr(solid);
-    if (solid.kind === 'revolve') return latheExpr(solid);
+    // LatheGeometry has no end faces, so a partial turn of a closed profile goes out as triangles
+    if (solid.kind === 'revolve') return solid.closed && solid.angle < 360 - 1e-6 ? null : latheExpr(solid);
     if (solid.kind === 'surface' && solid.regions.length === 1) return shapeExpr(solid.regions[0], 'ShapeGeometry');
     return null;
   };
