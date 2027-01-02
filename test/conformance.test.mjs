@@ -145,5 +145,11 @@ test('alphaMode auto follows opacity, and mesh writers quantize to the scene ext
   assert.ok(normals.every((n) => fracDigits(n) <= 2));
   assert.ok(normals.some((n) => n !== '0' && n !== '1' && n !== '-1'));
   const positions = /positions="([^"]+)"/.exec(text)[1].split(' ');
-  assert.ok(positions.every((n) => fracDigits(n) <= 2));
+  // the sphere's mesh is a unit sphere drawn at scale 500, so its positions need five decimals, not two
+  assert.ok(positions.every((n) => fracDigits(n) <= 5));
+  const back = compile(text);
+  assert.ok(back.ok);
+  for (let k = 0; k < 3; k++) {
+    assert.ok(Math.abs(back.scene.bounds.min[k] + 500) <= 0.01 && Math.abs(back.scene.bounds.max[k] - 500) <= 0.01, `axis ${k}`);
+  }
 });
