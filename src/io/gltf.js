@@ -141,6 +141,7 @@ export function exportGLB(scene, meshOf, { lod = 0, instancing = false, uvs = 'a
         mat.alphaCutoff = m.alphaCutoff ?? 0.5;
       } else if (m.alphaMode === 'blend' || (m.alphaMode !== 'opaque' && m.opacity < 1)) mat.alphaMode = 'BLEND';
       if (m.doubleSided) mat.doubleSided = true;
+      if (m.unlit) mat.extensions = { KHR_materials_unlit: {} };
       return mat;
     }),
     accessors: bin.accessors,
@@ -223,6 +224,7 @@ export function exportGLB(scene, meshOf, { lod = 0, instancing = false, uvs = 'a
     json.extensionsUsed = ['KHR_mesh_quantization'];
     json.extensionsRequired = ['KHR_mesh_quantization'];
   }
+  if (scene.materials.some((mat) => mat.unlit)) json.extensionsUsed = [...(json.extensionsUsed || []), 'KHR_materials_unlit'];
   if (!instancing) {
     for (const i of list) {
       if (geomAccessors(scene.geom[i]).empty) continue;
