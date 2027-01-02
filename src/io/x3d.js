@@ -18,11 +18,12 @@
 // Materials (clause 12): PhysicalMaterial is glTF's model with a linear baseColor.
 // metallic and roughness are always written, because their default is 1. transparency
 // is 1 − opacity. UnlitMaterial carries the colour as emissiveColor, clamped to 0..1
-// and counted in the notes. A geometry with solid FALSE is drawn on both sides, so
+// and counted in the notes, and is read back as an unlit material. The linear
+// emissiveColor of a PhysicalMaterial becomes emissive. A geometry with solid FALSE is drawn on both sides, so
 // the importer gives its shape a material with doubleSided.
 
 import * as mat4 from '../math/mat4.js';
-import { linearToSrgb, colorToShortHex } from '../format/colors.js';
+import { linearToSrgb, colorToShortHex, emissiveAttrs } from '../format/colors.js';
 import { matrixToTransformString } from '../transform/transform.js';
 import { DIGITS, METRES_PER_UNIT, n, numList, trsOf, axisAngle, metresPerUnit } from './text-encode.js';
 import { decimal, numberEnd } from './text-scan.js';
@@ -993,6 +994,17 @@ function bothSidesMaterial(bits, ctx) {
   return ` material="${id}"`;
 }
 
+/** The emissiveColor of a material, null when it is left out. Anything but three numbers is refused. */
+function emissiveOf(mat) {
+  const value = mat.fields.emissiveColor;
+  if (value === undefined) return null;
+  const list = Array.isArray(value) ? value : [value];
+  if (list.length !== 3 || !list.every(Number.isFinite)) {
+    throw new Error(`X3D ${mat.name} emissiveColor must be 3 finite numbers (found ${list.join(' ')}).`);
+  }
+  return list;
+}
+
 /** The attributes that give a shape its appearance: a colour, or a <material> when there is more to say. */
 function materialAttrs(appearance, ctx, bothSides = false) {
   const holder = resolved(appearance, ctx);
@@ -1002,9 +1014,13 @@ function materialAttrs(appearance, ctx, bothSides = false) {
   const f = mat.fields;
   if (mat.name === 'Material') ctx.notes.push('A Phong Material was read as a colour (X3D Material is not the glTF model).');
   const physical = mat.name === 'PhysicalMaterial';
-  let base = numAttr(f.baseColor || f.diffuseColor || f.emissiveColor, 3);
+  const emissive = emissiveOf(mat);
+  const unlit = mat.name === 'UnlitMaterial';
+  // a Phong Material with no diffuse colour, as line sets have, is its emissive colour
+  const glows = physical || (!unlit && !!f.diffuseColor);
+  let base = numAttr(physical ? f.baseColor : f.baseColor || f.diffuseColor || f.emissiveColor, 3);
   if (!base || base.length < 3) {
-    if (!physical && mat.name !== 'UnlitMaterial') return bothSides ? bothSidesMaterial([], ctx) : '';
+    if (!physical && !unlit) return bothSides ? bothSidesMaterial([], ctx) : '';
     base = [1, 1, 1];
   }
   const numberOr = (v, fallback) => (typeof v === 'number' ? v : fallback);
@@ -1016,6 +1032,8 @@ function materialAttrs(appearance, ctx, bothSides = false) {
   if (Math.abs(metallic) >= 1e-6) bits.push(`metallic="${n(metallic)}"`);
   if (Math.abs(roughness - 0.5) >= 1e-6) bits.push(`roughness="${n(roughness)}"`);
   if (opacity <= 0.999) bits.push(`opacity="${n(opacity)}"`);
+  if (glows && emissive) bits.push(...emissiveAttrs(emissive));
+  if (unlit) bits.push('unlit="true"');
   if (bothSides) return bothSidesMaterial(bits, ctx);
   if (bits.length === 1) return ` ${color}`;
   const text = bits.join(' ');
