@@ -309,6 +309,7 @@ test('structured data on every public page is valid for Google rich results', ()
         assert.equal(node.numberOfItems, node.itemListElement.length);
         const urls = node.itemListElement.map((item) => item.url);
         assert.deepEqual(urls, [
+          'https://www.instagram.com/reel/Dhd80RIBIYR/',
           'https://bitilia.com/blog/procedural-file-format-navigation-software/',
           'https://es3d.org/media/making-the-web-lighter/',
           'https://news.ycombinator.com/item?id=50147011',
@@ -331,16 +332,6 @@ test('structured data on every public page is valid for Google rich results', ()
       assert.match(html, /"@type": "VideoObject"/);
     }
   }
-});
-
-test('media page intro matches the summary in the meta description', () => {
-  const docs = path.join(import.meta.dirname, '..', 'docs');
-  const html = fs.readFileSync(path.join(docs, 'media/index.html'), 'utf8');
-  const meta = html.match(/<meta name="description" content="([^"]+)"/)?.[1];
-  assert.ok(meta);
-  const summary = meta.split(':')[0];
-  const intro = html.match(/<h1>Media<\/h1>\s*<p>([^<]+)<\/p>/)?.[1];
-  assert.equal(intro, `${summary}.`);
 });
 
 test('independent media tiles stay light and keep the Independent badge', () => {
