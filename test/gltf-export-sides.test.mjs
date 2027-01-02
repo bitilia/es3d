@@ -36,3 +36,28 @@ test('glTF export: planes and open surfaces are double-sided, closed solids are 
   const two = jsonOf(glb('<defs><material id="a" color="#f00"/><material id="b" color="#00f"/></defs><plane material="a"/><box material="b"/>'));
   assert.deepEqual(two.materials.map((m) => !!m.doubleSided), [true, false], 'only the material of the plane');
 });
+
+test('glTF export: a closed solid stays one-sided when it shares its material with an open surface', async () => {
+  const body = {
+    'no material': '<plane size="2,2"/><box/><sphere/><cylinder caps="false"/>',
+    'solid first': '<box/><cylinder caps="false"/>',
+    'one material': '<defs><material id="a" color="#f00" opacity="0.5" unlit="true"/></defs><plane material="a"/><box material="a"/>',
+  };
+  for (const [name, markup] of Object.entries(body)) {
+    const source = compile(doc(markup)).scene;
+    const open = Array.from(source.geom.subarray(0, source.count), (g) => !!source.geometries[g].doubleSided);
+    for (const options of [{}, { instancing: false }]) {
+      const bytes = exportFormat(doc(markup), 'glb', options).files[0].data;
+      const json = jsonOf(bytes);
+      const sides = json.nodes.map((n) => !!json.materials[json.meshes[n.mesh].primitives[0].material].doubleSided);
+      assert.deepEqual(sides, open, name);
+      assert.equal(json.materials.length, 2, `${name}: one copy`);
+      const [one, both] = json.materials;
+      assert.deepEqual({ ...both, name: '', doubleSided: false }, { ...one, name: '', doubleSided: false }, `${name}: the copy looks the same`);
+      const again = await back(bytes);
+      assert.deepEqual(open.map((_, i) => !!again.materialOf(i).doubleSided), open, `${name}, read again`);
+    }
+  }
+  const own = jsonOf(glb('<defs><material id="a" doubleSided="true"/></defs><plane material="a"/><box material="a"/>'));
+  assert.deepEqual(own.materials.map((m) => m.doubleSided), [true], 'a material that says so itself is written once');
+});
