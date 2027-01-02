@@ -187,19 +187,35 @@ export function exportGLB(scene, meshOf, { lod = 0, instancing = false, uvs = 'a
     geomData.set(gi, g);
     return g;
   };
+  const list = exportableInstances(scene);
+  // ES3D draws planes and open surfaces on both sides whatever their material says. A material
+  // that closed solids use too is written twice, so that those stay one-sided.
+  const closed = new Set();
+  for (const i of list) {
+    const entry = scene.geometries[scene.geom[i]];
+    if (entry.kind === 'triangles' && !entry.doubleSided) closed.add(scene.mat[i]);
+  }
+  const bothSides = new Map(); // material -> its double-sided copy
+  const materialOf = (gi, mi) => {
+    const mat = json.materials[mi];
+    if (!scene.geometries[gi].doubleSided || mat.doubleSided) return mi;
+    if (!closed.has(mi)) {
+      mat.doubleSided = true;
+      return mi;
+    }
+    if (!bothSides.has(mi)) bothSides.set(mi, json.materials.push({ ...mat, name: `${mat.name}-both-sides`, doubleSided: true }) - 1);
+    return bothSides.get(mi);
+  };
   const gltfMesh = (gi, mi) => {
     const key = `${gi}|${mi}`;
     let k = meshFor.get(key);
     if (k !== undefined) return k;
     const g = geomAccessors(gi);
-    // ES3D draws planes and open surfaces on both sides whatever their material says
-    if (scene.geometries[gi].doubleSided) json.materials[mi].doubleSided = true;
     k = json.meshes.length;
-    json.meshes.push({ primitives: [{ attributes: g.attributes, indices: g.indices, material: mi, mode: g.mode }] });
+    json.meshes.push({ primitives: [{ attributes: g.attributes, indices: g.indices, material: materialOf(gi, mi), mode: g.mode }] });
     meshFor.set(key, k);
     return k;
   };
-  const list = exportableInstances(scene);
   const m = new Float64Array(16);
   // world matrix of instance i, including the mesh's dequantization (KHR_mesh_quantization)
   const instanceMatrix = (i) => {
