@@ -191,6 +191,8 @@ export function exportGLB(scene, meshOf, { lod = 0, instancing = false, uvs = 'a
     let k = meshFor.get(key);
     if (k !== undefined) return k;
     const g = geomAccessors(gi);
+    // ES3D draws planes and open surfaces on both sides whatever their material says
+    if (scene.geometries[gi].doubleSided) json.materials[mi].doubleSided = true;
     k = json.meshes.length;
     json.meshes.push({ primitives: [{ attributes: g.attributes, indices: g.indices, material: mi, mode: g.mode }] });
     meshFor.set(key, k);
