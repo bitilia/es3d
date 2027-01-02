@@ -3,7 +3,7 @@
 // Each batch is one drawIndexed call with firstInstance.
 
 import { meshShader, LINE_WGSL, DEPTH_WGSL, SHADOW_WGSL } from '../shaders/wgsl.js';
-import { FRAME_BYTES, MATERIAL_FLOATS, MAX_CASCADES, packMaterial, packOverlay, lightTypes } from '../lighting.js';
+import { FRAME_BYTES, MATERIAL_FLOATS, MAX_CASCADES, packMaterial, packOverlay, lightTypes, clearColor } from '../lighting.js';
 import { MATERIAL_TEXTURES, readyTextures } from '../material-textures.js';
 import { VERTEX_BYTES } from '../geometry-pool.js';
 import { buildMips } from '../textures.js';
@@ -174,7 +174,25 @@ export class WebGPUBackend {
     this.format = navigator.gpu.getPreferredCanvasFormat();
     // colours are written already encoded as sRGB and tone mapped to 0..1: pin the
     // colour space and standard range so HDR and wide-gamut screens show them unchanged
-    context.configure({ device: this.device, format: this.format, alphaMode: 'opaque', colorSpace: 'srgb', toneMapping: { mode: 'standard' } });
+    // opaque while the background is: the page is not read behind the canvas
+    this.alphaMode = 'opaque';
+    this.applyConfiguration();
+  }
+
+  applyConfiguration() {
+    this.context.configure({ device: this.device, format: this.format, alphaMode: this.alphaMode, colorSpace: 'srgb', toneMapping: { mode: 'standard' } });
+  }
+
+  /**
+   * The canvas shows its alpha only while the background is not opaque. Configured again
+   * only when that changes, not per frame; the readback canvas always keeps its alpha.
+   */
+  useAlphaMode(background) {
+    if (this.present === 'readback') return;
+    const mode = background.length > 3 && background[3] < 1 ? 'premultiplied' : 'opaque';
+    if (mode === this.alphaMode) return;
+    this.alphaMode = mode;
+    this.applyConfiguration();
   }
 
   createLayouts() {
@@ -305,7 +323,7 @@ export class WebGPUBackend {
       return {
         layout: this.pipelineLayout,
         vertex: { module, entryPoint: 'vs_main', buffers: VERTEX_LAYOUTS },
-        fragment: { module, entryPoint: 'fs_main', targets: [this.colorTarget(blend)] },
+        fragment: { module, entryPoint: 'fs_main', targets: [this.colorTarget(blend)], constants: { alphaOne: blend ? 0 : 1 } },
         primitive: { topology: 'triangle-list', cullMode: cull, frontFace },
         depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: !blend, depthCompare: 'less-equal' },
         multisample: { count: SAMPLE_COUNT },
@@ -318,7 +336,7 @@ export class WebGPUBackend {
     return this.cachedPipeline(`${entry}|${blend}|${depthCompare}`, () => ({
       layout: this.pipelineLayout,
       vertex: { module: this.lineModule, entryPoint: entry, buffers: VERTEX_LAYOUTS },
-      fragment: { module: this.lineModule, entryPoint: 'fs_line', targets: [this.colorTarget(blend)] },
+      fragment: { module: this.lineModule, entryPoint: 'fs_line', targets: [this.colorTarget(blend)], constants: { alphaOne: blend ? 0 : 1 } },
       primitive: { topology: 'line-list' },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: !blend, depthCompare },
       multisample: { count: SAMPLE_COUNT },
@@ -572,12 +590,14 @@ export class WebGPUBackend {
     return new DrawPass(pass);
   }
 
-  /** @param {object} ctx {background:[r,g,b], textures, overlayColors, cubeRange, shadows} */
+  /** @param {object} ctx {background:[r,g,b,a], textures, overlayColors, cubeRange, shadows} */
   render(draw, frameData, ctx) {
     if (this.lost) return;
     this.restarts = 0;
     const { queue } = this.device;
+    this.useAlphaMode(ctx.background);
     this.ensureTargets();
+    const [clearR, clearG, clearB, clearA] = clearColor(ctx.background);
     queue.writeBuffer(this.frameBuffer, 0, frameData.buffer, frameData.byteOffset, frameData.byteLength);
     this.uploadInstances(draw.instanceData, draw.instanceCount);
     const encoder = this.device.createCommandEncoder();
@@ -587,7 +607,7 @@ export class WebGPUBackend {
         {
           view: this.msaaView,
           resolveTarget: this.present === 'readback' ? this.offscreenView : this.context.getCurrentTexture().createView(),
-          clearValue: { r: ctx.background[0], g: ctx.background[1], b: ctx.background[2], a: 1 },
+          clearValue: { r: clearR, g: clearG, b: clearB, a: clearA },
           loadOp: 'clear',
           storeOp: 'discard',
         },

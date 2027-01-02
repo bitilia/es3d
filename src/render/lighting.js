@@ -156,6 +156,16 @@ export function packMaterial(out, m, { hasMap = false, hasNormalMap = false, has
   return out;
 }
 
+/**
+ * The clear colour of a background, premultiplied by its alpha: the canvas holds
+ * premultiplied colour, so that blended surfaces compose the same on both backends.
+ * A background of three numbers is opaque.
+ */
+export function clearColor(background) {
+  const a = background.length > 3 ? background[3] : 1;
+  return [background[0] * a, background[1] * a, background[2] * a, a];
+}
+
 /** Uniforms for debug line overlays (sRGB color, drawn unlit). */
 export function packOverlay(out, rgba) {
   out.fill(0);
