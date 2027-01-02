@@ -101,6 +101,7 @@ export function sceneToMeshDocument(scene, meshOf, title = 'Imported mesh', { di
       attrs.alphaMode = 'mask';
       if (m.alphaCutoff !== 0.5) attrs.alphaCutoff = formatNumber(m.alphaCutoff, 3);
     } else if (m.alphaMode === 'blend') attrs.alphaMode = 'blend';
+    else if (m.alphaMode === 'opaque' && m.opacity < 1) attrs.alphaMode = 'opaque';
     const peak = Math.max(...m.emissive);
     if (peak > 0) {
       // emissive is stored linear and pre-multiplied by its intensity
