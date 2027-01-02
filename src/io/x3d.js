@@ -530,18 +530,10 @@ function cameraNode(camera, add) {
 
 /** Quaternion [x, y, z, w] rotating the default camera (−Z forward, +Y up) onto this view. */
 function viewQuat(eye, target, up) {
-  const f = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
-  const fl = Math.hypot(...f) || 1;
-  f[0] /= fl; f[1] /= fl; f[2] /= fl;
-  const z = [-f[0], -f[1], -f[2]];
-  let x = [up[1] * z[2] - up[2] * z[1], up[2] * z[0] - up[0] * z[2], up[0] * z[1] - up[1] * z[0]];
-  const xl = Math.hypot(...x);
-  if (xl < 1e-8) x = [1, 0, 0];
-  else { x[0] /= xl; x[1] /= xl; x[2] /= xl; }
-  const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
-  const m = mat4.createF64();
-  m.set([x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, z[0], z[1], z[2], 0, 0, 0, 0, 1]);
-  return mat4.quatFromRotationMatrix(m);
+  // the renderer draws the camera with lookAt, so the export takes its axes from
+  // the same matrix: the rotation rows are right, up and back
+  const m = mat4.lookAt(mat4.createF64(), eye, target, up);
+  return mat4.quatFromRotationMatrix([m[0], m[4], m[8], m[1], m[5], m[9], m[2], m[6], m[10]]);
 }
 
 const HEADER = /^\s*#X3D[^\n]*\n?/;
@@ -795,7 +787,7 @@ function parseValue(tokens, i, defs) {
 const VEC = {
   translation: 3, rotation: 4, scale: 3, scaleOrientation: 4, size: 3, center: 3, point: 0,
   baseColor: 3, emissiveColor: 3, diffuseColor: 3, color: 3,
-  location: 3, direction: 3, position: 3,
+  location: 3, direction: 3, position: 3, orientation: 4,
 };
 
 /** Fields whose values are numbers. A string field may spell NaN or Infinity. */
