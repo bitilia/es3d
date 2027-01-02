@@ -48,3 +48,33 @@ test('X3D import still takes defaults, lists and the fields of other nodes', asy
     await classic('OrthoViewpoint { position 0 0 5 fieldOfView [ -1 -1 1 1 ] } Shape { geometry Sphere { radius .5 } }'),
   ]) assert.ok(compile(r.text).ok, r.text);
 });
+
+test('X3D import reads a Classic list written without brackets', async () => {
+  const same = async (bare, bracketed) => {
+    const text = (await classic(bare)).text;
+    assert.equal(text, (await classic(bracketed)).text, bare);
+    assert.ok(compile(text).ok, text);
+    return text;
+  };
+  const faces = await same(
+    'Shape { geometry IndexedFaceSet { coord Coordinate { point 0 0 0, 1 0 0, 0 1 0 } coordIndex 0 1 2 -1 } }',
+    'Shape { geometry IndexedFaceSet { coord Coordinate { point [ 0 0 0, 1 0 0, 0 1 0 ] } coordIndex [ 0 1 2 -1 ] } }',
+  );
+  assert.match(faces, /indices="0 1 2"/);
+  await same(
+    'Shape { geometry IndexedLineSet { coord Coordinate { point 0 0 0 1 0 0 0 1 0 } coordIndex 0 1 -1 1 2 -1 } }',
+    'Shape { geometry IndexedLineSet { coord Coordinate { point [ 0 0 0, 1 0 0, 0 1 0 ] } coordIndex [ 0 1 -1 1 2 -1 ] } }',
+  );
+  await same(
+    'Shape { geometry Extrusion { crossSection 1 1 1 -1 -1 -1 -1 1 1 1 spine 0 0 0 0 1 0 scale 1 1 2 2 } }',
+    'Shape { geometry Extrusion { crossSection [ 1 1, 1 -1, -1 -1, -1 1, 1 1 ] spine [ 0 0 0, 0 1 0 ] scale [ 1 1, 2 2 ] } }',
+  );
+  const ortho = await same(
+    'OrthoViewpoint { position 0 0 5 fieldOfView -1 -2 1 2 } Shape { geometry Sphere { radius .5 } }',
+    'OrthoViewpoint { position 0 0 5 fieldOfView [ -1 -2 1 2 ] } Shape { geometry Sphere { radius .5 } }',
+  );
+  assert.match(ortho, /height="4"/);
+  // A list that is there but short is still refused.
+  await assert.rejects(classic('Shape { geometry IndexedFaceSet { coord Coordinate { point 0 0 0 1 0 } coordIndex 0 1 2 -1 } }'), /X3D Coordinate point must be/);
+  await assert.rejects(classic('OrthoViewpoint { fieldOfView -1 -1 1 }'), /X3D OrthoViewpoint fieldOfView must be/);
+});

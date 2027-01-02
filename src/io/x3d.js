@@ -727,6 +727,16 @@ function parseNode(tokens, i, defs) {
   while (i < tokens.length && tokens[i].t !== '}') {
     if (tokens[i].t !== 'word') { i++; continue; }
     const key = tokens[i++].v;
+    // Classic X3D may write a list without brackets: it runs on to the next field name.
+    const size = FIELD_SIZE[name] && FIELD_SIZE[name][key];
+    if (size && size !== 1 && tokens[i] && (tokens[i].t === 'num' || nonFiniteWord(tokens[i]))) {
+      if (nonFiniteWord(tokens[i])) refuseNonFinite(tokens[i].v, key);
+      const got = takeNumbers(tokens, i, size > 0 ? size : undefined, key);
+      fields[key] = got.list;
+      i = got.i;
+      if (size > 0 && tokens[i] && tokens[i].t === 'num') refuseField(name, key, [...got.list, tokens[i].v]);
+      continue;
+    }
     if (VEC[key] && tokens[i] && (tokens[i].t === 'num' || nonFiniteWord(tokens[i]))) {
       if (nonFiniteWord(tokens[i])) refuseNonFinite(tokens[i].v, key);
       const got = takeNumbers(tokens, i, VEC[key] || undefined, key);
