@@ -3,7 +3,8 @@
 // headless Chromium with WebGL2 and WebGPU, and compares each picture with
 // test/render/reference/<scene>.png and the two backends with each other. Differences
 // go to test/render/out/. Fragments prepared in a worker must match one merged document
-// pixel for pixel (test/render/fragments.html).
+// pixel for pixel (test/render/fragments.html). The canvas keeps the background's
+// alpha (test/render/background.html).
 //
 //   npm run test:render                    compare (exit code 1 on a mismatch)
 //   npm run test:render -- --update        write new references (from WebGL2)
@@ -154,6 +155,47 @@ async function checkFragments(launchFor, backends, compare) {
       if (g.growths < 3) growProblems.push(`the pool grew only ${g.growths} times`);
       if (g.reuploadedBytes !== 0) growProblems.push(`${(g.reuploadedBytes / 2 ** 20).toFixed(1)} MB uploaded twice`);
       await against('grow', 'grown vs merged', growProblems, [`pool grew ${g.growths} times to ${(g.poolBytes / 2 ** 20).toFixed(1)} MB, no byte uploaded twice`]);
+    }
+  } finally {
+    await server.close();
+  }
+  return failed;
+}
+
+/**
+ * Draw test/render/background.html with every backend and require the canvas to keep
+ * the background's alpha. WebGL2 is drawn straight into the canvas and again through
+ * the backend's own framebuffer; WebGPU through the readback canvas, which headless
+ * browsers can show. Returns the number of failures.
+ */
+async function checkBackground(launchFor, backends) {
+  const vite = await import('vite');
+  const server = await vite.createServer({ root: ROOT, configFile: false, logLevel: 'error', server: { port: 5198, strictPort: false, hmr: false, watch: null } });
+  await server.listen();
+  const base = server.resolvedUrls.local[0];
+  let failed = 0;
+  try {
+    for (const b of backends) {
+      const browser = await launchFor(b);
+      if (!browser) {
+        console.log(`background ${b.id}: not available, skipped`);
+        continue;
+      }
+      try {
+        const runs = b.id === 'webgl2' ? [['canvas', ''], ['framebuffer', '&fbo=1']] : [['readback', '&present=readback']];
+        for (const [label, query] of runs) {
+          const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1 });
+          await page.goto(`${base}test/render/background.html?renderer=${b.id}${query}`);
+          await page.waitForFunction(() => window.__result, null, { timeout: 120000 });
+          const r = await page.evaluate(() => window.__result);
+          await page.close();
+          const ok = r.kind === b.id && r.failures.length === 0;
+          if (!ok) failed++;
+          console.log(`${`background ${b.id} ${label}`.padEnd(34)} ${ok ? 'ok  ' : 'FAIL'} ${ok ? `${Object.keys(r.cases).length} cases` : r.failures.slice(0, 5).join('; ')}`);
+        }
+      } finally {
+        await browser.close();
+      }
     }
   } finally {
     await server.close();
@@ -397,6 +439,7 @@ async function main() {
 
     // fragments: host + prepared tiles against the merged document, exactly
     if (!opts.only || opts.only.includes('fragments')) failed += await checkFragments((b) => launchFor(pw, site.base, b), backends, compare);
+    if (!opts.only || opts.only.includes('background')) failed += await checkBackground((b) => launchFor(pw, site.base, b), backends);
 
     for (const scene of scenes) {
       const shots = Object.fromEntries(backends.map((b, i) => [b.id, drawn[i][scene]]).filter(([, shot]) => shot));

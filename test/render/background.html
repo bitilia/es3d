@@ -1,0 +1,251 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ES3D background alpha</title>
+<style>
+  html, body { margin: 0; background: #ff0000; }
+  canvas { width: 160px; height: 120px; display: block; }
+</style>
+<canvas id="c" width="160" height="120"></canvas>
+<script type="module">
+// Driven by scripts/render-check.mjs. The canvas keeps the background's alpha:
+// transparent, half transparent and opaque backgrounds, a blended surface, a mask
+// material with opacity below 1, a colour texture with alpha, the wireframe, the
+// background switched while the page runs, a lost GPU, the saved PNG and a caller
+// of the backend that passes three numbers. Pixels are read from the canvas as the
+// page shows it (straight alpha) and, on WebGL2, from the drawing buffer as stored (premultiplied).
+// window.__result = { kind, direct, failures, cases }.
+const q = new URLSearchParams(location.search);
+const backend = q.get('renderer') || 'webgl2';
+const present = q.get('present') || 'canvas';
+const fbo = q.get('fbo') === '1';
+const { createStage } = await import('/src/stage.js');
+
+// ?fbo=1: a WebGL2 canvas without multisampling, so the backend draws into its own
+// framebuffer and blits it to the canvas
+const proto = HTMLCanvasElement.prototype;
+const getContext = proto.getContext;
+// the drawing buffer is kept after compositing, so it can be read here
+proto.getContext = function (kind, attrs) {
+  if (kind !== 'webgl2') return getContext.call(this, kind, attrs);
+  return getContext.call(this, kind, { ...attrs, preserveDrawingBuffer: true, ...(fbo ? { antialias: false } : {}) });
+};
+
+const canvas = document.getElementById('c');
+let current = null;
+const result = { failures: [], cases: {} };
+const fail = (text) => result.failures.push(text);
+const near = (a, b, tol = 3) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= tol);
+const expect = (name, got, want, tol) => {
+  if (!near(got, want, tol)) fail(`${name}: got [${got}], expected [${want}]`);
+};
+
+const scene = (background, body = '', defs = '') => `<es3d version="1">${defs ? `<defs>${defs}</defs>` : ''}
+  <environment background="${background}" intensity="0.6"/>
+  <camera position="0,0,4" target="0,0,0"/>
+  <light type="directional" direction="-1,-1,-1" intensity="2"/>
+  ${body}
+</es3d>`;
+const box = (material) => `<material id="m" ${material}/>\n<box material="m"/>`;
+const BOX = box('color="#cc8833" roughness="0.6"');
+const OPAQUE = [23, 26, 31, 255];
+const HALF = [17, 34, 51, 128];
+
+// a PNG of one colour with alpha, as a data: URL
+function png(rgba) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 4;
+  const x = c.getContext('2d');
+  x.fillStyle = `rgba(${rgba[0]},${rgba[1]},${rgba[2]},${rgba[3] / 255})`;
+  x.fillRect(0, 0, 4, 4);
+  return c.toDataURL('image/png');
+}
+
+const context2d = (w, h) => {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c.getContext('2d');
+};
+
+/** The canvas as the page shows it: straight (not premultiplied) RGBA, on every path. */
+function shown() {
+  const x = context2d(canvas.width, canvas.height);
+  x.drawImage(canvas, 0, 0);
+  return x.getImageData(0, 0, canvas.width, canvas.height).data;
+}
+
+/** The WebGL2 drawing buffer as stored, premultiplied. */
+function stored(stage = current) {
+  const b = stage.renderer.backend;
+  const px = new Uint8Array(canvas.width * canvas.height * 4);
+  b.gl.bindFramebuffer(b.gl.FRAMEBUFFER, null);
+  b.gl.readPixels(0, 0, canvas.width, canvas.height, b.gl.RGBA, b.gl.UNSIGNED_BYTE, px);
+  return px;
+}
+
+const at = (px, x, y) => Array.from(px.slice((y * canvas.width + x) * 4, (y * canvas.width + x) * 4 + 4));
+const centre = (px) => at(px, canvas.width >> 1, canvas.height >> 1);
+const corner = (px) => at(px, 2, 2);
+
+/** Lowest alpha in the picture. */
+function minAlpha(px) {
+  let min = 255;
+  for (let i = 3; i < px.length; i += 4) if (px[i] < min) min = px[i];
+  return min;
+}
+
+/** Every pixel within a box around the centre is opaque (the box covers about a third of the view). */
+function centreOpaque(px) {
+  const cx = canvas.width >> 1, cy = canvas.height >> 1;
+  for (let y = cy - 12; y <= cy + 12; y++) for (let x = cx - 12; x <= cx + 12; x++) if (at(px, x, y)[3] !== 255) return false;
+  return true;
+}
+
+async function pngPixels() {
+  const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+  const bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  const x = context2d(bmp.width, bmp.height);
+  x.drawImage(bmp, 0, 0);
+  return x.getImageData(0, 0, bmp.width, bmp.height).data;
+}
+
+async function loseGpu(stage) {
+  const b = stage.renderer.backend;
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (b.gl) {
+    const lose = b.gl.getExtension('WEBGL_lose_context');
+    lose.loseContext();
+    await pause(100);
+    lose.restoreContext();
+  } else b.device.destroy();
+  await pause(500);
+}
+
+try {
+  const stage = current = await createStage(canvas, { backend, present, interactive: false, geometryStore: false, workers: 0 });
+  proto.getContext = getContext;
+  result.kind = stage.kind;
+  result.direct = stage.renderer.backend.direct;
+  if (stage.kind !== backend) fail(`${backend} did not start: ${stage.kind}`);
+  if (fbo && stage.renderer.backend.direct !== false) fail('the framebuffer path was not used');
+  const draw = async (source) => {
+    const r = stage.show(source);
+    if (r && r.ok === false) throw new Error(JSON.stringify(r.errors || r));
+    await stage.drawn();
+    await stage.renderer.finish();
+    // read now: a canvas without preserveDrawingBuffer may be cleared once the page composites it
+    return { shown: shown(), stored: present === 'readback' ? null : stored(stage) };
+  };
+  const record = (name, px) => {
+    result.cases[name] = { corner: corner(px.shown), centre: centre(px.shown), storedCorner: px.stored ? corner(px.stored) : null };
+    return px;
+  };
+  /** The background shows in the corner with its colour and alpha, stored premultiplied. */
+  const background = (name, px, straight, premul) => {
+    record(name, px);
+    expect(`${name} corner`, corner(px.shown), straight);
+    // the readback canvas is what the page shows, already checked above
+    if (px.stored) expect(`${name} stored corner`, corner(px.stored), premul);
+  };
+  /** A surface covers the centre and leaves it opaque. */
+  const covered = (name, px) => {
+    if (!centreOpaque(px.shown)) fail(`${name}: the surface is not opaque at the centre, centre [${centre(px.shown)}]`);
+  };
+
+  let px = await draw(scene('transparent'));
+  background('transparent', px, [0, 0, 0, 0], [0, 0, 0, 0]);
+  px = await draw(scene('#11223380'));
+  background('half', px, HALF, [9, 17, 26, 128]);
+  px = await draw(scene('#11223380', BOX));
+  background('halfBox', px, HALF, [9, 17, 26, 128]);
+  covered('halfBox', px);
+  px = await draw(scene('#171a1f'));
+  background('opaque', px, OPAQUE, OPAQUE);
+  px = await draw(scene('#171a1f', BOX));
+  background('opaqueBox', px, OPAQUE, OPAQUE);
+  covered('opaqueBox', px);
+  const opaqueCentre = centre(px.shown);
+  result.cases.opaqueBox.centre = opaqueCentre;
+  px = await draw('<es3d version="1"><scene/></es3d>');
+  background('default', px, OPAQUE, OPAQUE);
+  px = await draw(scene('transparent', BOX));
+  background('transparentBox', px, [0, 0, 0, 0], [0, 0, 0, 0]);
+  covered('transparentBox', px);
+  expect('transparentBox centre colour', centre(px.shown), opaqueCentre);
+
+  // a blended surface: half of its colour, and the canvas half covered
+  px = await draw(scene('transparent', box('color="#cc8833" opacity="0.5"')));
+  record('blended', px);
+  const bl = centre(px.shown);
+  if (!(bl[3] > 100 && bl[3] < 156)) fail(`blended: centre alpha ${bl[3]}, expected about 128`);
+  expect('blended centre colour', bl.slice(0, 3), opaqueCentre.slice(0, 3), 4);
+  expect('blended corner', corner(px.shown), [0, 0, 0, 0]);
+  // the same surface over the half transparent background: alpha 0.5 + 0.5 * 0.5
+  px = await draw(scene('#11223380', box('color="#cc8833" opacity="0.5"')));
+  record('blendedHalf', px);
+  const bh = centre(px.shown);
+  if (Math.abs(bh[3] - 191) > 3) fail(`blendedHalf: centre alpha ${bh[3]}, expected about 191`);
+
+  // mask: opacity below 1 still draws opaque where it passes, and cuts the same fragments
+  px = await draw(scene('transparent', box('color="#cc8833" opacity="0.6" alphaMode="mask"')));
+  background('mask', px, [0, 0, 0, 0], [0, 0, 0, 0]);
+  covered('mask', px);
+  expect('mask centre colour', centre(px.shown), opaqueCentre, 6);
+  px = await draw(scene('transparent', box('color="#cc8833" opacity="0.4" alphaMode="mask"')));
+  background('maskCut', px, [0, 0, 0, 0], [0, 0, 0, 0]);
+  expect('maskCut centre', centre(px.shown), [0, 0, 0, 0]);
+  // an opaque material ignores its texture's alpha
+  px = await draw(scene('transparent', `<material id="t" color="#ffffff" map="${png([200, 40, 40, 128])}"/>\n<box material="t"/>`));
+  background('opaqueTexture', px, [0, 0, 0, 0], [0, 0, 0, 0]);
+  covered('opaqueTexture', px);
+  // the wireframe is blended over the surface and the background
+  stage.renderer.options.wireframe = true;
+  px = await draw(scene('transparent', BOX));
+  record('wireframe', px);
+  covered('wireframe', px);
+  stage.renderer.options.wireframe = false;
+
+  // the background changes while the page runs, both ways
+  px = await draw(scene('#171a1f', BOX));
+  background('switchOpaque', px, OPAQUE, OPAQUE);
+  px = await draw(scene('transparent', BOX));
+  background('switchClear', px, [0, 0, 0, 0], [0, 0, 0, 0]);
+  const saved = await pngPixels();
+  result.cases.png = { corner: corner(saved), centre: centre(saved) };
+  expect('PNG corner', corner(saved), [0, 0, 0, 0]);
+  if (centre(saved)[3] !== 255) fail(`PNG centre alpha ${centre(saved)[3]}, expected 255`);
+  px = await draw(scene('rgba(17,34,51,0.5)', BOX));
+  background('switchHalf', px, HALF, [9, 17, 26, 128]);
+  const halfSaved = await pngPixels();
+  result.cases.pngHalf = { corner: corner(halfSaved), centre: centre(halfSaved) };
+  expect('PNG half corner', corner(halfSaved), HALF);
+  if (centre(halfSaved)[3] !== 255) fail(`PNG half centre alpha ${centre(halfSaved)[3]}, expected 255`);
+  px = await draw(scene('#171a1f', BOX));
+  background('switchBack', px, OPAQUE, OPAQUE);
+  if (minAlpha(px.shown) !== 255) fail('switchBack: an opaque background left pixels that are not opaque');
+
+  // the GPU is lost and comes back
+  await draw(scene('#11223380', BOX));
+  await loseGpu(stage);
+  await stage.drawn();
+  px = await draw(scene('#11223380', BOX));
+  background('restored', px, HALF, [9, 17, 26, 128]);
+  covered('restored', px);
+  px = await draw(scene('transparent', BOX));
+  background('restoredClear', px, [0, 0, 0, 0], [0, 0, 0, 0]);
+  px = await draw(scene('#171a1f', BOX));
+  background('restoredOpaque', px, OPAQUE, OPAQUE);
+
+  // a caller of the backend that passes a background of three numbers: opaque
+  px = await draw(scene('transparent', BOX));
+  const r = stage.renderer;
+  r.backend.render(r.lastDraw, r.frameData, { background: [23 / 255, 26 / 255, 31 / 255], textures: r.textures, overlayColors: {}, cubeRange: r.cubeRange, shadows: null });
+  await r.finish();
+  px = { shown: shown(), stored: present === 'readback' ? null : stored(stage) };
+  background('threeNumbers', px, OPAQUE, OPAQUE);
+  stage.dispose();
+} catch (e) {
+  fail(String((e && e.stack) || e));
+}
+window.__result = result;
+</script>

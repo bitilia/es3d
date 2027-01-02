@@ -30,6 +30,8 @@ struct Material {
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(1) @binding(0) var<uniform> material: Material;
+// 1 for draws without blending, which leave the canvas opaque; 0 for blended draws
+override alphaOne: f32 = 0.0;
 @group(1) @binding(1) var samp: sampler;
 @group(1) @binding(2) var baseTex: texture_2d<f32>;
 @group(1) @binding(3) var normalTex: texture_2d<f32>;
@@ -157,7 +159,7 @@ export function meshShader(flags, lights) {
   L.push('  var emitted = material.emissive.rgb;');
   if (emissiveMap) L.push(`  emitted = emitted * ${sample('emissiveTex')}.rgb;`);
   if (has(MAT_FLAG_UNLIT)) {
-    L.push('  return vec4f(linearToSrgb(base.rgb + emitted), base.a);', '}');
+    L.push('  return vec4f(linearToSrgb(base.rgb + emitted), max(base.a, alphaOne));', '}');
     return L.join('\n');
   }
   L.push('  var N = normalize(inp.normal);');
@@ -201,7 +203,7 @@ export function meshShader(flags, lights) {
   L.push(`  color = color + diffuse * hemi + envSpec * envBRDF(f0, rough, NdotV);
   color = color + emitted;
   color = color * frame.ground.w;
-  return vec4f(linearToSrgb(aces(color)), base.a);
+  return vec4f(linearToSrgb(aces(color)), max(base.a, alphaOne));
 }`);
   return L.join('\n');
 }
@@ -329,6 +331,6 @@ fn fs_line() -> @location(0) vec4f {
   if ((flags & 16u) != 0u) {
     return material.overlay;
   }
-  return vec4f(linearToSrgb(material.baseColor.rgb + material.emissive.rgb), material.baseColor.a);
+  return vec4f(linearToSrgb(material.baseColor.rgb + material.emissive.rgb), max(material.baseColor.a, alphaOne));
 }
 `;
