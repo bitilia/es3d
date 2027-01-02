@@ -19,6 +19,8 @@
 // shader, so an unlit material is written as diffuse and noted. Lights and cameras are
 // only counted in the notes.
 //
+// A Plane is drawn on both sides here, so it is written with doubleSided.
+//
 // Import: a mesh whose doubleSided is true uses a material with doubleSided. A mesh
 // that leaves the field out stays one-sided.
 //
@@ -172,7 +174,7 @@ export function exportUSD(model) {
     }
     if (s.kind === 'plane') {
       const w = s.width, d = s.depth;
-      return { type: 'Plane', body: `uniform token axis = "Y"\ndouble width = ${n(w)}\ndouble length = ${n(d)}\nfloat3[] extent = ${extent([-w / 2, 0, -d / 2], [w / 2, 0, d / 2])}\n`, local: null };
+      return { type: 'Plane', body: `uniform token axis = "Y"\ndouble width = ${n(w)}\ndouble length = ${n(d)}\nuniform bool doubleSided = 1\nfloat3[] extent = ${extent([-w / 2, 0, -d / 2], [w / 2, 0, d / 2])}\n`, local: null };
     }
     if (s.kind === 'frustum' || s.kind === 'torus' || s.kind === 'extrude' || s.kind === 'revolve' || s.kind === 'surface') {
       const mesh = model.bakedMesh(shape.entry);
